@@ -1,0 +1,391 @@
+{
+  "version": 1,
+  "model": "fktn",
+  "format": "audio/mpeg",
+  "entries": [
+    {
+      "tag": "welcome",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "あ、プロデューサー！ ねえねえ、今日も世界一可愛いあたし、ちゃーんと見ててくださいよぉ～",
+      "file": "fktn/01_welcome_04155cb7e284924a.mp3",
+      "bytes": 98786
+    },
+    {
+      "tag": "welcome",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "お疲れさまでーす、プロデューサー！ 今日のお仕事、何からです？",
+      "file": "fktn/02_welcome_fc67c8c4c0c15208.mp3",
+      "bytes": 62737
+    },
+    {
+      "tag": "welcome",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "はぁ～い！ 藤田ことね、いつでも準備オッケーっす",
+      "file": "fktn/03_welcome_365c410893f65513.mp3",
+      "bytes": 55214
+    },
+    {
+      "tag": "pat",
+      "model": "fktn",
+      "style": "Shy",
+      "text": "へへー、もっと褒めてもいいんですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけど。",
+      "file": "fktn/04_pat_a0ac2dbe2b24f5ec.mp3",
+      "bytes": 132014
+    },
+    {
+      "tag": "pat",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？",
+      "file": "fktn/05_pat_a5ffacd7f05aca8b.mp3",
+      "bytes": 67439
+    },
+    {
+      "tag": "pat",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "むふふ～ 撫でられてもギャラは出ないけどぉ……モチベは上がるかもですっ！",
+      "file": "fktn/06_pat_8a5655d79d53c059.mp3",
+      "bytes": 79978
+    },
+    {
+      "tag": "pat",
+      "model": "fktn",
+      "style": "Shy",
+      "text": "ちょ、編み込み崩れちゃいますってばぁ……まぁ、プロデューサーならいっか",
+      "file": "fktn/07_pat_fad8761dc4bb5983.mp3",
+      "bytes": 100667
+    },
+    {
+      "tag": "pout",
+      "model": "fktn",
+      "style": "Angry",
+      "text": "おいっ！ つつきすぎじゃん！ さすがのあたしでも怒りますよぉー！？",
+      "file": "fktn/08_pout_b00c51bf8307d0a4.mp3",
+      "bytes": 64618
+    },
+    {
+      "tag": "pout",
+      "model": "fktn",
+      "style": "Angry",
+      "text": "ったく、プロデューサー暇なんですかぁ？ 触るならちゃんとギャラ発生しますからねっ！",
+      "file": "fktn/09_pout_29879d16e860b33b.mp3",
+      "bytes": 85934
+    },
+    {
+      "tag": "pout",
+      "model": "fktn",
+      "style": "Angry",
+      "text": "むぅ……もう知らないっすからね！ ったく、しょうがねーなぁ……",
+      "file": "fktn/10_pout_b2b9ba18f2fd9948.mp3",
+      "bytes": 68380
+    },
+    {
+      "tag": "coin",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "わっ！？ キラキラしてるっ！ おカネだいしゅきぃ～ 待ってくださーい！",
+      "file": "fktn/11_coin_22d46df3a1e796fc.mp3",
+      "bytes": 77157
+    },
+    {
+      "tag": "coin",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "えっ、それあたしの臨時ボーナスです！？ ありがたくいただきまーす",
+      "file": "fktn/12_coin_1a3b7f86d3a7f3c3.mp3",
+      "bytes": 69007
+    },
+    {
+      "tag": "coin",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "むふふふ……これがあればちびどもにも美味しいもの買ってあげられるかもぉ～",
+      "file": "fktn/13_coin_694c6a6689fff8ca.mp3",
+      "bytes": 82799
+    },
+    {
+      "tag": "coin",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "目の前におカネがっ！ ことね、全力ダッシュでーす",
+      "file": "fktn/14_coin_48f4d357911c82d4.mp3",
+      "bytes": 58976
+    },
+    {
+      "tag": "glowstick",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねだよっ",
+      "file": "fktn/15_glowstick_5d1170186d287d0b.mp3",
+      "bytes": 83740
+    },
+    {
+      "tag": "glowstick",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "へへっ そんなに振ってくれて、もうあたしにメロメロですね～？",
+      "file": "fktn/16_glowstick_c97c8c25c802a34c.mp3",
+      "bytes": 63364
+    },
+    {
+      "tag": "glowstick",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "アイドル藤田ことね、全力アピールっす！ 応援ありがとーございますっ",
+      "file": "fktn/17_glowstick_c0c4f7533f6b1397.mp3",
+      "bytes": 78097
+    },
+    {
+      "tag": "wake",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "ふぁ～よく寝たぁ！ プロデューサー、ことね復活でーす",
+      "file": "fktn/18_wake_a5fb9adaa39a97cf.mp3",
+      "bytes": 85307
+    },
+    {
+      "tag": "wake",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "おっけ～！ 充電完了っす！ 次のお仕事、なんでも来いですよぉ～",
+      "file": "fktn/19_wake_59a961b090154453.mp3",
+      "bytes": 87188
+    },
+    {
+      "tag": "sleep",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "はぁ～い。ちょっとだけお休みしますねぇ……おやすみなさい、プロデューサー。",
+      "file": "fktn/20_sleep_bb13db8829b436bb.mp3",
+      "bytes": 93457
+    },
+    {
+      "tag": "sleep",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "ふぁぁ……少しだけ寝ますね……起きたらまた頑張るっす……zzz",
+      "file": "fktn/21_sleep_4be6d4b9d65db15a.mp3",
+      "bytes": 114146
+    },
+    {
+      "tag": "dangle",
+      "model": "fktn",
+      "style": "Surprised",
+      "text": "うわわっ！？ プロデューサー、急に持ち上げないでくださいよぉー！",
+      "file": "fktn/22_dangle_73dc9aba98b54a50.mp3",
+      "bytes": 63678
+    },
+    {
+      "tag": "dangle",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "ちょっ、アウターずれちゃいますってばぁ！ 降ろしてくださーい！",
+      "file": "fktn/23_dangle_eeb6f198b4b5be3e.mp3",
+      "bytes": 65245
+    },
+    {
+      "tag": "dangle",
+      "model": "fktn",
+      "style": "Surprised",
+      "text": "ひゃっ！？ ぶらぶら揺らすの禁止っすからね！？",
+      "file": "fktn/24_dangle_31047bba6c1db8b7.mp3",
+      "bytes": 46437
+    },
+    {
+      "tag": "dizzy",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "うぅ～目が回るぅ……お星さまが通帳の周りを回ってるぅ……",
+      "file": "fktn/25_dizzy_9dd63b99407d38d8.mp3",
+      "bytes": 89696
+    },
+    {
+      "tag": "dizzy",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "ちょ、投げすぎですよぉプロデューサー！ これ労災っすからね……",
+      "file": "fktn/26_dizzy_289c35d4b1bdb3dc.mp3",
+      "bytes": 68380
+    },
+    {
+      "tag": "edge_peek",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "じーっ……プロデューサー、ちゃんと仕事してますぅ？",
+      "file": "fktn/27_edge_peek_fb608a76c5ec1dc7.mp3",
+      "bytes": 59916
+    },
+    {
+      "tag": "edge_peek",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "ひょっこり 画面の端っこにも世界一可愛いあたしがいますからね～",
+      "file": "fktn/28_edge_peek_e8958f73242ea190.mp3",
+      "bytes": 71828
+    },
+    {
+      "tag": "hook_done",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "お疲れさまでーす！ さすがプロデューサーっ ちょっと休憩します？",
+      "file": "fktn/29_hook_done_9437b129a1d20b44.mp3",
+      "bytes": 67126
+    },
+    {
+      "tag": "hook_done",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "完了っすね！ ナイスファイトですよぉ、プロデューサー",
+      "file": "fktn/30_hook_done_0096ea2094a82952.mp3",
+      "bytes": 53020
+    },
+    {
+      "tag": "hook_error",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "あれっ、なんかトラブルですかぁ？ 焦らず深呼吸していきましょ！",
+      "file": "fktn/31_hook_error_b55d85ca04b4a6e6.mp3",
+      "bytes": 69320
+    },
+    {
+      "tag": "hook_error",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "うわっ、エラーっすか？ 大丈夫、プロデューサーならすぐ直せますって！",
+      "file": "fktn/32_hook_error_4864d3cd3dc5577e.mp3",
+      "bytes": 75590
+    },
+    {
+      "tag": "work_focus",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "プロデューサーお仕事中っすね……よし、あたしも隣で応援モードでーす！",
+      "file": "fktn/33_work_focus_4b3aa19d2ea82184.mp3",
+      "bytes": 101608
+    },
+    {
+      "tag": "work_focus",
+      "model": "fktn",
+      "style": "Inner",
+      "text": "おっけ～、邪魔しないように静かに見守ってますねぇ",
+      "file": "fktn/34_work_focus_43f7df0113e116d9.mp3",
+      "bytes": 59916
+    },
+    {
+      "tag": "sleep_mumble",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "むにゃ……預金通帳のケタが……ふふふ……",
+      "file": "fktn/35_sleep_mumble_589cd2dd3648e58a.mp3",
+      "bytes": 78097
+    },
+    {
+      "tag": "sleep_mumble",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "ちびどもぉ……プリン取り合いしちゃダメだよぉ……zzz",
+      "file": "fktn/36_sleep_mumble_f85316abcff95dc7.mp3",
+      "bytes": 79038
+    },
+    {
+      "tag": "work_status_0",
+      "model": "fktn",
+      "style": "Inner",
+      "text": "プロデューサー、次の段取り考え中っす～",
+      "file": "fktn/37_work_status_0_5281286ed3c2f788.mp3",
+      "bytes": 53020
+    },
+    {
+      "tag": "work_status_1",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "ただいま全力作業中っす！ 隣で応援してますよぉ",
+      "file": "fktn/38_work_status_1_3e310b68a2505221.mp3",
+      "bytes": 69947
+    },
+    {
+      "tag": "work_status_2",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "ひと区切りついたっすね！ 整理完了でーす",
+      "file": "fktn/39_work_status_2_e44e73390210c6a7.mp3",
+      "bytes": 57408
+    },
+    {
+      "tag": "work_status_3",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "プロデューサー、ここ確認お願いしまーす！",
+      "file": "fktn/40_work_status_3_c25b04dfb8dfeec2.mp3",
+      "bytes": 46437
+    },
+    {
+      "tag": "work_status_4",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "お疲れさまでーす！ さすがプロデューサーっ",
+      "file": "fktn/41_work_status_4_43f5dd51d12e4d84.mp3",
+      "bytes": 42675
+    },
+    {
+      "tag": "work_status_5",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "うわっ、エラーっすか？ 焦らずいきましょ！",
+      "file": "fktn/42_work_status_5_2a1c945d3b35b054.mp3",
+      "bytes": 46750
+    },
+    {
+      "tag": "balance_0",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "わっ、お財布パンパンっす！ 今日はご褒美にプリン食べちゃいましょ",
+      "file": "fktn/43_balance_0_b09b274eee27399c.mp3",
+      "bytes": 71515
+    },
+    {
+      "tag": "balance_1",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "チャリンチャリン 残高ばっちり余裕ありっすよぉ！",
+      "file": "fktn/44_balance_1_e0c168b9d5101a8d.mp3",
+      "bytes": 52079
+    },
+    {
+      "tag": "balance_2",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "残高はまずまず順調っすね～、この調子でいきましょ",
+      "file": "fktn/45_balance_2_b6f109fec908ca8e.mp3",
+      "bytes": 65559
+    },
+    {
+      "tag": "balance_3",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "んー、そろそろ残高気にしたほうがいいかもっす……",
+      "file": "fktn/46_balance_3_4c77eb7c4b443f2c.mp3",
+      "bytes": 59916
+    },
+    {
+      "tag": "balance_4",
+      "model": "fktn",
+      "style": "Troubled",
+      "text": "うわっ、残高ピンチっすよプロデューサー！ 節約モード突入っす！",
+      "file": "fktn/47_balance_4_af81a3ac0919ba61.mp3",
+      "bytes": 72455
+    },
+    {
+      "tag": "balance_5",
+      "model": "fktn",
+      "style": "Sad",
+      "text": "すっからかんじゃないですかぁ……プロデューサー、おカネないっすぅ……",
+      "file": "fktn/48_balance_5_743e0e0e377f649f.mp3",
+      "bytes": 93457
+    }
+  ]
+}

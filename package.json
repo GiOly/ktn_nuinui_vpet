@@ -1,0 +1,69 @@
+{
+  "name": "ktn-nuinui-vpet",
+  "productName": "Kotone Chibigurumi Desktop Pet",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Gakuen Idolmaster Fujita Kotone Electron Desktop Pet (full dsh-pet feature & animation parity)",
+  "main": "src/main/index.mjs",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "shortcut": "node scripts/create-shortcut.mjs",
+    "pack:dir": "node scripts/build-portable.mjs --no-zip",
+    "build:portable": "node scripts/build-portable.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "assets:process": "python tools/asset_pipeline/process_assets.py",
+    "assets:slice": "python tools/asset_pipeline/slice_sheet.py",
+    "assets:webm": "python tools/asset_pipeline/pack_webm.py",
+    "assets:video": "python tools/asset_pipeline/video_pipeline.py",
+    "assets:keyframes": "python tools/asset_pipeline/prepare_keyframes.py",
+    "assets:seedance": "python tools/asset_pipeline/seedance_generate.py"
+  },
+  "build": {
+    "appId": "com.ktn.nuinui.vpet",
+    "productName": "Kotone Chibigurumi Desktop Pet",
+    "executableName": "藤田琴音桌宠",
+    "asar": true,
+    "asarUnpack": [
+      "src/renderer/assets/**"
+    ],
+    "files": [
+      "package.json",
+      "src/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "skins",
+        "to": "skins",
+        "filter": [
+          "**/*",
+          "!**/_video_pipeline_report.json"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "src/renderer/assets/icon.ico",
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "藤田琴音桌宠-v${version}-win-${arch}-portable.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
+  }
+}

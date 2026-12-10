@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ktn-skin:; img-src 'self' ktn-skin: data: blob:; media-src 'self' ktn-skin: data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>藤田ことね Desktop Pet</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Opt-in VP9-Alpha 1/255 alpha-fix filter (activated only when html.pet-alpha-fix is set) -->
+  <svg width="0" height="0" aria-hidden="true" style="position:fixed;width:0;height:0;pointer-events:none;overflow:hidden;">
+    <defs>
+      <filter id="ktn-alpha-fix">
+        <feComponentTransfer>
+          <feFuncA type="linear" slope="1" intercept="-0.0039215686" />
+        </feComponentTransfer>
+      </filter>
+    </defs>
+  </svg>
+  <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+  <!-- Single-pet local window stage (each pet owns its own compact transparent BrowserWindow) -->
+  <div id="pets-stage"></div>
+
+  <!-- Overhead Todo bubble panel (local to this pet window) -->
+  <div id="todo-panel" hidden></div>
+
+  <!-- Inline Floating Quick-Chat popup (dsh-pet parity) -->
+  <div id="quick-chat-host" hidden></div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

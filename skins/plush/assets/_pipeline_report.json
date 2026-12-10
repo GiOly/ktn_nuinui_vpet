@@ -1,0 +1,122 @@
+[
+  {
+    "source": "coin_sparkle.png",
+    "output": "coin_sparkle.png",
+    "keying": {
+      "mode": "magenta",
+      "bg_rgb": [
+        255.0,
+        1.0,
+        253.0
+      ],
+      "removed_ratio": 0.6466
+    },
+    "normalize": {
+      "empty": false,
+      "crop_box": [
+        90,
+        26,
+        430,
+        492
+      ],
+      "scaled_size": [
+        306,
+        420
+      ],
+      "paste_xy": [
+        103,
+        51
+      ]
+    }
+  },
+  {
+    "source": "idle_wave.png",
+    "output": "idle_wave.png",
+    "keying": {
+      "mode": "magenta",
+      "bg_rgb": [
+        255.0,
+        2.0,
+        253.0
+      ],
+      "removed_ratio": 0.6475
+    },
+    "normalize": {
+      "empty": false,
+      "crop_box": [
+        88,
+        26,
+        426,
+        491
+      ],
+      "scaled_size": [
+        305,
+        420
+      ],
+      "paste_xy": [
+        103,
+        51
+      ]
+    }
+  },
+  {
+    "source": "idol_cheer.png",
+    "output": "idol_cheer.png",
+    "keying": {
+      "mode": "magenta",
+      "bg_rgb": [
+        255.0,
+        2.0,
+        253.0
+      ],
+      "removed_ratio": 0.6451
+    },
+    "normalize": {
+      "empty": false,
+      "crop_box": [
+        82,
+        26,
+        427,
+        492
+      ],
+      "scaled_size": [
+        311,
+        420
+      ],
+      "paste_xy": [
+        100,
+        51
+      ]
+    }
+  },
+  {
+    "source": "work_focus.png",
+    "output": "work_focus.png",
+    "keying": {
+      "mode": "magenta",
+      "bg_rgb": [
+        255.0,
+        2.0,
+        253.0
+      ],
+      "removed_ratio": 0.6485
+    },
+    "normalize": {
+      "empty": false,
+      "crop_box": [
+        86,
+        26,
+        424,
+        492
+      ],
+      "scaled_size": [
+        305,
+        420
+      ],
+      "paste_xy": [
+        103,
+        51
+      ]
+    }
+  }
+]

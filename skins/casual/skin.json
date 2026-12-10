@@ -1,0 +1,136 @@
+{
+  "id": "casual",
+  "outfitCode": "casl-0000",
+  "name": {
+    "zh": "经典私服（2D Q版 · 全动态）",
+    "ja": "私服（2Dちびキャラ・フルアニメ）"
+  },
+  "description": {
+    "zh": "对齐 dsh-pet 完整无缝动画手感、专为藤田ことね定制的经典私服 2D Q 版（39 段透明 VP9-Alpha WebM）",
+    "ja": "藤田ことね専用フルアニメ私服スキン（39種透過VP9 WebM）"
+  },
+  "assetsDir": "assets",
+  "memesDir": "memes",
+  "groundLineRatio": 0.92,
+  "pools": {
+    "idle": ["idle"],
+    "turn": ["turn"],
+    "drag": ["dangle"],
+    "clicks": ["happy_pat", "shy_blush", "idle_wave", "pout"],
+    "impacts": ["bounce_dizzy"],
+    "moves": {
+      "default": { "minDist": 90, "maxDist": 260, "margin": 20, "leadSec": 1.25, "tailSec": 1.05 },
+      "actions": [
+        { "name": "walk" }
+      ]
+    },
+    "categories": [
+      {
+        "id": "偶像营业",
+        "weight": 24,
+        "actions": ["偶像飞吻营业", "挥舞荧光棒", "听歌打节拍", "idle_wave"]
+      },
+      {
+        "id": "存折与攒钱",
+        "weight": 14,
+        "actions": ["coin_sparkle", "偷偷看存折"]
+      },
+      {
+        "id": "小动作",
+        "weight": 18,
+        "actions": ["照镜子补发夹", "超大伸懒腰", "shy_blush", "happy_pat", "pout"]
+      },
+      {
+        "id": "吃什么",
+        "weight": 16,
+        "actions": ["吃布丁", "吃便利店饭团", "偷吃零食被抓包"]
+      },
+      {
+        "id": "姐姐日常",
+        "weight": 8,
+        "actions": ["给弟妹包礼物"]
+      }
+    ],
+    "events": {
+      "balance": [
+        "balance_0",
+        "balance_1",
+        "balance_2",
+        "balance_3",
+        "balance_4",
+        "balance_5"
+      ],
+      "whisper": ["whisper_1", "whisper_2", "idle_wave"],
+      "workStatus": [
+        "work_thinking",
+        "work_focus",
+        "work_result",
+        "work_waiting",
+        "挥舞荧光棒",
+        "work_error"
+      ]
+    },
+    "sleep": [
+      {
+        "start": ["sleep_start"],
+        "loop": ["sleep_loop"],
+        "end": ["sleep_wake"]
+      }
+    ]
+  },
+  "memes": {
+    "idol_cheer": "藤田ことね比耶眨眼营业，适合开心、完成任务、夸奖或可爱开场",
+    "coin_sparkle": "藤田ことね两眼冒金色星星扑向钱钱，适合提到赚钱、发工资或超兴奋",
+    "happy_pat": "藤田ことね眯眼举手超开心，适合被夸奖、感谢、摸头或心情很好",
+    "pout": "藤田ことね叉腰鼓腮帮子小生气，适合吐槽、撒娇抱怨或被捉弄",
+    "bounce_dizzy": "藤田ことね圈圈眼晕乎乎坐倒，适合累瘫、头晕或忙晕了",
+    "sleep_loop": "藤田ことね抱膝安睡打盹，适合困了、晚安、休息或长时间待机",
+    "work_focus": "藤田ことね握拳元气加油，适合鼓励制作人、开始排练或认真努力"
+  },
+  "actions": {
+    "idle": { "image": "idle.png", "video": "idle.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.024 },
+    "idle_blink": { "image": "idle_blink.png", "loop": false, "durationMs": 160, "breathAmp": 0.024 },
+    "idle_wave": { "image": "idle_wave.png", "video": "idle_wave.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.028 },
+    "walk": { "image": "walk.png", "video": "walk.webm", "loop": false, "durationMs": 5210, "breathAmp": 0.03 },
+    "walk_left": { "image": "walk.png", "video": "walk_left.webm", "loop": false, "durationMs": 5210, "breathAmp": 0.03 },
+    "happy_pat": { "image": "happy_pat.png", "video": "happy_pat.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.032 },
+    "shy_blush": { "image": "happy_pat.png", "video": "shy_blush.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.028 },
+    "pout": { "image": "pout.png", "video": "pout.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
+    "dangle": { "image": "dangle.png", "video": "dangle.webm", "loop": false, "startSec": 1.25, "holdLoop": [4.0, 6.0], "durationMs": 8040, "breathAmp": 0.015 },
+    "bounce_dizzy": { "image": "bounce_dizzy.png", "video": "bounce_dizzy.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
+    "turn": { "image": "idle.png", "video": "turn.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
+    "edge_peek": { "image": "edge_peek.png", "video": "edge_peek.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.018 },
+    "edge_cling": { "image": "edge_cling_open.png", "video": "edge_cling.webm", "aspect": "16:9", "loop": false, "durationMs": 5000, "breathAmp": 0.014 },
+    "edge_cling_open": { "image": "edge_cling_open.png", "aspect": "16:9", "loop": true, "durationMs": 6000, "breathAmp": 0.014 },
+    "edge_cling_blink": { "image": "edge_cling_blink.png", "aspect": "16:9", "loop": false, "durationMs": 160, "breathAmp": 0.014 },
+    "edge_peek_rest": { "image": "edge_peek_rest.png", "aspect": "16:9", "loop": true, "durationMs": 6000, "breathAmp": 0.014 },
+    "edge_peek_rest_left": { "image": "edge_peek_rest_left.png", "aspect": "16:9", "loop": true, "durationMs": 6000, "breathAmp": 0.014 },
+    "sleep_start": { "image": "sleep_loop.png", "video": "sleep_start.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.015 },
+    "sleep_loop": { "image": "sleep_loop.png", "video": "sleep_loop.webm", "loop": true, "durationMs": 8000, "breathAmp": 0.035 },
+    "sleep_wake": { "image": "idle_wave.png", "video": "sleep_wake.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.025 },
+    "coin_sparkle": { "image": "coin_sparkle.png", "video": "coin_sparkle.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.034 },
+    "work_thinking": { "image": "work_focus.png", "video": "work_thinking.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.018 },
+    "work_focus": { "image": "work_focus.png", "video": "work_focus.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.018 },
+    "work_result": { "image": "idle_wave.png", "video": "work_result.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
+    "work_waiting": { "image": "edge_peek.png", "video": "work_waiting.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
+    "work_error": { "image": "pout.png", "video": "work_error.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
+    "whisper_1": { "image": "idle_wave.png", "video": "whisper_1.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
+    "whisper_2": { "image": "edge_peek.png", "video": "whisper_2.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
+    "balance_0": { "image": "coin_sparkle.png", "video": "balance_0.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.03 },
+    "balance_1": { "image": "idol_cheer.png", "video": "balance_1.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.028 },
+    "balance_2": { "image": "idle.png", "video": "balance_2.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
+    "balance_3": { "image": "work_focus.png", "video": "balance_3.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
+    "balance_4": { "image": "pout.png", "video": "balance_4.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.02 },
+    "balance_5": { "image": "bounce_dizzy.png", "video": "balance_5.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
+    "偶像飞吻营业": { "image": "idol_cheer.png", "video": "偶像飞吻营业.webm", "loop": false, "durationMs": 6000 },
+    "挥舞荧光棒": { "image": "idol_cheer.png", "video": "挥舞荧光棒.webm", "loop": false, "durationMs": 8000 },
+    "偷偷看存折": { "image": "coin_sparkle.png", "video": "偷偷看存折.webm", "loop": false, "durationMs": 8000 },
+    "照镜子补发夹": { "image": "idle.png", "video": "照镜子补发夹.webm", "loop": false, "durationMs": 6000 },
+    "超大伸懒腰": { "image": "happy_pat.png", "video": "超大伸懒腰.webm", "loop": false, "durationMs": 6000 },
+    "听歌打节拍": { "image": "idle_wave.png", "video": "听歌打节拍.webm", "loop": false, "durationMs": 8000 },
+    "吃布丁": { "image": "happy_pat.png", "video": "吃布丁.webm", "loop": false, "durationMs": 8000 },
+    "吃便利店饭团": { "image": "idle.png", "video": "吃便利店饭团.webm", "loop": false, "durationMs": 8000 },
+    "偷吃零食被抓包": { "image": "pout.png", "video": "偷吃零食被抓包.webm", "loop": false, "durationMs": 8000 },
+    "给弟妹包礼物": { "image": "happy_pat.png", "video": "给弟妹包礼物.webm", "loop": false, "durationMs": 8000 }
+  }
+}

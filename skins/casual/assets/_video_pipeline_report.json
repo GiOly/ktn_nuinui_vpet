@@ -1,0 +1,641 @@
+[
+  {
+    "source": "balance_0.mp4",
+    "output": "balance_0.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "balance_1.mp4",
+    "output": "balance_1.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "balance_2.mp4",
+    "output": "balance_2.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "balance_3.mp4",
+    "output": "balance_3.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "balance_4.mp4",
+    "output": "balance_4.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "balance_5.mp4",
+    "output": "balance_5.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "bounce_dizzy.mp4",
+    "output": "bounce_dizzy.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "coin_sparkle.mp4",
+    "output": "coin_sparkle.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "dangle.mp4",
+    "output": "dangle.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    },
+    "keyint": 12,
+    "seamless_hold_loop": [
+      4,
+      6
+    ]
+  },
+  {
+    "source": "edge_peek.mp4",
+    "output": "edge_peek.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "happy_pat.mp4",
+    "output": "happy_pat.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "idle.mp4",
+    "output": "idle.webm",
+    "frames": 144,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    },
+    "keyint": 12,
+    "continuous_idle_loop": true
+  },
+  {
+    "source": "idle_wave.mp4",
+    "output": "idle_wave.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "idol_cheer.mp4",
+    "output": "idol_cheer.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "pout.mp4",
+    "output": "pout.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "shy_blush.mp4",
+    "output": "shy_blush.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "sleep_loop.mp4",
+    "output": "sleep_loop.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "sleep_start.mp4",
+    "output": "sleep_start.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "sleep_wake.mp4",
+    "output": "sleep_wake.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "turn.mp4",
+    "output": "turn.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    },
+    "keyint": 12
+  },
+  {
+    "source": "walk.mp4",
+    "output": "walk.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "whisper_1.mp4",
+    "output": "whisper_1.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "whisper_2.mp4",
+    "output": "whisper_2.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "work_error.mp4",
+    "output": "work_error.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "work_focus.mp4",
+    "output": "work_focus.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "work_result.mp4",
+    "output": "work_result.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "work_thinking.mp4",
+    "output": "work_thinking.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "work_waiting.mp4",
+    "output": "work_waiting.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "偶像飞吻营业.mp4",
+    "output": "偶像飞吻营业.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "偷偷看存折.mp4",
+    "output": "偷偷看存折.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "偷吃零食被抓包.mp4",
+    "output": "偷吃零食被抓包.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "吃便利店饭团.mp4",
+    "output": "吃便利店饭团.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "吃布丁.mp4",
+    "output": "吃布丁.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "听歌打节拍.mp4",
+    "output": "听歌打节拍.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "挥舞荧光棒.mp4",
+    "output": "挥舞荧光棒.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    },
+    "keyint": 12
+  },
+  {
+    "source": "照镜子补发夹.mp4",
+    "output": "照镜子补发夹.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "给弟妹包礼物.mp4",
+    "output": "给弟妹包礼物.webm",
+    "frames": 193,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "超大伸懒腰.mp4",
+    "output": "超大伸懒腰.webm",
+    "frames": 145,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    }
+  },
+  {
+    "source": "edge_cling.mp4",
+    "output": "edge_cling.webm",
+    "frames": 121,
+    "fps": 24,
+    "size": [
+      960,
+      540
+    ],
+    "backdrop_mode": "magenta+isnet",
+    "anchor": {
+      "center_x": 432,
+      "height": 322.4,
+      "max_y": 421.6
+    },
+    "keyint": 12
+  },
+  {
+    "action": "walk_left",
+    "output": "walk_left.webm",
+    "note": "Mirrored side-profile walk with tracked left-temple pearl hairpins from side.png"
+  }
+]

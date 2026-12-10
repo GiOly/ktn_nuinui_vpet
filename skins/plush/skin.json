@@ -1,0 +1,31 @@
+{
+  "id": "plush",
+  "outfitCode": "casl-0000-plush",
+  "name": {
+    "zh": "实物绒毛ちびぐるみ（私服版）",
+    "ja": "ぬいぐるみ実物風（私服）"
+  },
+  "description": {
+    "zh": "柔软短毛绒实物娃娃质感的藤田ことね经典私服皮肤包",
+    "ja": "もこもこ実物ぬいぐるみ質感の藤田ことね私服スキン"
+  },
+  "assetsDir": "assets",
+  "groundLineRatio": 0.92,
+  "actions": {
+    "idle": { "image": "idle.png", "loop": true, "breathAmp": 0.025 },
+    "idle_blink": { "image": "idle_blink.png", "loop": false, "durationMs": 160, "breathAmp": 0.025 },
+    "idle_wave": { "image": "idle_wave.png", "loop": false, "durationMs": 2200, "breathAmp": 0.028 },
+    "walk": { "image": "walk.png", "loop": true, "breathAmp": 0.03 },
+    "happy_pat": { "image": "happy_pat.png", "loop": false, "durationMs": 2200, "breathAmp": 0.032 },
+    "pout": { "image": "pout.png", "loop": false, "durationMs": 2600, "breathAmp": 0.02 },
+    "dangle": { "image": "dangle.png", "loop": true, "breathAmp": 0.015 },
+    "bounce_dizzy": { "image": "bounce_dizzy.png", "loop": false, "durationMs": 2400, "breathAmp": 0.02 },
+    "edge_peek": { "image": "edge_peek.png", "loop": true, "breathAmp": 0.018 },
+    "sleep_start": { "image": "sleep_loop.png", "loop": false, "durationMs": 1200, "breathAmp": 0.015 },
+    "sleep_loop": { "image": "sleep_loop.png", "loop": true, "breathAmp": 0.035 },
+    "sleep_wake": { "image": "idle.png", "loop": false, "durationMs": 1100, "breathAmp": 0.025 },
+    "coin_sparkle": { "image": "coin_sparkle.png", "loop": true, "breathAmp": 0.034 },
+    "idol_cheer": { "image": "idol_cheer.png", "loop": true, "breathAmp": 0.032 },
+    "work_focus": { "image": "work_focus.png", "loop": true, "breathAmp": 0.018 }
+  }
+}

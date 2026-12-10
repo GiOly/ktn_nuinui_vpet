@@ -1,0 +1,15 @@
+node_modules/
+dist/
+out/
+raw/
+reference/
+video_dsh_v2/
+.tmp/
+*.log
+*.lnk
+.env
+.env.*
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

@@ -1,0 +1,317 @@
+{
+  "globalPrefix": "固定机位正正面平视镜头（全程严禁推拉摇移与镜头抖动），2D日系二次元Q版动漫赛璐璐画风，严格保持首尾帧中Q版藤田ことね（蜂蜜金双麻花辫、深灰棕蝴蝶结、左额白色珍珠发夹、薄荷绿/浅紫/奶油白复古防风外套、鹅黄Spring卫衣、紫格纹短裙、姜黄运动鞋）的造型、比例与线条完全一致。背景始终为纯粹均匀的纯色幕布，无任何地面阴影、渐变或杂物。人物双脚落点恒定于画面水平正中，四周距边缘留足安全边距绝不裁切；若出现道具必须由虚到实浮现并在结束前化为光点消散，最终无缝回到尾帧姿态。",
+  "actions": [
+    {
+      "id": "idle",
+      "pool": "idle",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "原地待机呼吸：身体轻柔有节奏地微幅上下呼吸起伏，每隔2秒自然轻快眨眼，蜂蜜金双麻花辫随呼吸轻微晃动，中间3~6秒头部俏皮地微向左再微向右歪头露出自信可爱的猫嘴笑颜，最后平稳回正回到标准站立。"
+    },
+    {
+      "id": "turn",
+      "pool": "turn",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle_mirror",
+      "prompt": "原地轻快转身换朝向：双脚在画面水平正中原点轻快原地小步轴心转体切换朝向，蜂蜜金双麻花辫与紫格纹百褶短裙随转身自然轻盈飘动，全程保持原地不位移、人物画幅大小丝毫不变、严禁镜头拉近放大，最后轻快收步站稳自然微笑无缝衔接尾帧镜像站立姿态。"
+    },
+    {
+      "id": "edge_peek",
+      "pool": "edge",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "东张西望转向：双脚原地不动，身体轻巧微侧，一只小手俏皮抬到脸颊旁，琥珀金大眼闪闪发亮先好奇地向左张望再转向右侧打量，麻花辫随转头轻甩，随后放下手平滑回正。"
+    },
+    {
+      "id": "walk",
+      "pool": "moves",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "轻快偶像小跑：原地如跑步机般轻快交替迈步小跑，姜黄运动鞋欢快抬脚落地，双臂自然前后摆动，双麻花辫跟着节奏一蹦一跳，脸上挂着元气满满的灿烂笑容，全程双脚保持在画面水平中心不横移，最后收步并脚站稳。"
+    },
+    {
+      "id": "crab_walk",
+      "pool": "moves",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "俏皮螃蟹横移踏步：面对镜头原地俏皮地微曲膝盖，两只小手举在胸前轻轻比出小剪刀手晃动，双脚原地轻快左右交替小幅点步（不离开画面中心），表情鬼马可爱，最后放下手回到标准站立。"
+    },
+    {
+      "id": "happy_pat",
+      "pool": "clicks",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "摸头开心跃动：先害羞眯起笑眼脸颊泛起桃粉红晕，接着开心得原地轻快垂直跳起，双手高举欢呼，头顶短暂浮现两颗半透明粉色小爱心并很快淡去，轻盈落地站稳回到站立。"
+    },
+    {
+      "id": "shy_blush",
+      "pool": "clicks",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "被夸世界第一可爱害羞：脸颊瞬间泛起桃粉红晕，双手羞涩抬起轻捂双颊，眼睛眯成害羞的弧形，身体原地轻轻左右扭动、双麻花辫跟着轻晃，偶尔从指缝偷看一眼，最后放下手平复情绪回到站立。"
+    },
+    {
+      "id": "pout",
+      "pool": "clicks",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "连戳傲娇吐槽：双手叉腰，眉毛微皱鼓起腮帮子表示抗议，原地小幅轴转45度闭眼微微昂头「哼」了一声，随后松开叉腰转回正面露出有点嘴硬心软的小表情回到站立。"
+    },
+    {
+      "id": "idle_wave",
+      "pool": "clicks",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "元气挥手打招呼：高高举起一只手朝镜头活力满满地左右挥手打招呼，身体随挥手轻快左右微晃，露出明朗自信的偶像笑颜，最后自然放下手臂回到站立。"
+    },
+    {
+      "id": "dangle",
+      "pool": "drag",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "原地悬空呆萌反馈（画面中绝对不能出现任何人的手、手指或抓手，仅角色独自悬空）：角色身体突然轻轻竖直向上浮起离地约10%，双脚悬空微微前后轻晃，双臂自然微微向外张开保持平衡，双麻花辫轻轻飘起，琥珀大眼睁圆露出可爱惊讶的「o」小嘴，随后轻柔垂直落回原地站稳回到首尾帧站立姿态。"
+    },
+    {
+      "id": "bounce_dizzy",
+      "pool": "impacts",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "撞击眩晕坐倒：身体一晃原地一屁股坐倒，双眼变成可爱的旋转圈圈眼，摇晃小脑袋，头顶短暂浮现两颗旋转金色小星星后消散，随后双手撑地拍拍紫格纹裙子原地站起恢复站立。"
+    },
+    {
+      "id": "idol_cheer",
+      "pool": "categories:偶像与赚钱",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "世界第一可爱偶像营业：右手俏皮举到右眉旁比出招牌V字剪刀手，左眼元气眨眼Wink，左手叉腰，接着原地轻快旋转一圈展示薄荷撞色外套与双麻花辫，身边短暂飘出几颗金色小星光后消散，稳稳回到站立。"
+    },
+    {
+      "id": "coin_sparkle",
+      "pool": "categories:偶像与赚钱",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "闪亮金币两眼放光：眼前凭空由虚到实浮现一枚旋转闪亮的金色硬币，ことね双眼立刻闪烁出大颗金色四角星芒，开心地微微前倾伸出双手欢呼抛接金币，结束前金币化作金色光点消散，恢复站立。"
+    },
+    {
+      "id": "偶像飞吻营业",
+      "pool": "categories:偶像与赚钱",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "偶像飞吻营业：右手轻点唇边俏皮眨眼Wink，接着向镜头方向优雅送出一个飞吻，一颗半透明粉色小爱心从指尖飘出缓缓消散，最后露出小恶魔般自信微笑回到站立。"
+    },
+    {
+      "id": "挥舞荧光棒",
+      "pool": "categories:偶像与赚钱",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "挥舞金黄应援荧光棒：双手由虚到实浮现两根明亮的柠檬黄应援荧光棒，ことね跟着轻快节拍左右交替挥舞打Call，脚尖原地轻点，笑容元气十足，结束前荧光棒化作星光消散回到站立。"
+    },
+    {
+      "id": "偷偷看存折",
+      "pool": "categories:偶像与赚钱",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "偷偷瞄存折充能：先警惕地左右瞄了一眼确认没人偷看，接着由虚到实掏出小存折偷偷翻看一眼，嘴角忍不住疯狂上扬露出「むふふ」得意偷笑，最后迅速收起存折化光消散装作若无其事回到站立。"
+    },
+    {
+      "id": "照镜子补发夹",
+      "pool": "categories:小动作",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "照小镜子整理珍珠发夹：左手由虚到实浮现一面可爱圆手镜，右手轻轻触碰整理左额上的白色珍珠发夹，对着镜子满意地眨眼确认自己世界第一可爱，最后手镜化光消散回到站立。"
+    },
+    {
+      "id": "超大伸懒腰",
+      "pool": "categories:小动作",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "超大伸懒腰：双臂高高向头顶伸展，打出一个可爱的小哈欠，身体微微舒展后晃晃肩膀抖擞精神，放下双臂露出元气笑脸回到站立。"
+    },
+    {
+      "id": "听歌打节拍",
+      "pool": "categories:小动作",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "悠闲哼歌打节拍：开心地左右轻晃小脑袋和身体，一只脚尖有节奏地轻点地面，双手跟着旋律轻快摆动，头顶短暂飘出一两枚可爱音符后淡去，最后平稳回到站立。"
+    },
+    {
+      "id": "吃布丁",
+      "pool": "categories:吃什么",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "ことね吃焦糖布丁：双手前由虚到实浮现一小碟Q弹焦糖布丁和小勺子，ことね挖起一小勺放进嘴里，瞬间幸福地眯起笑眼脸颊泛红摇晃双麻花辫，最后碟子与勺子化光消散回到站立。"
+    },
+    {
+      "id": "吃便利店饭团",
+      "pool": "categories:吃什么",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "打工间隙吃饭团：双手由虚到实捧出一个海苔三角饭团，ことね大口咬下一口鼓着腮帮子满足地咀嚼点头，表情超级治愈，最后饭团消散拍拍手回到站立。"
+    },
+    {
+      "id": "偷吃零食被抓包",
+      "pool": "categories:吃什么",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "偷吃小零食被抓包：手里由虚到实拿出一小块饼干正偷偷往嘴里塞，突然猛地一惊睁大眼睛定住，慌忙把饼干背到身后露出心虚讨好的尴尬笑脸，饼干消散后装作无事发生回到站立。"
+    },
+    {
+      "id": "给弟妹包礼物",
+      "pool": "categories:日常玩耍",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "给弟妹挑礼物：双手前由虚到实浮现一个系着黄色丝带的迷你可爱礼物盒，ことね满脸温柔姐姐笑容轻轻整理盒上的蝴蝶结并开心晃了晃，结束前礼物盒化光消散回到站立。"
+    },
+    {
+      "id": "whisper_1",
+      "pool": "events.whisper",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "碎碎念倾身搭话：俏皮地微微向前倾身，单手轻托下巴眼神灵动地看向屏幕，嘴巴一张一合像在撒娇碎碎念，双麻花辫轻摆，随后直起身回到站立。"
+    },
+    {
+      "id": "whisper_2",
+      "pool": "events.whisper",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "原地敲屏幕叫制作人（严禁镜头拉近或放大人物，全程保持完整全身与首尾帧同等大小）：双脚稳稳站在画面中央不动，微微前倾探头，抬起一只小手向前对着空气轻敲两下像在敲玻璃引起注意，歪头露出俏皮微笑，随后放下手直起身回到站立。"
+    },
+    {
+      "id": "work_thinking",
+      "pool": "events.workStatus",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "工作状态-思考冒泡：食指轻点下巴微微歪头认真思考，眼珠向上转动，头顶短暂冒出一两个小小白色思考泡泡后消散，随后放下手回到站立。"
+    },
+    {
+      "id": "work_focus",
+      "pool": "events.workStatus",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "工作状态-认真打工应援：眼神专注有干劲，右手握拳元气满满地向上挥拳加油两下，微微点头露出可靠的笑容，随后放松双手回到标准站立。"
+    },
+    {
+      "id": "work_result",
+      "pool": "events.workStatus",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "工作状态-清点归档：手里由虚到实浮现小笔记本翻看确认，接着抬手比出一个利落的OK手势满意点头，笔记本化光消散回到站立。"
+    },
+    {
+      "id": "work_waiting",
+      "pool": "events.workStatus",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "工作状态-等待确认：双手背在身后微微踮起脚尖，身体轻轻左右晃动，眼神期待地望着屏幕等待制作人回应，最后脚跟落下回到站立。"
+    },
+    {
+      "id": "work_error",
+      "pool": "events.workStatus",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "工作状态-出错慌张安抚：先慌张地左右摆手额角冒出一滴可爱蓝汗珠，紧接着拍拍自己胸口深呼吸并露出鼓励微笑，汗珠消散后回到站立。"
+    },
+    {
+      "id": "balance_0",
+      "pool": "events.balance",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "余额-钱袋满溢（存折大丰收）：怀里由虚到实浮现一本金光闪闪的小存折和飘散的金光粒子，ことね两眼放光捧着存折偷笑得合不拢嘴，原地开心小跳，结束前存折化光消散回到站立。"
+    },
+    {
+      "id": "balance_1",
+      "pool": "events.balance",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "余额-金袋叮当：右手掌心由虚到实浮现一个小巧鼓鼓的黄色零钱包，轻轻晃两下露出满意得意的笑脸并比出小小点赞，结束前零钱包淡去回到站立。"
+    },
+    {
+      "id": "balance_2",
+      "pool": "events.balance",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "余额-钱袋如常：手中由虚到实浮现一个小记账本，认真翻看一页后安心地点点头露出一抹轻松微笑，记账本化光消散回到站立。"
+    },
+    {
+      "id": "balance_3",
+      "pool": "events.balance",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "余额-数金皱眉：微微低头掰着两只小手的手指头认真算账，眉毛轻轻皱起思考省钱计划，随后振作抬起头回到站立。"
+    },
+    {
+      "id": "balance_4",
+      "pool": "events.balance",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "余额-袋空如洗：双手由虚到实变出一个扁扁的小钱包倒过来用力抖了抖，什么也没掉出来，ことね露出委屈冒汗的可爱垮脸，随后钱包消散叹口气回到站立。"
+    },
+    {
+      "id": "balance_5",
+      "pool": "events.balance",
+      "duration": 8,
+      "firstFrame": "idle",
+      "lastFrame": "idle",
+      "prompt": "余额-分文不剩：先双手抱头露出大受打击的惊呆表情微微后仰，紧接着迅速振作起来双手握拳露出绝不服输的打工斗志，回到标准站立。"
+    },
+    {
+      "id": "sleep_start",
+      "pool": "sleep",
+      "duration": 6,
+      "firstFrame": "idle",
+      "lastFrame": "sleep_loop",
+      "prompt": "入睡过程：从正面站立开始揉揉眼睛打个小哈欠，眼皮渐渐沉重，原地慢慢蹲坐下来抱膝坐好，双手轻拢在膝盖上，头轻轻低垂、双眼安静闭合进入熟睡坐姿，严格停在尾帧坐睡姿不再起身。"
+    },
+    {
+      "id": "sleep_loop",
+      "pool": "sleep",
+      "duration": 8,
+      "firstFrame": "sleep_loop",
+      "lastFrame": "sleep_loop",
+      "prompt": "安睡无限循环：保持闭眼抱膝坐睡姿完全不动，身体随平稳深呼吸极其轻柔地微幅起伏，头顶每隔3秒缓缓飘出一枚半透明淡蓝Zzz字样向上消散，第8秒与首帧完美重合实现无缝循环。"
+    },
+    {
+      "id": "sleep_wake",
+      "pool": "sleep",
+      "duration": 6,
+      "firstFrame": "sleep_loop",
+      "lastFrame": "idle",
+      "prompt": "睡醒起身：从熟睡坐姿睫毛微颤睁开琥珀金大眼，揉揉眼睛伸个小小懒腰，随后原地轻快站起身整理一下薄荷色外套与双麻花辫，恢复元气满满的标准正面站立。"
+    }
+  ]
+}

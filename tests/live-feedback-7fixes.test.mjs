@@ -1,0 +1,1348 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { createAnimPlayer } from '../src/renderer/anim-player.mjs';
+
+import { ACTION_LABELS, DEFAULT_CONFIG } from '../src/core/constants.mjs';
+import { actionPercent, DEFAULT_WEIGHTS, rollNextWeightedAnimation } from '../src/core/animation-scheduler.mjs';
+import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
+import { getPrecacheQuoteEntries } from '../src/core/quotes.mjs';
+import { createVoiceService } from '../src/main/services/voice-service.mjs';
+import {
+  createPlushPhysics,
+  DROP_SETTLE_DEPTH_PX,
+  EDGE_PEEK_DEFAULT_EXPOSURE,
+  EDGE_PEEK_HOVER_EXPOSURE,
+  EDGE_PEEK_MIN_VISIBLE_PX,
+  EDGE_PEEK_TILT_DEG,
+  EDGE_PEEK_HOVER_TILT_DEG
+} from '../src/core/physics.mjs';
+import { createStateMachine } from '../src/core/state-machine.mjs';
+
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const PROJECT_ROOT = resolve(__dirname, '..');
+const CASUAL_SKIN = JSON.parse(
+  readFileSync(join(PROJECT_ROOT, 'skins', 'casual', 'skin.json'), 'utf8')
+);
+
+test('#1 Speech bubble and chat message white-space rules prevent vertical template-literal gaps', () => {
+  const css = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  const bubbleRule = css.match(/\.speech-bubble\s*\{[^}]*\}/);
+  assert.ok(bubbleRule, '.speech-bubble rule must exist');
+  assert.match(bubbleRule[0], /white-space:\s*normal/, '.speech-bubble must use white-space: normal');
+  assert.doesNotMatch(bubbleRule[0], /white-space:\s*pre-wrap/, '.speech-bubble must not use pre-wrap');
+
+  const textRule = css.match(/\.speech-text\s*\{[^}]*\}/);
+  assert.ok(textRule, '.speech-text rule must exist');
+  assert.match(textRule[0], /white-space:\s*pre-wrap/, '.speech-text must preserve explicit line breaks');
+
+  const chatHtml = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'chat.html'), 'utf8');
+  const msgRule = chatHtml.match(/\.msg\s*\{[^}]*\}/);
+  assert.ok(msgRule, '.msg rule must exist in chat.html');
+  assert.match(msgRule[0], /white-space:\s*normal/, '.msg must use white-space: normal');
+  assert.match(chatHtml, /\.msg-text\s*\{[^}]*white-space:\s*pre-wrap/, '.msg-text must use white-space: pre-wrap');
+});
+
+test('#2 & #8 Move pool uses side-profile walk exclusively and crab_walk is completely removed', () => {
+  const moveActions = CASUAL_SKIN.pools.moves.actions.map((a) => a.name);
+  assert.deepEqual(moveActions, ['walk']);
+  assert.equal(CASUAL_SKIN.pools.moves.default.leadSec, 1.25);
+  assert.equal(CASUAL_SKIN.pools.moves.default.tailSec, 1.05);
+
+  // #8: crab_walk removed completely from skin.json (actions & pools), constants, menu-builder, and assets
+  assert.equal(Object.prototype.hasOwnProperty.call(CASUAL_SKIN.actions, 'crab_walk'), false, 'crab_walk must be removed from skin.json actions');
+  for (const cat of CASUAL_SKIN.pools.categories || []) {
+    assert.ok(!cat.actions.includes('crab_walk'), `crab_walk must not remain in category ${cat.id}`);
+  }
+  assert.equal(Object.prototype.hasOwnProperty.call(ACTION_LABELS, 'crab_walk'), false, 'crab_walk must be removed from ACTION_LABELS');
+  assert.match(CASUAL_SKIN.description.zh, /39/, 'casual skin description zh should report 39 WebMs (including edge_cling)');
+  assert.match(CASUAL_SKIN.description.ja, /39/, 'casual skin description ja should report 39 WebMs (including edge_cling)');
+
+  const menu = buildPetMenuTemplate({
+    config: DEFAULT_CONFIG,
+    runtime: {},
+    skins: [CASUAL_SKIN],
+    activeSkin: CASUAL_SKIN,
+    visible: true,
+    handlers: {
+      triggerAction() {},
+      openChat() {},
+      triggerWhisper() {},
+      toggleTodo() {},
+      queryWeather() {},
+      queryBalance() {},
+      toggleSleep() {},
+      setToy() {},
+      selectSkin() {},
+      setScale() {},
+      setLanguage() {},
+      openSettings() {},
+      toggleConfig() {},
+      toggleVisibility() {},
+      resetPosition() {},
+      quit() {}
+    }
+  });
+  const menuJson = JSON.stringify(menu);
+  assert.ok(!menuJson.includes('crab_walk') && !menuJson.includes('螃蟹'), 'menu-builder must not expose crab_walk');
+
+  const crabWebm = join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'crab_walk.webm');
+  assert.equal(existsSync(crabWebm), false, 'crab_walk.webm must be deleted');
+
+  const walkWebm = join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'walk.webm');
+  assert.ok(existsSync(walkWebm) && statSync(walkWebm).size > 20_000, 'walk.webm must exist');
+});
+
+test('#3 Gentle drag release continues playing dangle outro instead of restarting', () => {
+  const sm = createStateMachine({ pools: CASUAL_SKIN.pools, skin: CASUAL_SKIN });
+  sm.onDragStart();
+  const dragResolved = sm.resolve({ walking: false, thrown: false, fixedEnabled: false, facing: 1 });
+  assert.equal(dragResolved.action, 'dangle');
+
+  sm.onDragEnd({ thrown: false, dangleRemainingMs: 1800, shouldEdgePeek: null });
+  const dropResolved = sm.resolve({ walking: false, thrown: false, fixedEnabled: false, facing: 1 });
+  assert.equal(dropResolved.action, 'dangle');
+  assert.equal(dropResolved.continueCurrent, true, 'gentle drop must set continueCurrent: true');
+
+  // Releasing into edge peek should NOT create a dangle landing oneShot
+  const sm2 = createStateMachine({ pools: CASUAL_SKIN.pools, skin: CASUAL_SKIN });
+  sm2.onDragStart();
+  sm2.onDragEnd({ thrown: false, dangleRemainingMs: 1800, shouldEdgePeek: 'left' });
+  const peekResolved = sm2.resolve({
+    walking: false,
+    thrown: false,
+    edgePeekSide: 'left',
+    fixedEnabled: false,
+    facing: 1
+  });
+  assert.equal(peekResolved.action, 'edge_cling_open');
+  assert.equal(peekResolved.loop, true);
+  assert.equal(peekResolved.forceLoop, true);
+});
+
+test('#4 Speaking state drives talking gestures from whisper pool without mid-clip interruption', () => {
+  const sm = createStateMachine({ pools: CASUAL_SKIN.pools, skin: CASUAL_SKIN });
+  const whisperPool = CASUAL_SKIN.pools.events.whisper;
+  assert.ok(Array.isArray(whisperPool) && whisperPool.length >= 2);
+
+  const first = sm.resolve({ speaking: true, walking: false, thrown: false, facing: 1 });
+  assert.ok(whisperPool.includes(first.action), `expected whisper action, got ${first.action}`);
+  assert.equal(first.loop, false);
+
+  // Clip ends while still speaking -> rotates to another talking action
+  sm.onClipEnded(first.action);
+  const second = sm.resolve({ speaking: true, walking: false, thrown: false, facing: 1 });
+  assert.ok(whisperPool.includes(second.action), `expected whisper action, got ${second.action}`);
+  assert.notEqual(second.action, first.action, 'long speech should rotate talking actions');
+
+  // Voice stops mid-clip -> MUST finish current talking clip instead of cutting abruptly!
+  const midClip = sm.resolve({ speaking: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(midClip.action, second.action, 'stopping voice mid-clip must not chop speakingAction');
+
+  // Clip ends after voice stopped -> returns cleanly to idle
+  sm.onClipEnded(second.action);
+  const after = sm.resolve({ speaking: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(after.action, 'idle');
+});
+
+test('#5 Calm default animation weights and mandatory idle breather after ambient action', () => {
+  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 84, turn: 0, move: 10 });
+  assert.deepEqual(DEFAULT_WEIGHTS, { idle: 84, turn: 0, move: 10 });
+  assert.equal(actionPercent(DEFAULT_WEIGHTS), 6, 'remaining category action weight must be 6%');
+
+  // Verify rolled probabilities align with { idle: 84, turn: 0, move: 10, categories: 6 }
+  const idleRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.83 });
+  assert.equal(idleRoll.kind, 'idle');
+  const moveRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.85 });
+  assert.equal(moveRoll.kind, 'move');
+  assert.equal(moveRoll.action, 'walk');
+  const catRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.95 });
+  assert.equal(catRoll.kind, 'category');
+
+  const settingsSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.mjs'), 'utf8');
+  assert.match(settingsSrc, /idle:\s*84,\s*turn:\s*0,\s*move:\s*10/, 'settings.mjs default weights must match { idle: 84, turn: 0, move: 10 }');
+
+  // Force an ambient action, finish it, and verify state machine returns to idle without chaining
+  const sm = createStateMachine({
+    pools: CASUAL_SKIN.pools,
+    skin: CASUAL_SKIN,
+    random: () => 0.1
+  });
+  const ctx = {
+    walking: false,
+    thrown: false,
+    facing: 1,
+    hasIdleVideo: true,
+    weights: { idle: 0, turn: 0, move: 0 }
+  };
+
+  // Trigger a roll from idle end
+  sm.resolve(ctx);
+  sm.onClipEnded('idle');
+  const ambient = sm.resolve(ctx);
+  assert.notEqual(ambient.action, 'idle', 'with idle weight 0, first roll from idle picks an ambient action');
+
+  // When that ambient action finishes, it MUST return to idle instead of immediately rolling another action
+  sm.onClipEnded(ambient.action);
+  const breather = sm.resolve(ctx);
+  assert.equal(breather.action, 'idle', 'must return to idle breather after an ambient action ends');
+});
+
+test('#6 Prop-bearing and sleep_loop ZZZ WebMs exist and process_assets.py shields props', () => {
+  for (const name of ['sleep_loop.webm', '听歌打节拍.webm', '偶像飞吻营业.webm', 'coin_sparkle.webm', 'happy_pat.webm']) {
+    const p = join(PROJECT_ROOT, 'skins', 'casual', 'assets', name);
+    assert.ok(existsSync(p) && statSync(p).size > 20_000, `${name} must exist and be non-empty`);
+  }
+  const py = readFileSync(join(PROJECT_ROOT, 'tools', 'asset_pipeline', 'process_assets.py'), 'utf8');
+  assert.match(py, /prop_heart_mask|prop_luminous_mask/, 'process_assets.py must shield floating props');
+});
+
+test('#7 VPet/edge_probe edge_peek physics lifecycle and state-machine integration', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+  const physics = createPlushPhysics({
+    size: 220,
+    x: 400,
+    y: 780,
+    workArea,
+    allWorkAreas: [workArea],
+    gravityEnabled: true
+  });
+
+  // Drag past left outer screen edge (grab center at 510,890 -> pull to x=-80)
+  physics.beginDrag(510, 890, 900);
+  physics.updateDrag(30, 610, 1000);
+  for (let i = 0; i < 20; i++) physics.step(0.016);
+  const stDragging = physics.getState();
+  assert.ok(stDragging.x < 0, `dragging near outer left edge must allow partial off-screen overhang, got x=${stDragging.x}`);
+
+  const dropRes = physics.endDrag(1200);
+  assert.equal(dropRes.thrown, false);
+  assert.equal(dropRes.shouldEdgePeek, 'left');
+
+  // Enter left edge peek and step 350ms to finish 300ms OutCubic ease
+  physics.enterEdgePeek('left');
+  for (let i = 0; i < 25; i++) physics.step(0.016);
+  const tucked = physics.getState();
+  assert.equal(tucked.mode, 'edge_peek');
+  assert.equal(tucked.edgePeekSide, 'left');
+  assert.equal(tucked.facing, 1);
+  const expectedVisible = Math.max(EDGE_PEEK_MIN_VISIBLE_PX, Math.round(220 * EDGE_PEEK_DEFAULT_EXPOSURE));
+  assert.ok(Math.abs((tucked.x + 220) - expectedVisible) <= 2, `expected ~${expectedVisible}px visible, got ${tucked.x + 220}`);
+  assert.ok(Math.abs(tucked.tiltDeg - EDGE_PEEK_TILT_DEG) <= 1, `expected tilt ~${EDGE_PEEK_TILT_DEG}, got ${tucked.tiltDeg}`);
+
+  // Hover leans out curiously
+  physics.setEdgePeekHover(true);
+  for (let i = 0; i < 20; i++) physics.step(0.016);
+  const hovered = physics.getState();
+  const expectedHoverVisible = Math.max(EDGE_PEEK_MIN_VISIBLE_PX, Math.round(220 * EDGE_PEEK_HOVER_EXPOSURE));
+  assert.ok(Math.abs((hovered.x + 220) - expectedHoverVisible) <= 2, `expected hover ~${expectedHoverVisible}px visible`);
+  assert.ok(Math.abs(hovered.tiltDeg - EDGE_PEEK_HOVER_TILT_DEG) <= 1);
+
+  // Verify VPet exposure & tilt constants (Image 1 calm upright border cling -> Image 2 hover diagonal lean-out wave!)
+  assert.equal(EDGE_PEEK_DEFAULT_EXPOSURE, 0.46);
+  assert.equal(EDGE_PEEK_HOVER_EXPOSURE, 0.74);
+  assert.equal(EDGE_PEEK_TILT_DEG, 0);
+  assert.equal(EDGE_PEEK_HOVER_TILT_DEG, 22);
+
+  // State machine VPet 3-stage edge peek cycle:
+  //   Stage 1 (far / !edgePeekHover): calm upright blinking (`edge_cling_open` <-> `edge_cling_blink`),
+  //     with occasional random `edge_cling` glance every 16-30s returning to calm blinking!
+  //   Stage 2 (near / edgePeekHover: true): leans upper body diagonally OUT & waves ONCE with idle_wave
+  //   Stage 3 (after idle_wave ends, still near): calm leaned-out idle (no repeat wave)
+  //   Back to Stage 1 when cursor moves away (edgePeekHover: false)
+  assert.equal(CASUAL_SKIN.actions.edge_cling.video, 'edge_cling.webm');
+  assert.equal(CASUAL_SKIN.actions.edge_cling.loop, false);
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling.webm')), 'edge_cling.webm must exist');
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_open.png')), 'edge_cling_open.png must exist');
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_blink.png')), 'edge_cling_blink.png must exist');
+  assert.equal(CASUAL_SKIN.actions.edge_cling_open.image, 'edge_cling_open.png');
+  assert.equal(CASUAL_SKIN.actions.edge_cling_blink.image, 'edge_cling_blink.png');
+  assert.equal(CASUAL_SKIN.actions.edge_peek_rest.loop, true);
+  assert.equal(CASUAL_SKIN.actions.edge_peek_rest.breathAmp, 0.014);
+  let clockMs = 10_000;
+  const sm = createStateMachine({ skin: CASUAL_SKIN, clock: () => clockMs, random: () => 0.5 });
+  const smPeekLeft = sm.resolve({ edgePeekSide: hovered.edgePeekSide, edgePeekHover: false, walking: false, thrown: false, facing: hovered.facing });
+  assert.equal(smPeekLeft.action, 'edge_cling_open');
+  assert.equal(smPeekLeft.loop, true);
+  assert.equal(smPeekLeft.forceLoop, true);
+  assert.equal(smPeekLeft.facing, 1);
+
+  // Advance 4.3s -> blinks gently to edge_cling_blink, then back to edge_cling_open after 160ms
+  clockMs += 4300;
+  const smBlink = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(smBlink.action, 'edge_cling_blink');
+  clockMs += 170;
+  const smAfterBlink = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(smAfterBlink.action, 'edge_cling_open');
+
+  // Advance past random glance threshold (~23s) -> triggers ONE edge_cling glance, then returns to calm blinking!
+  clockMs += 20_000;
+  const smGlance = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(smGlance.action, 'edge_cling');
+  assert.equal(smGlance.loop, false);
+  sm.onClipEnded('edge_cling');
+  const smAfterGlance = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(smAfterGlance.action, 'edge_cling_open');
+
+  const smPeekGreet = sm.resolve({ edgePeekSide: 'left', edgePeekHover: true, walking: false, thrown: false, facing: 1 });
+  assert.equal(smPeekGreet.action, 'idle_wave', 'entering proximity halo while peeking must greet once with idle_wave');
+  assert.equal(smPeekGreet.loop, false);
+  assert.equal(smPeekGreet.forceLoop, false);
+  assert.equal(smPeekGreet.edgePeekGreeting, true);
+
+  sm.onClipEnded('idle_wave');
+  const smPeekLeanIdle = sm.resolve({ edgePeekSide: 'left', edgePeekHover: true, walking: false, thrown: false, facing: 1 });
+  assert.equal(smPeekLeanIdle.action, 'idle', 'after wave finishes while hovered, must settle into calm leaned-out idle');
+  assert.equal(smPeekLeanIdle.edgePeekSide, 'left');
+
+  const smPeekBackRest = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
+  assert.equal(smPeekBackRest.action, 'edge_cling_open', 'leaving proximity halo must return to calm edge_cling_open');
+
+  const smPeekRight = sm.resolve({ edgePeekSide: 'right', edgePeekHover: false, walking: false, thrown: false, facing: -1 });
+  assert.equal(smPeekRight.action, 'edge_cling_open');
+  assert.equal(smPeekRight.loop, true);
+  assert.equal(smPeekRight.forceLoop, true);
+  assert.equal(smPeekRight.facing, -1);
+
+  const smFallback = createStateMachine({ skin: { actions: { idle: {}, edge_peek: {} } } });
+  const smPeekFallback = smFallback.resolve({ edgePeekSide: 'right', edgePeekHover: false, walking: false, thrown: false, facing: -1 });
+  assert.equal(smPeekFallback.action, 'edge_peek');
+  assert.equal(smPeekFallback.loop, true);
+  assert.equal(smPeekFallback.facing, -1);
+
+  // Single click exit smoothly eases Kotone onto desktop over 360ms with gentle -14px step-out hop arc (NOT an instant 1-frame teleport!)
+  const beforeExitX = physics.getState().x;
+  physics.exitEdgePeek({ pullToDesktop: true });
+  const immediateExit = physics.getState();
+  assert.notEqual(immediateExit.mode, 'edge_peek');
+  assert.equal(immediateExit.edgePeekSide, null);
+  assert.ok(immediateExit.x < workArea.x + 20, `exitEdgePeek({ pullToDesktop: true }) must smoothly animate instead of teleporting instantly, got x=${immediateExit.x}`);
+
+  let minHopY = 0;
+  let stepped = immediateExit;
+  for (let i = 0; i < 28; i++) {
+    stepped = physics.step(0.016);
+    if (stepped.hopY < minHopY) minHopY = stepped.hopY;
+  }
+  assert.ok(minHopY <= -8, `expected gentle -14px step-out hop arc during exitEdgePeek, got minHopY=${minHopY}`);
+  assert.ok(stepped.x > beforeExitX + 40 && stepped.x >= workArea.x + 40, `expected smooth slide onto desktop (~48px inset), got x=${stepped.x}`);
+  assert.ok(Math.abs(stepped.tiltDeg) < 0.25, `expected tiltDeg eased to 0 after exit, got ${stepped.tiltDeg}`);
+  assert.equal(stepped.hopY, 0, 'hopY must settle back to 0 after step-out finishes');
+});
+
+test('#11 Gentle drag release runs plush cushioned hopY settle, smooth tilt decay, and expanded dangle landing outro', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+  const physics = createPlushPhysics({
+    size: 220,
+    x: 500,
+    y: 420,
+    workArea
+  });
+
+  // Launch briefly to give non-zero tilt, then grab & gently release (verifying tilt does NOT snap instantaneously to 0)
+  physics.launch(900, -200, { uncapped: true });
+  for (let i = 0; i < 6; i++) physics.step(0.016);
+  const preGrab = physics.getState();
+  assert.ok(Math.abs(preGrab.tiltDeg) > 5, `expected non-zero tilt before grab, got ${preGrab.tiltDeg}`);
+
+  physics.beginDrag(preGrab.x + 110, preGrab.y + 110, 1000);
+  physics.updateDrag(preGrab.x + 114, preGrab.y + 110, 1020);
+  physics.step(0.016);
+  const tiltBeforeDrop = physics.getState().tiltDeg;
+  assert.ok(Math.abs(tiltBeforeDrop) > 2, `expected retained tilt before drop, got ${tiltBeforeDrop}`);
+
+  const dropRes = physics.endDrag(1200);
+  assert.equal(dropRes.thrown, false);
+  assert.equal(dropRes.shouldEdgePeek, null);
+  const dropped = physics.getState();
+  assert.equal(dropped.mode, 'idle');
+  assert.ok(Math.abs(dropped.tiltDeg) > 1, `gentle endDrag must NOT snap tiltDeg to 0, got ${dropped.tiltDeg}`);
+
+  // Step through cushioned downward settle (~180ms) and spring return (~260ms) while y coordinate stays put
+  let maxHopDown = 0;
+  let tiltAfter1Frame = 0;
+  let st = null;
+  for (let i = 0; i < 40; i++) {
+    st = physics.step(0.016);
+    if (i === 0) tiltAfter1Frame = st.tiltDeg;
+    if (st.hopY > maxHopDown) maxHopDown = st.hopY;
+    assert.ok(Math.abs(st.y - dropped.y) < 1e-4, `gentle drop must preserve y=${dropped.y}, got ${st.y}`);
+  }
+  assert.ok(Math.abs(tiltAfter1Frame) > 0.5 && Math.abs(tiltAfter1Frame) < Math.abs(dropped.tiltDeg), 'tiltDeg should ease smoothly rather than snapping');
+  assert.ok(maxHopDown >= DROP_SETTLE_DEPTH_PX - 0.8 && maxHopDown <= DROP_SETTLE_DEPTH_PX + 0.2, `expected cushioned downward hopY peak ~${DROP_SETTLE_DEPTH_PX}px, got ${maxHopDown}`);
+  assert.equal(st.hopY, 0, 'hopY must settle back cleanly to 0px');
+  assert.ok(Math.abs(st.tiltDeg) < 0.25, `expected tiltDeg decayed back near 0 after ~640ms, got ${st.tiltDeg}`);
+
+  // State machine expanded landing timeout for unhurried 0.78x dangle recovery
+  let nowMs = 10_000;
+  const sm = createStateMachine({ clock: () => nowMs, skin: CASUAL_SKIN });
+  sm.onDragStart();
+  const dragEndRes = sm.onDragEnd({ thrown: false, dangleRemainingMs: 4200, shouldEdgePeek: null });
+  assert.equal(dragEndRes.landingRecovery, true, 'gentle drop should signal landingRecovery: true');
+
+  const resolved1 = sm.resolve({ walking: false, thrown: false, facing: 1 });
+  assert.equal(resolved1.action, 'dangle');
+  assert.equal(resolved1.continueCurrent, true);
+  assert.equal(resolved1.dangleLanding, true);
+
+  // Even 5.5s later (past old 4.8s + 300ms cap), 0.78x unhurried landing must NOT be truncated!
+  nowMs += 5500;
+  const resolvedMid = sm.resolve({ walking: false, thrown: false, facing: 1 });
+  assert.equal(resolvedMid.action, 'dangle');
+  assert.equal(resolvedMid.continueCurrent, true);
+});
+
+test('#12 Calm 6s everyday idle duration, living idle micro-breath, immediate grab-release seek & hairpin non-mirroring', () => {
+  assert.equal(CASUAL_SKIN.actions.idle.durationMs, 6000, 'idle.durationMs must be updated to 6000ms');
+
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.match(appSrc, /isVideoIdle\s*=\s*videoActive\s*&&\s*targetAct\s*===\s*'idle'/, 'app.mjs must detect video idle');
+  assert.match(appSrc, /isVideoIdle\s*\?\s*0\.006\s*:\s*0/, 'app.mjs must apply subtle 0.006 micro-breath on video idle only');
+  assert.match(appSrc, /isVideoIdle\s*\?\s*2\.15/, 'app.mjs must use calm 2.15 breathSpeed on video idle');
+
+  // Immediate grab-release landing: seekCurrentTo(holdEnd) in finishPointer + 1.35x brisk descent + 0.95x recovery
+  const finishPointerMatch = appSrc.match(/function finishPointer\(e\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(finishPointerMatch, 'finishPointer must exist in app.mjs');
+  assert.match(finishPointerMatch[0], /prog\.currentTime\s*<\s*holdEnd/, 'finishPointer must check currentTime < holdEnd on gentle release');
+  assert.match(finishPointerMatch[0], /animPlayer\.seekCurrentTo\?\.\(holdEnd\)/, 'finishPointer must immediately seekCurrentTo(holdEnd) on gentle release');
+  assert.match(appSrc, /desiredRate\s*=\s*1\.35/, 'app.mjs must play foot-down descent briskly at 1.35x');
+  assert.match(appSrc, /desiredRate\s*=\s*0\.95/, 'app.mjs must play standing recovery smoothly at 0.95x');
+  assert.match(appSrc, /triggerSquash\(0\.915,\s*220\)/, 'app.mjs must trigger 0.915/220ms plush touchdown squash');
+
+  // Hairpin non-mirroring: ONLY walk left flips horizontally; BOTH edge peeks & ALL front-facing clips keep flipX === 1!
+  const flipFnMatch = appSrc.match(/function resolveVisualFlipX\(state,\s*visualFacing\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(flipFnMatch, 'resolveVisualFlipX must exist in app.mjs');
+  const resolveVisualFlipX = new Function('state', 'visualFacing', flipFnMatch[0].replace(/^function resolveVisualFlipX\([^)]*\)\s*\{/, '').replace(/\}$/, ''));
+  assert.equal(resolveVisualFlipX({ targetAct: 'walk', edgePeekSide: null }, -1), -1, 'walking left must flipX = -1');
+  assert.equal(resolveVisualFlipX({ targetAct: 'walk', edgePeekSide: null }, 1), 1, 'walking right must flipX = 1');
+  assert.equal(resolveVisualFlipX({ targetAct: 'edge_cling', edgePeekSide: 'right' }, -1), 1, 'right edge cling keeps flipX = 1 (hands grip right border)');
+  assert.equal(resolveVisualFlipX({ targetAct: 'edge_cling', edgePeekSide: 'left' }, 1), -1, 'left edge cling flips flipX = -1 (hands grip left border)');
+  assert.equal(resolveVisualFlipX({ targetAct: 'edge_peek_rest', edgePeekSide: 'right' }, -1), 1, 'right edge peek uses dedicated unmirrored art (flipX = 1)');
+  assert.equal(resolveVisualFlipX({ targetAct: 'edge_peek_rest_left', edgePeekSide: 'left' }, 1), 1, 'left edge peek uses dedicated unmirrored art (flipX = 1)');
+  for (const frontAct of ['idle', 'happy_pat', 'idol_cheer', 'whisper_1', 'whisper_2', 'sleep_loop', 'dangle', '挥舞荧光棒', 'turn']) {
+    assert.equal(resolveVisualFlipX({ targetAct: frontAct, edgePeekSide: null }, -1), 1, `${frontAct} must NEVER mirror when facing = -1`);
+    assert.equal(resolveVisualFlipX({ targetAct: frontAct, edgePeekSide: null }, 1), 1, `${frontAct} must keep flipX = 1 when facing = 1`);
+  }
+
+  // Idle -> idle restart passes instantReveal: true so fallback path never fades
+  assert.match(appSrc, /if\s*\(check\.action\s*===\s*'idle'\)\s*\{[\s\S]*?instantReveal:\s*true/, 'app.mjs must pass instantReveal: true on idle -> idle restart');
+});
+
+test('#13 Continuous drag dangle holdLoop uses zero-seam ping-pong [4.0, 6.0] keyframes and double-buffered pre-cued swap', async () => {
+  assert.deepEqual(CASUAL_SKIN.actions.dangle.holdLoop, [4.0, 6.0]);
+  assert.equal(CASUAL_SKIN.actions.dangle.durationMs, 8040);
+
+  // Verify dangle.webm has exact keyframes at 4.000s and 6.000s
+  const danglePath = join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'dangle.webm');
+  const probe = execFileSync(
+    'ffprobe',
+    ['-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_entries', 'frame=key_frame,pts_time', '-of', 'csv=p=0', danglePath],
+    { encoding: 'utf8' }
+  );
+  const kfs = probe
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('1,'))
+    .map((l) => Number(l.split(',')[1]));
+  assert.ok(kfs.length >= 16, `expected >= 16 I-frames in 8s dangle.webm, got ${kfs.length}`);
+  assert.ok(kfs.some((t) => Math.abs(t - 4.0) < 0.05), 'dangle.webm must have an exact I-frame at 4.0s');
+  assert.ok(kfs.some((t) => Math.abs(t - 6.0) < 0.05), 'dangle.webm must have an exact I-frame at 6.0s');
+
+  // Verify anim-player pre-cues standby video at startSec and swaps cleanly without seeking visible video
+  function makeVideo() {
+    const listeners = new Map();
+    let _src = '';
+    let _currentTime = 0;
+    const cls = new Set();
+    const el = {
+      hidden: true,
+      paused: true,
+      ended: false,
+      loop: false,
+      muted: true,
+      readyState: 4,
+      duration: 8.04,
+      playbackRate: 1.0,
+      defaultPlaybackRate: 1.0,
+      offsetWidth: 220,
+      style: { transition: '', opacity: '' },
+      onended: null,
+      classList: {
+        add: (...a) => a.forEach((x) => cls.add(x)),
+        remove: (...a) => a.forEach((x) => cls.delete(x)),
+        contains: (x) => cls.has(x)
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      emit(type) {
+        for (const fn of [...(listeners.get(type) || [])]) fn();
+      },
+      get src() { return _src; },
+      set src(v) { _src = v; },
+      load() { queueMicrotask(() => el.emit('loadeddata')); },
+      get currentTime() { return _currentTime; },
+      set currentTime(v) { _currentTime = v; queueMicrotask(() => el.emit('seeked')); },
+      play() { el.paused = false; return Promise.resolve(); },
+      pause() { el.paused = true; },
+      requestVideoFrameCallback(cb) { queueMicrotask(() => cb()); }
+    };
+    return el;
+  }
+
+  const videoA = makeVideo();
+  const videoB = makeVideo();
+  const dummyEl = { hidden: true, innerHTML: '', src: '', getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const player = createAnimPlayer({
+    videoA,
+    videoB,
+    imageEl: { ...dummyEl },
+    sheetCanvas: { ...dummyEl },
+    proceduralEl: { ...dummyEl }
+  });
+  player.setSkin({
+    id: 'test',
+    actions: {
+      dangle: { mode: 'video', videoUrl: 'file:///dangle.webm', loop: false, startSec: 1.25, holdLoop: [4.0, 6.0], durationMs: 8040 }
+    }
+  });
+
+  // Start dangle with instantReveal so fadeOutTimer is null and standby videoA is immediately idle
+  player.setAction('dangle', { forceLoop: false, instantReveal: true, startSec: 1.25, holdLoop: [4.0, 6.0] });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(videoB.hidden, false, 'videoB should be active');
+  assert.equal(videoA.hidden, true, 'videoA should be standby');
+
+  // Advance videoB mid-hold -> tickHoldLoop pre-cues standby videoA to 4.0s
+  videoB.currentTime = 4.6;
+  player.tickHoldLoop();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(videoA.currentTime, 4.0, 'standby videoA must be pre-cued to holdStart=4.0s');
+  assert.equal(videoA.hidden, true, 'standby videoA must remain hidden while pre-cued');
+
+  // Reach endSec - lead -> zero-stall swap to pre-cued videoA!
+  videoB.currentTime = 5.97;
+  player.tickHoldLoop();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(videoA.hidden, false, 'pre-cued videoA must become visible on seamless holdLoop swap');
+  assert.equal(videoB.hidden, true, 'previous videoB must be retired cleanly after swap');
+  assert.equal(videoA.paused, false, 'swapped videoA must be playing');
+  player.destroy();
+});
+
+test('#14 Continuous idle -> idle pre-cues standby to 0.00s in last 1.5s and swaps with zero pause', async () => {
+  function makeIdleVideo() {
+    const listeners = new Map();
+    let _src = '';
+    let _currentTime = 0;
+    const cls = new Set();
+    const el = {
+      hidden: true,
+      paused: true,
+      ended: false,
+      loop: false,
+      muted: true,
+      readyState: 4,
+      duration: 6.0,
+      playbackRate: 1.0,
+      defaultPlaybackRate: 1.0,
+      offsetWidth: 220,
+      style: { transition: '', opacity: '' },
+      onended: null,
+      classList: {
+        add: (...a) => a.forEach((x) => cls.add(x)),
+        remove: (...a) => a.forEach((x) => cls.delete(x)),
+        contains: (x) => cls.has(x)
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      emit(type) {
+        for (const fn of [...(listeners.get(type) || [])]) fn();
+      },
+      get src() { return _src; },
+      set src(v) { _src = v; },
+      load() { queueMicrotask(() => el.emit('loadeddata')); },
+      get currentTime() { return _currentTime; },
+      set currentTime(v) { _currentTime = v; queueMicrotask(() => el.emit('seeked')); },
+      play() { el.paused = false; el.ended = false; return Promise.resolve(); },
+      pause() { el.paused = true; },
+      requestVideoFrameCallback(cb) {
+        const t = setTimeout(() => cb(), 4);
+        return t;
+      },
+      cancelVideoFrameCallback(h) { clearTimeout(h); }
+    };
+    return el;
+  }
+
+  const videoA = makeIdleVideo();
+  const videoB = makeIdleVideo();
+  const dummyEl = { hidden: true, innerHTML: '', src: '', getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const readyEvents = [];
+  const player = createAnimPlayer({
+    videoA,
+    videoB,
+    imageEl: { ...dummyEl },
+    sheetCanvas: { ...dummyEl },
+    proceduralEl: { ...dummyEl },
+    onFrameReady: (id) => readyEvents.push(id)
+  });
+
+  try {
+    player.setSkin({
+      id: 'test',
+      actions: {
+        idle: { mode: 'video', videoUrl: 'file:///idle.webm', loop: false, durationMs: 6000 }
+      }
+    });
+
+    // Initial idle plays on videoB
+    player.setAction('idle', { forceLoop: false, instantReveal: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(videoB.hidden, false);
+    assert.equal(videoA.hidden, true);
+
+    // Entering final 1.5s of idle.webm pre-cues standby videoA to 0.00s
+    videoB.currentTime = 4.7;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(videoA.src, 'file:///idle.webm', 'standby videoA must load idle.webm in background');
+    assert.equal(videoA.currentTime, 0, 'standby videoA must pre-cue at 0.00s');
+    assert.equal(videoA.hidden, true, 'standby videoA must remain hidden until swap');
+
+    // Per-frame setAction('idle', { holdLoop: null }) must NOT clear the pre-cued idle standby
+    player.setAction('idle', { forceLoop: false, holdLoop: null });
+    videoB.currentTime = 5.95;
+    player.tickHoldLoop();
+
+    // Idle finishes and rolls idle again -> instantaneous pre-cued swap to videoA with 0ms fade stutter
+    player.setAction('idle', { forceRestart: true, forceLoop: false, instantReveal: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(videoA.hidden, false, 'pre-cued videoA must swap to front on idle -> idle');
+    assert.equal(videoA.classList.contains('is-front'), true);
+    assert.equal(videoA.style.transition, 'none');
+    assert.equal(videoA.style.opacity, '1');
+    assert.equal(videoA.paused, false);
+    assert.equal(videoB.hidden, true, 'previous videoB must be hidden & paused immediately');
+    assert.equal(videoB.paused, true);
+    assert.ok(readyEvents.length >= 2);
+    // Action -> idle cross-action pre-cue: last 1.5s of happy_pat pre-cues idle.webm on standby and swaps cleanly with 0ms freeze!
+    const endedCross = [];
+    const crossA = makeIdleVideo();
+    const crossB = makeIdleVideo();
+    const crossPlayer = createAnimPlayer({
+      videoA: crossA,
+      videoB: crossB,
+      imageEl: { ...dummyEl },
+      sheetCanvas: { ...dummyEl },
+      proceduralEl: { ...dummyEl },
+      onClipEnded: (id) => {
+        endedCross.push(id);
+        if (id === 'happy_pat') crossPlayer.setAction('idle', { forceLoop: false, instantReveal: true });
+      }
+    });
+    try {
+      crossPlayer.setSkin({
+        id: 'test-cross',
+        actions: {
+          idle: { mode: 'video', videoUrl: 'file:///idle.webm', loop: false, durationMs: 5750 },
+          happy_pat: { mode: 'video', videoUrl: 'file:///happy_pat.webm', loop: false, durationMs: 6000 }
+        }
+      });
+      crossPlayer.setAction('happy_pat', { forceLoop: false, instantReveal: true });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(crossPlayer.getActiveVideoAction(), 'happy_pat');
+      assert.equal(crossB.hidden, false);
+      // Advance into final 1.5s -> pre-cues idle.webm on standby videoA at 0.00s
+      crossB.currentTime = 4.8;
+      crossPlayer.tickHoldLoop();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(crossA.src, 'file:///idle.webm', 'standby videoA must pre-cue idle.webm during last 1.5s of happy_pat');
+      // 30ms before EOF -> fires onClipEnded('happy_pat') pre-emptively and swaps to pre-cued idle on crossA with 0ms pause!
+      crossB.currentTime = 5.97;
+      crossPlayer.tickHoldLoop();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(endedCross, ['happy_pat']);
+      assert.equal(crossPlayer.getActiveVideoAction(), 'idle', 'cross-action pre-cue must hand off directly to idle with zero pause');
+      assert.equal(crossA.hidden, false);
+      assert.equal(crossB.hidden, true);
+    } finally {
+      crossPlayer.destroy();
+    }
+  } finally {
+    player.destroy();
+  }
+});
+
+test('#15 Bug #1 dangle never-landing fix: clearHoldCue mid-swap cleanup, seekCurrentTo seeking guard + pause resume, and app.mjs one-shot seek + 2800ms watchdog', async () => {
+  function makeDangleVideo({ manualRvfc = false } = {}) {
+    const listeners = new Map();
+    const pendingRvfc = [];
+    let _src = '';
+    let _currentTime = 0;
+    let seekSetCount = 0;
+    const cls = new Set();
+    const el = {
+      hidden: true,
+      paused: true,
+      ended: false,
+      seeking: false,
+      loop: false,
+      muted: true,
+      readyState: 4,
+      duration: 8.04,
+      playbackRate: 1.0,
+      defaultPlaybackRate: 1.0,
+      offsetWidth: 220,
+      style: { transition: '', opacity: '' },
+      onended: null,
+      get seekSetCount() { return seekSetCount; },
+      classList: {
+        add: (...a) => a.forEach((x) => cls.add(x)),
+        remove: (...a) => a.forEach((x) => cls.delete(x)),
+        contains: (x) => cls.has(x)
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      emit(type) {
+        for (const fn of [...(listeners.get(type) || [])]) fn();
+      },
+      get src() { return _src; },
+      set src(v) { _src = v; },
+      load() { queueMicrotask(() => el.emit('loadeddata')); },
+      get currentTime() { return _currentTime; },
+      set currentTime(v) {
+        seekSetCount += 1;
+        _currentTime = v;
+        queueMicrotask(() => el.emit('seeked'));
+      },
+      play() { el.paused = false; el.ended = false; return Promise.resolve(); },
+      pause() { el.paused = true; },
+      requestVideoFrameCallback(cb) {
+        if (manualRvfc) pendingRvfc.push(cb);
+        else queueMicrotask(() => cb());
+      },
+      flushRvfc() {
+        while (pendingRvfc.length > 0) pendingRvfc.shift()();
+      }
+    };
+    return el;
+  }
+
+  const videoA = makeDangleVideo({ manualRvfc: true });
+  const videoB = makeDangleVideo({ manualRvfc: true });
+  const dummyEl = { hidden: true, innerHTML: '', src: '', getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const player = createAnimPlayer({
+    videoA,
+    videoB,
+    imageEl: { ...dummyEl },
+    sheetCanvas: { ...dummyEl },
+    proceduralEl: { ...dummyEl }
+  });
+
+  try {
+    player.setSkin({
+      id: 'test',
+      actions: {
+        dangle: { mode: 'video', videoUrl: 'file:///dangle.webm', loop: false, startSec: 1.25, holdLoop: [4.0, 6.0], durationMs: 8040 }
+      }
+    });
+
+    // Reveal dangle on videoB
+    player.setAction('dangle', { forceLoop: false, instantReveal: true, startSec: 1.25, holdLoop: [4.0, 6.0] });
+    await new Promise((r) => setTimeout(r, 15));
+    videoB.flushRvfc();
+    assert.equal(videoB.hidden, false);
+
+    // Pre-cue standby videoA at 4.0s
+    videoB.currentTime = 4.6;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(videoA.hidden, true);
+
+    // Trigger mid-air holdLoop swap (standby videoA becomes unhidden while waiting for rVFC)
+    videoB.currentTime = 5.97;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(videoA.hidden, false, 'standby videoA is temporarily unhidden while swap rVFC is in flight');
+
+    // User releases drag BEFORE rVFC fires -> setHoldLoop(null) calls clearHoldCue() which MUST hide & pause standby!
+    player.setHoldLoop(null);
+    assert.equal(videoA.hidden, true, 'clearHoldCue must hide aborted standby video during active swap');
+    assert.equal(videoA.paused, true, 'clearHoldCue must pause aborted standby video during active swap');
+    assert.equal(videoA.onended, null, 'clearHoldCue must clear standby onended handler');
+
+    // seekCurrentTo must NOT re-seek if v.seeking is already true near target sec, and MUST resume paused video
+    videoB.seeking = true;
+    videoB.paused = true;
+    videoB.currentTime = 6.0;
+    const beforeCount = videoB.seekSetCount;
+    assert.equal(player.seekCurrentTo(6.0), true);
+    assert.equal(videoB.seekSetCount, beforeCount, 'seekCurrentTo must not re-assign currentTime while seeking near target');
+    assert.equal(videoB.paused, false, 'seekCurrentTo must resume paused video');
+
+    // getVideoProgress reports seeking/paused/ended flags
+    const prog = player.getVideoProgress('dangle');
+    assert.equal(prog.seeking, true);
+    assert.equal(prog.paused, false);
+    assert.equal(prog.ended, false);
+
+    // Same-action setAction resumes accidentally paused non-ended video
+    videoB.seeking = false;
+    videoB.paused = true;
+    player.setAction('dangle', { forceLoop: false, holdLoop: null });
+    assert.equal(videoB.paused, false, 'same-action setAction must resume paused non-ended video');
+  } finally {
+    player.destroy();
+  }
+
+  // Verify app.mjs one-shot dangleLandingSeeked guard + 2800ms hard watchdog
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.match(appSrc, /let dangleLandingSeeked = false;/, 'app.mjs must track dangleLandingSeeked');
+  assert.match(appSrc, /let dangleLandingStartedAt = 0;/, 'app.mjs must track dangleLandingStartedAt');
+  assert.match(appSrc, /!actor\.isDangleLandingSeeked\?\.\(\)\s*&&\s*!dProg\.seeking/, 'frame() must guard seekCurrentTo with !isDangleLandingSeeked && !dProg.seeking');
+  assert.match(appSrc, /now - landingStartedAt > 2800/, 'frame() must include 2800ms dangle landing stall watchdog');
+  assert.match(appSrc, /actor\.sm\.onClipEnded\('dangle'\)/, 'watchdog must cleanly finish dangle via sm.onClipEnded');
+});
+
+test('#16 Bug #2 full-scale 1:1 edge_peek_rest image geometry and VPet proximity greeting wiring', () => {
+  const css = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  const wideImgRule = css.match(/img\.anim-layer\.is-wide-16x9\s*\{[^}]*\}/);
+  assert.ok(wideImgRule, 'styles.css must define img.anim-layer.is-wide-16x9');
+  assert.match(wideImgRule[0], /bottom:\s*-7\.2%/);
+  assert.match(wideImgRule[0], /left:\s*50%/);
+  assert.match(wideImgRule[0], /width:\s*209\.78%/);
+  assert.match(wideImgRule[0], /height:\s*118%/);
+  assert.match(wideImgRule[0], /transform:\s*translateX\(-50%\)/);
+  assert.match(css, /img\.anim-layer:not\(\.is-wide-16x9\)\s*\{[^}]*--img-ground-offset/, 'non-wide images must read --img-ground-offset');
+
+  // Verify anim-player toggles is-wide-16x9 upfront (before reveal) and auto-confirms on image onload
+  const imgCls = new Set();
+  const mockImage = {
+    hidden: true,
+    src: '',
+    complete: false,
+    naturalWidth: 0,
+    naturalHeight: 0,
+    onload: null,
+    onerror: null,
+    classList: {
+      add: (c) => imgCls.add(c),
+      remove: (c) => imgCls.delete(c),
+      contains: (c) => imgCls.has(c),
+      toggle: (c, force) => {
+        if (force) imgCls.add(c);
+        else imgCls.delete(c);
+        return Boolean(force);
+      }
+    }
+  };
+  const dummyVideo = {
+    hidden: true,
+    paused: true,
+    classList: { add() {}, remove() {}, contains: () => false },
+    style: { transition: '', opacity: '' },
+    pause() {}
+  };
+  const dummyEl = { hidden: true, innerHTML: '', src: '', getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const player = createAnimPlayer({
+    videoA: { ...dummyVideo },
+    videoB: { ...dummyVideo },
+    imageEl: mockImage,
+    sheetCanvas: { ...dummyEl },
+    proceduralEl: { ...dummyEl }
+  });
+  try {
+    player.setSkin({
+      id: 'casual',
+      actions: {
+        edge_peek_rest: { mode: 'image', imageUrl: 'ktn-skin://casual/assets/edge_peek_rest.png', loop: true, aspect: '16:9' },
+        edge_peek_rest_left: { mode: 'image', imageUrl: 'ktn-skin://casual/assets/edge_peek_rest_left.png', loop: true },
+        square_pose: { mode: 'image', imageUrl: 'ktn-skin://casual/assets/square.png', loop: true }
+      }
+    });
+
+    player.setAction('edge_peek_rest', { forceLoop: true });
+    assert.equal(mockImage.hidden, false);
+    assert.equal(mockImage.classList.contains('is-wide-16x9'), true, 'edge_peek_rest must apply is-wide-16x9 immediately before onload');
+
+    player.setAction('edge_peek_rest_left', { forceLoop: true });
+    assert.equal(mockImage.classList.contains('is-wide-16x9'), true, 'edge_peek_rest_left URL pattern must apply is-wide-16x9 immediately');
+
+    // onload confirms natural aspect ratio for arbitrary images
+    player.setAction('square_pose', { forceLoop: true });
+    assert.equal(mockImage.classList.contains('is-wide-16x9'), false, 'square image must not default to is-wide-16x9');
+    mockImage.naturalWidth = 960;
+    mockImage.naturalHeight = 540;
+    mockImage.onload?.();
+    assert.equal(mockImage.classList.contains('is-wide-16x9'), true, 'onload must enable is-wide-16x9 when naturalWidth/naturalHeight > 1.45');
+    mockImage.naturalWidth = 400;
+    mockImage.naturalHeight = 400;
+    mockImage.onload?.();
+    assert.equal(mockImage.classList.contains('is-wide-16x9'), false, 'onload must disable is-wide-16x9 for square images');
+  } finally {
+    player.destroy();
+  }
+
+  // Verify app.mjs wiring for ground-offset CSS var, reportHitRegions edgePeekSide, onEdgeProximity, edgePeekHover & breathSpeed
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.match(appSrc, /root\.style\.setProperty\('--img-ground-offset'/, 'app.mjs must set --img-ground-offset CSS var');
+  assert.doesNotMatch(appSrc, /imageEl\.style\.transform\s*=/, 'app.mjs must not overwrite imageEl.style.transform directly');
+  assert.match(appSrc, /api\.reportHitRegions\(\{\s*petId,\s*rects,\s*dragging,\s*busyUi,\s*edgePeekSide\s*\}\)/, 'reportHitRegions must include edgePeekSide');
+  assert.match(appSrc, /api\.onEdgeProximity\?\./, 'app.mjs must subscribe to api.onEdgeProximity');
+  assert.match(appSrc, /edgePeekHover/, 'app.mjs must pass edgePeekHover into state-machine resolve');
+  assert.match(appSrc, /targetAct === 'edge_peek_rest' \|\| targetAct === 'edge_peek_rest_left'/, 'breathSpeed must match both edge_peek_rest and edge_peek_rest_left');
+});
+
+test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, zero throw bounce, no click squash, idol_cheer deleted, walk_left with hairpins', () => {
+  // 1. Default physics disables elastic throw bounce & ceiling rebound
+  assert.equal(DEFAULT_CONFIG.physics.bounceRestitution, 0);
+  assert.equal(DEFAULT_CONFIG.physics.ceilingBounce, false);
+  const phys = createPlushPhysics({
+    x: 400,
+    y: 300,
+    size: 200,
+    workArea: { x: 0, y: 0, width: 1000, height: 700 }
+  });
+  phys.launch(1800, -400);
+  let hitRightWall = false;
+  let bouncedLeft = false;
+  for (let i = 0; i < 200; i++) {
+    const st = phys.step(0.016);
+    if (st.x >= 799.5) hitRightWall = true;
+    if (hitRightWall && st.vx < -1) bouncedLeft = true;
+  }
+  assert.equal(hitRightWall, true, 'thrown pet should reach right wall');
+  assert.equal(bouncedLeft, false, 'bounceRestitution=0 must NOT rebound backward off wall');
+
+  // 2. Wake-up voice tail & ambient clips must never be interrupted mid-clip without user click
+  let now = 20_000;
+  const sm = createStateMachine({ skin: CASUAL_SKIN, clock: () => now, random: () => 0.1 });
+  sm.startSleep();
+  sm.onClipEnded('sleep_start');
+  assert.equal(sm.resolve().action, 'sleep_loop');
+  sm.onTap(CASUAL_SKIN.pools.clicks);
+  assert.equal(sm.resolve({ speaking: true }).action, 'sleep_wake');
+  sm.onClipEnded('sleep_wake');
+  // Trailing wake-up audio still playing after sleep_wake finishes -> must go calmly to idle instead of firing truncated whisper!
+  assert.equal(sm.resolve({ speaking: true, hasIdleVideo: true }).action, 'idle');
+  // Once audio ends, subsequent real voice triggers normally and is not interrupted mid-clip!
+  assert.equal(sm.resolve({ speaking: false, hasIdleVideo: true }).action, 'idle');
+  const voiceAct = sm.resolve({ speaking: true, hasIdleVideo: true }).action;
+  assert.ok(CASUAL_SKIN.pools.events.whisper.includes(voiceAct));
+  assert.equal(sm.resolve({ speaking: false, hasIdleVideo: true }).action, voiceAct, 'speaking clip must finish instead of cutting mid-clip');
+  sm.onClipEnded(voiceAct);
+  assert.equal(sm.resolve({ speaking: false, hasIdleVideo: true }).action, 'idle');
+
+  // Ambient clip must NOT be preempted mid-clip by speaking=true
+  sm.onClipEnded('idle');
+  const amb = sm.resolve({ speaking: false, hasIdleVideo: true, weights: { idle: 0, turn: 0, move: 0 } });
+  assert.notEqual(amb.action, 'idle');
+  assert.equal(sm.resolve({ speaking: true, hasIdleVideo: true }).action, amb.action, 'speaking must not interrupt playing ambientAction');
+
+  // 3. Spinning idol_cheer.webm deleted & removed from casual skin; walk_left.webm exists & unmirrored
+  assert.equal(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'idol_cheer.webm')), false, 'spinning idol_cheer.webm must be deleted');
+  assert.equal(CASUAL_SKIN.actions.idol_cheer, undefined, 'idol_cheer action must be removed from casual skin');
+  assert.ok(!CASUAL_SKIN.pools.clicks.includes('idol_cheer'), 'clicks pool must not include idol_cheer');
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'walk_left.webm')), 'walk_left.webm must exist');
+  assert.equal(CASUAL_SKIN.actions.walk_left.video, 'walk_left.webm');
+
+  // 4. Click squash removed from app.mjs & walk_left wired with flipX = 1
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.doesNotMatch(appSrc, /pendingClickSquash/, 'single-click pendingClickSquash must be removed');
+  assert.doesNotMatch(appSrc, /triggerSquash\(SQ_SQUASH\)/, 'single-click SQ_SQUASH bounce must be removed');
+  assert.match(appSrc, /state\?\.targetAct === 'walk_left'\)\s*return 1/, 'walk_left must keep flipX = 1');
+  assert.match(appSrc, /effectiveAction = \(walkingLeft && action === 'walk' && inst\.skin\?\.actions\?\.walk_left\?\.mode === 'video'\)/, 'startVideoWalk must select walk_left when moving left');
+  assert.match(appSrc, /if \(canLeft && canRight\)\s*\{\s*dir = Math\.random\(\) < 0\.5 \? -1 : 1;/, 'startWanderFromResolved must choose left/right equally (50/50) when both sides have room');
+});
+
+test('#18 Bundled offline fktn voice pack covers all 48 built-in quotes and plays with zero network/GPU', async () => {
+  assert.equal(DEFAULT_CONFIG.voice.enabled, true, 'fresh portable installs should have voice enabled out of the box');
+  const voicePackDir = join(PROJECT_ROOT, 'voice-pack');
+  const manifestPath = join(voicePackDir, 'manifest.json');
+  assert.equal(existsSync(manifestPath), true, 'voice-pack/manifest.json must exist');
+
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const expectedEntries = getPrecacheQuoteEntries();
+  assert.equal(manifest.entries.length, expectedEntries.length, 'voice-pack must cover every built-in Kotone quote');
+  for (const e of manifest.entries) {
+    const abs = join(voicePackDir, e.file);
+    assert.ok(existsSync(abs) && statSync(abs).size > 2000, `missing/empty bundled voice file: ${e.file}`);
+  }
+
+  // Simulate brand-new offline PC (empty tts-cache, unreachable Irodori port 1)
+  const tmpCache = mkdtempSync(join(tmpdir(), 'ktn-offline-vp-'));
+  try {
+    const svc = createVoiceService({ cacheDir: tmpCache, bundledVoiceDir: voicePackDir });
+    const sample = expectedEntries[0];
+    const res = await svc.synthesize(sample.text, {
+      provider: 'irodori',
+      irodoriUrl: 'http://127.0.0.1:1',
+      irodoriModel: 'fktn'
+    }, { style: sample.style });
+    assert.ok(res && res.bundled === true && res.cached === true, 'must hit bundled offline fktn voice pack');
+    assert.equal(res.mime, 'audio/mpeg');
+    assert.ok(res.audioDataUrl.startsWith('data:audio/mpeg;base64,'));
+  } finally {
+    rmSync(tmpCache, { recursive: true, force: true });
+  }
+});
+
+test('#19 Zero-flash single-canvas video compositor paints frames atomically across clip swaps', async () => {
+  const draws = [];
+  const clears = [];
+  const mockCanvas = {
+    width: 960,
+    height: 540,
+    hidden: true,
+    getContext: () => ({
+      clearRect: (...args) => clears.push(args),
+      drawImage: (v) => draws.push(v.src)
+    })
+  };
+  function makeCanvasMockVideo() {
+    const listeners = new Map();
+    const el = {
+      src: '',
+      hidden: true,
+      paused: true,
+      loop: false,
+      muted: true,
+      readyState: 4,
+      duration: 5.5,
+      currentTime: 0,
+      videoWidth: 960,
+      videoHeight: 540,
+      style: { transition: '', opacity: '' },
+      classList: { add() {}, remove() {}, contains: () => false },
+      addEventListener(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, new Set());
+        listeners.get(evt).add(fn);
+      },
+      removeEventListener(evt, fn) { listeners.get(evt)?.delete(fn); },
+      load() {
+        queueMicrotask(() => {
+          for (const fn of [...(listeners.get('loadeddata') || [])]) fn();
+        });
+      },
+      play() { el.paused = false; return Promise.resolve(); },
+      pause() { el.paused = true; },
+      requestVideoFrameCallback(cb) {
+        const t = setTimeout(() => cb(), 5);
+        return t;
+      },
+      cancelVideoFrameCallback(h) { clearTimeout(h); }
+    };
+    return el;
+  }
+
+  const vA = makeCanvasMockVideo();
+  const vB = makeCanvasMockVideo();
+  const dummyEl = { hidden: true, innerHTML: '', src: '', classList: { toggle() {}, remove() {} }, getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const player = createAnimPlayer({
+    videoA: vA,
+    videoB: vB,
+    videoCanvas: mockCanvas,
+    imageEl: { ...dummyEl },
+    sheetCanvas: { ...dummyEl },
+    proceduralEl: { ...dummyEl }
+  });
+  try {
+    player.setSkin({
+      id: 'test-canvas',
+      actions: {
+        idle: { mode: 'video', videoUrl: 'file:///idle.webm', loop: false, durationMs: 5750 },
+        happy_pat: { mode: 'video', videoUrl: 'file:///happy_pat.webm', loop: false, durationMs: 6000 },
+        edge_cling_open: { mode: 'image', imageUrl: 'file:///edge_cling_open.png', loop: true, aspect: '16:9' }
+      }
+    });
+    player.setAction('idle', { forceLoop: false });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(mockCanvas.hidden, false, 'videoCanvas must be visible during video playback');
+    assert.ok(draws.includes('file:///idle.webm'), 'idle frame must be painted to videoCanvas');
+
+    // Swap idle -> happy_pat: videoCanvas stays continuously visible (never hidden between clips!)
+    player.setAction('happy_pat', { forceLoop: false });
+    assert.equal(mockCanvas.hidden, false, 'videoCanvas must stay visible while incoming clip decodes (zero blank flash)');
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(mockCanvas.hidden, false);
+    assert.ok(draws.includes('file:///happy_pat.webm'), 'happy_pat frame must paint atomically onto videoCanvas');
+
+    // Switching to static image cleanly hides videoCanvas
+    player.setAction('edge_cling_open', { forceLoop: true });
+    assert.equal(mockCanvas.hidden, true, 'videoCanvas must hide when switching to static image');
+  } finally {
+    player.destroy();
+  }
+});
+
+test('#20 Smooth all-transition parity: predictive pre-cueing (idle->action & sleep_start->sleep_loop), single-canvas Porter-Duff lighter crossfade, smooth breath easing, walk_left full outro & canonical asset seams', async () => {
+  // 1. Verify idle.webm is exact 144-frame 6.00s canonical loop with keyint=12 I-frames
+  const idlePath = join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'idle.webm');
+  const idleProbe = JSON.parse(execFileSync(
+    'ffprobe',
+    ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', idlePath],
+    { encoding: 'utf8' }
+  ));
+  assert.equal(idleProbe.streams[0].width, 960);
+  assert.equal(idleProbe.streams[0].height, 540);
+  assert.ok(Math.abs(Number(idleProbe.format.duration) - 6.0) < 0.05, `idle.webm must be 6.00s, got ${idleProbe.format.duration}`);
+
+  // 2. State machine predictive peekNextAfterClip locks in idle->action roll, consumes it on onClipEnded, and clears on interrupt
+  let clockMs = 10_000;
+  const sm = createStateMachine({ skin: CASUAL_SKIN, clock: () => clockMs, random: () => 0.1 });
+  const ctx = {
+    walking: false,
+    thrown: false,
+    facing: 1,
+    hasIdleVideo: true,
+    weights: { idle: 0, turn: 0, move: 0 }
+  };
+  const predicted1 = sm.peekNextAfterClip('idle', ctx);
+  assert.ok(predicted1 && predicted1.action && predicted1.action !== 'idle', 'peekNextAfterClip must pre-roll non-idle action when idle weight=0');
+  const predicted2 = sm.peekNextAfterClip('idle', ctx);
+  assert.equal(predicted2.action, predicted1.action, 'repeated peekNextAfterClip during same idle cycle must be idempotent');
+  sm.onClipEnded('idle');
+  const resolvedAfter = sm.resolve(ctx);
+  assert.equal(resolvedAfter.action, predicted1.action, 'resolve() after idle onClipEnded must consume the exact pre-rolled action');
+
+  // Interrupting (e.g. tap) invalidates stale pre-roll; sleep_start predicts sleep_loop
+  sm.onClipEnded(resolvedAfter.action);
+  sm.resolve(ctx);
+  sm.peekNextAfterClip('idle', ctx);
+  sm.startSleep();
+  const sleepPred = sm.peekNextAfterClip('sleep_start', ctx);
+  assert.equal(sleepPred?.action, 'sleep_loop', 'sleep_start must predict sleep_loop for zero-pause pre-cue');
+
+  // 3. anim-player predictive pre-cueing pre-decodes idle -> happy_pat (non-idle!) onto standby & swaps with 0ms freeze
+  function makeSmoothVideo(duration = 6.0) {
+    const listeners = new Map();
+    let _src = '';
+    let _currentTime = 0;
+    const cls = new Set();
+    const el = {
+      hidden: true,
+      paused: true,
+      ended: false,
+      loop: false,
+      muted: true,
+      readyState: 4,
+      duration,
+      videoWidth: 960,
+      videoHeight: 540,
+      playbackRate: 1.0,
+      defaultPlaybackRate: 1.0,
+      offsetWidth: 220,
+      style: { transition: '', opacity: '' },
+      onended: null,
+      classList: {
+        add: (...a) => a.forEach((x) => cls.add(x)),
+        remove: (...a) => a.forEach((x) => cls.delete(x)),
+        contains: (x) => cls.has(x)
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      emit(type) { for (const fn of [...(listeners.get(type) || [])]) fn(); },
+      get src() { return _src; },
+      set src(v) { _src = v; },
+      load() { queueMicrotask(() => el.emit('loadeddata')); },
+      get currentTime() { return _currentTime; },
+      set currentTime(v) { _currentTime = v; queueMicrotask(() => el.emit('seeked')); },
+      play() { el.paused = false; el.ended = false; return Promise.resolve(); },
+      pause() { el.paused = true; },
+      requestVideoFrameCallback(cb) {
+        const t = setTimeout(() => cb(), 4);
+        return t;
+      },
+      cancelVideoFrameCallback(h) { clearTimeout(h); }
+    };
+    return el;
+  }
+
+  // Mock offscreen document.createElement('canvas') to verify Porter-Duff 'lighter' single-canvas crossfade!
+  const origDoc = globalThis.document;
+  const compositeOps = [];
+  const alphas = [];
+  const mockVisibleCanvas = {
+    width: 960,
+    height: 540,
+    hidden: true,
+    getContext: () => ({
+      save() {},
+      restore() {},
+      clearRect() {},
+      drawImage() {},
+      set globalCompositeOperation(v) { compositeOps.push(v); },
+      set globalAlpha(v) { alphas.push(v); }
+    })
+  };
+  globalThis.document = {
+    createElement: (tag) => tag === 'canvas' ? {
+      width: 960,
+      height: 540,
+      getContext: () => ({ clearRect() {}, drawImage() {} })
+    } : null
+  };
+
+  const vA = makeSmoothVideo(6.0);
+  const vB = makeSmoothVideo(6.0);
+  const dummyEl = { hidden: true, innerHTML: '', src: '', classList: { toggle() {}, remove() {} }, getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const endedIds = [];
+  const player = createAnimPlayer({
+    videoA: vA,
+    videoB: vB,
+    videoCanvas: mockVisibleCanvas,
+    imageEl: { ...dummyEl },
+    sheetCanvas: { ...dummyEl },
+    proceduralEl: { ...dummyEl },
+    predictNextAction: (cur) => (cur === 'idle' ? { action: 'happy_pat', startSec: 0 } : { action: 'idle', startSec: 0 }),
+    onClipEnded: (id) => {
+      endedIds.push(id);
+      if (id === 'idle') player.setAction('happy_pat', { forceLoop: false, instantReveal: true });
+    }
+  });
+
+  try {
+    player.setSkin({
+      id: 'test-smooth',
+      actions: {
+        idle: { mode: 'video', videoUrl: 'file:///idle.webm', loop: false, durationMs: 6000 },
+        happy_pat: { mode: 'video', videoUrl: 'file:///happy_pat.webm', loop: false, durationMs: 6000 }
+      }
+    });
+    player.setAction('idle', { forceLoop: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(player.getDisplayedAction(), 'idle');
+    assert.equal(vB.hidden, false);
+
+    // Entering final 1.5s of idle -> predictively pre-cues happy_pat.webm (NOT idle.webm!) onto standby vA
+    vB.currentTime = 4.7;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(vA.src, 'file:///happy_pat.webm', 'idle must predictively pre-cue rolled next action happy_pat.webm onto standby');
+    assert.equal(vA.hidden, true);
+
+    // 70ms before EOF -> pre-emptively hands off to pre-decoded happy_pat.webm with Porter-Duff lighter crossfade!
+    vB.currentTime = 5.93;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(endedIds, ['idle']);
+    assert.equal(player.getActiveVideoAction(), 'happy_pat');
+    assert.equal(player.getDisplayedAction(), 'happy_pat');
+    assert.ok(compositeOps.includes('lighter'), 'single-canvas transition must use Porter-Duff lighter premultiplied crossfade (zero alpha dip)');
+    assert.ok(alphas.some((a) => a >= 0 && a <= 1), 'crossfade must apply eased globalAlpha');
+  } finally {
+    player.destroy();
+    if (origDoc === undefined) delete globalThis.document;
+    else globalThis.document = origDoc;
+  }
+
+  // 4. Verify app.mjs smooth breath easing, walk_left full playback (no 4.45s chop), getDisplayedAction flipX guard & styles.css opacity: 0.001
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.match(appSrc, /smoothedBreathAmp\s*\+=\s*\(breathAmp\s*-\s*smoothedBreathAmp\)/, 'app.mjs must smoothly ease breathAmp to avoid idle <-> action scale pop');
+  assert.match(appSrc, /vw\.action\s*===\s*'walk'\s*&&\s*vw\.targetX\s*<\s*vw\.startX\s*&&\s*curTime\s*>=\s*4\.45/, '4.45s early cut must apply ONLY to legacy mirrored walk, never dedicated walk_left');
+  assert.match(appSrc, /const displayedAct = actor\.animPlayer\.getDisplayedAction\?\.\(\) \|\| targetAct;/, 'flipX transform must use getDisplayedAction so mirroring never flips before reveal');
+  assert.match(appSrc, /predictNextAction:/, 'app.mjs must wire predictNextAction into createAnimPlayer');
+
+  const cssSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(cssSrc, /\.is-canvas-decoder\s*\{[\s\S]*?opacity:\s*0\.001\s*!important;/, 'is-canvas-decoder must use opacity: 0.001 to avoid Chromium opacity:0 video sink throttling');
+});
+
+test('#21 Spinning jump (turn.webm) keeps right-temple hairpins aligned unmirrored with idle.webm on both start and end frames', () => {
+  const W = 960;
+  const H = 540;
+  const FS = W * H * 4;
+  const assetsDir = join(PROJECT_ROOT, 'skins', 'casual', 'assets');
+  const idlePath = join(assetsDir, 'idle.webm');
+  const turnPath = join(assetsDir, 'turn.webm');
+
+  const decodeFirstFrame = (file) => execFileSync(
+    'ffmpeg',
+    ['-v', 'error', '-c:v', 'libvpx-vp9', '-i', file, '-vframes', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
+    { maxBuffer: 8 * 1024 * 1024 }
+  );
+  const decodeLastFrame = (file) => {
+    const buf = execFileSync(
+      'ffmpeg',
+      ['-v', 'error', '-sseof', '-0.25', '-c:v', 'libvpx-vp9', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'],
+      { maxBuffer: 32 * 1024 * 1024 }
+    );
+    assert.ok(buf.length >= FS, `expected at least one decoded frame from ${file}`);
+    return buf.subarray(buf.length - FS);
+  };
+  const hflip = (frame, pivotX = 481) => {
+    const out = new Uint8Array(FS);
+    const twoP = Math.round(pivotX * 2);
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        const sx = twoP - x;
+        if (sx < 0 || sx >= W) continue;
+        const src = (row + sx) * 4;
+        const dst = (row + x) * 4;
+        out[dst] = frame[src];
+        out[dst + 1] = frame[src + 1];
+        out[dst + 2] = frame[src + 2];
+        out[dst + 3] = frame[src + 3];
+      }
+    }
+    return out;
+  };
+  const premultRmse = (a, b) => {
+    let sq = 0;
+    let n = 0;
+    for (let i = 0; i < FS; i += 4) {
+      const a1 = a[i + 3];
+      const a2 = b[i + 3];
+      if (a1 > 10 || a2 > 10) {
+        const dr = (a[i] * a1 - b[i] * a2) / 255;
+        const dg = (a[i + 1] * a1 - b[i + 1] * a2) / 255;
+        const db = (a[i + 2] * a1 - b[i + 2] * a2) / 255;
+        const da = a1 - a2;
+        sq += (dr * dr + dg * dg + db * db + da * da) / 4;
+        n++;
+      }
+    }
+    return n ? Math.sqrt(sq / n) : 0;
+  };
+
+  const idle0 = decodeFirstFrame(idlePath);
+  const idle0Mirrored = hflip(idle0, 481);
+  const turnFirst = decodeFirstFrame(turnPath);
+  const turnLast = decodeLastFrame(turnPath);
+
+  const startVsIdle = premultRmse(turnFirst, idle0);
+  const startVsMirror = premultRmse(turnFirst, idle0Mirrored);
+  const endVsIdle = premultRmse(turnLast, idle0);
+  const endVsMirror = premultRmse(turnLast, idle0Mirrored);
+
+  assert.ok(
+    startVsIdle < startVsMirror,
+    `turn.webm start frame must match unmirrored idle (got rmse=${startVsIdle.toFixed(1)} vs mirrored ${startVsMirror.toFixed(1)})`
+  );
+  assert.ok(
+    endVsIdle < 12 && endVsIdle * 3 < endVsMirror,
+    `turn.webm end frame must stay unmirrored with right-temple hairpins aligned to idle (got rmse=${endVsIdle.toFixed(1)} vs mirrored ${endVsMirror.toFixed(1)})`
+  );
+});
