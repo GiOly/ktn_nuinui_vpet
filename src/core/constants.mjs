@@ -240,7 +240,17 @@ export const ACTION_LABELS = Object.freeze({
   balance_2: { zh: '余额·钱袋如常', ja: '残高・順調' },
   balance_3: { zh: '余额·数金皱眉', ja: '残高・計算中' },
   balance_4: { zh: '余额·袋空如洗', ja: '残高・ピンチ' },
-  balance_5: { zh: '余额·分文不剩', ja: '残高・すっからかん' }
+  balance_5: { zh: '余额·分文不剩', ja: '残高・すっからかん' },
+  idol_wink_kiss: { zh: '偶像飞吻营业', ja: 'アイドル投げキッス' },
+  wave_glowstick: { zh: '挥舞荧光棒', ja: 'ペンライト応援' },
+  peek_passbook: { zh: '偷偷看存折', ja: 'こっそり通帳チェック' },
+  fix_hairpin: { zh: '照镜子补发夹', ja: '鏡でヘアピン直し' },
+  big_stretch: { zh: '超大伸懒腰', ja: 'おおきく背伸び' },
+  music_groove: { zh: '听歌打节拍', ja: 'リズムに乗ってノリノリ' },
+  eat_pudding: { zh: '吃甜点布丁', ja: 'スイーツタイム' },
+  eat_onigiri: { zh: '吃便利店饭团', ja: 'コンビニおにぎり' },
+  caught_snacking: { zh: '偷吃零食被抓包', ja: 'つまみ食いバレた！？' },
+  wrap_gift: { zh: '给弟妹包礼物', ja: 'ちびどもへプレゼント包装' }
 });
 
 export const WORK_STATUS_LEVELS = Object.freeze([

@@ -456,8 +456,8 @@
     }
   },
   {
-    "source": "偶像飞吻营业.mp4",
-    "output": "偶像飞吻营业.webm",
+    "source": "idol_wink_kiss.mp4",
+    "output": "idol_wink_kiss.webm",
     "frames": 145,
     "fps": 24,
     "size": [
@@ -472,8 +472,8 @@
     }
   },
   {
-    "source": "偷偷看存折.mp4",
-    "output": "偷偷看存折.webm",
+    "source": "peek_passbook.mp4",
+    "output": "peek_passbook.webm",
     "frames": 193,
     "fps": 24,
     "size": [
@@ -488,8 +488,8 @@
     }
   },
   {
-    "source": "偷吃零食被抓包.mp4",
-    "output": "偷吃零食被抓包.webm",
+    "source": "caught_snacking.mp4",
+    "output": "caught_snacking.webm",
     "frames": 193,
     "fps": 24,
     "size": [
@@ -504,8 +504,8 @@
     }
   },
   {
-    "source": "吃便利店饭团.mp4",
-    "output": "吃便利店饭团.webm",
+    "source": "eat_onigiri.mp4",
+    "output": "eat_onigiri.webm",
     "frames": 193,
     "fps": 24,
     "size": [
@@ -520,8 +520,8 @@
     }
   },
   {
-    "source": "吃布丁.mp4",
-    "output": "吃布丁.webm",
+    "source": "eat_pudding.mp4",
+    "output": "eat_pudding.webm",
     "frames": 193,
     "fps": 24,
     "size": [
@@ -536,8 +536,8 @@
     }
   },
   {
-    "source": "听歌打节拍.mp4",
-    "output": "听歌打节拍.webm",
+    "source": "music_groove.mp4",
+    "output": "music_groove.webm",
     "frames": 193,
     "fps": 24,
     "size": [
@@ -552,8 +552,8 @@
     }
   },
   {
-    "source": "挥舞荧光棒.mp4",
-    "output": "挥舞荧光棒.webm",
+    "source": "wave_glowstick.mp4",
+    "output": "wave_glowstick.webm",
     "frames": 145,
     "fps": 24,
     "size": [
@@ -569,8 +569,8 @@
     "keyint": 12
   },
   {
-    "source": "照镜子补发夹.mp4",
-    "output": "照镜子补发夹.webm",
+    "source": "fix_hairpin.mp4",
+    "output": "fix_hairpin.webm",
     "frames": 145,
     "fps": 24,
     "size": [
@@ -585,8 +585,8 @@
     }
   },
   {
-    "source": "给弟妹包礼物.mp4",
-    "output": "给弟妹包礼物.webm",
+    "source": "wrap_gift.mp4",
+    "output": "wrap_gift.webm",
     "frames": 193,
     "fps": 24,
     "size": [
@@ -601,8 +601,8 @@
     }
   },
   {
-    "source": "超大伸懒腰.mp4",
-    "output": "超大伸懒腰.webm",
+    "source": "big_stretch.mp4",
+    "output": "big_stretch.webm",
     "frames": 145,
     "fps": 24,
     "size": [

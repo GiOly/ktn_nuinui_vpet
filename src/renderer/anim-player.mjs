@@ -725,7 +725,7 @@ export function createAnimPlayer({ videoA, videoB, videoCanvas = null, imageEl, 
     const hotIds = [
       'idle', 'walk', 'walk_left', 'dangle', 'happy_pat', 'shy_blush', 'idle_wave',
       'pout', 'edge_peek', 'edge_cling', 'bounce_dizzy',
-      '挥舞荧光棒', 'sleep_start', 'sleep_loop', 'sleep_wake'
+      'wave_glowstick', 'sleep_start', 'sleep_loop', 'sleep_wake'
     ];
     const hotUrls = [];
     const seenUrls = new Set();

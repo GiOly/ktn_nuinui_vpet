@@ -243,9 +243,9 @@ test('Stage 1 & P0 dsh-pet parity: config v5->v8 migration, casual pools, dangle
   assert.equal(casual.actions.dangle.startSec, 1.25);
   assert.deepEqual(casual.actions.dangle.holdLoop, [4.0, 6.0]);
 
-  // P0-3: all daily categories include 偶像飞吻营业 and exclude event-only balance_*/work_* animations
+  // P0-3: all daily categories include idol_wink_kiss and exclude event-only balance_*/work_* animations
   const allCategoryActions = casual.pools.categories.flatMap((c) => c.actions);
-  assert.ok(allCategoryActions.includes('偶像飞吻营业'), '偶像飞吻营业 must be reachable in categories');
+  assert.ok(allCategoryActions.includes('idol_wink_kiss'), 'idol_wink_kiss must be reachable in categories');
   for (const act of allCategoryActions) {
     assert.ok(!act.startsWith('balance_'), `event anim ${act} must not pollute random categories`);
     assert.ok(!act.startsWith('work_'), `event anim ${act} must not pollute random categories`);
@@ -261,10 +261,10 @@ test('P0 regression: index.html CSP permits blob: media, ongoing work-status loo
   // P0-2: 8s external clip stays active beyond 6.2s until onClipEnded; ongoing workStatus requests forceLoop=true
   let now = 1000;
   const sm = createStateMachine({ clock: () => now, random: () => 0.5 });
-  sm.triggerExternalAction({ action: '吃布丁', oneShot: true });
+  sm.triggerExternalAction({ action: 'eat_pudding', oneShot: true });
   now += 7500;
-  assert.equal(sm.resolve().action, '吃布丁', '8s clip must not be cut off at 6.2s');
-  sm.onClipEnded('吃布丁');
+  assert.equal(sm.resolve().action, 'eat_pudding', '8s clip must not be cut off at 6.2s');
+  sm.onClipEnded('eat_pudding');
   assert.equal(sm.resolve().action, 'idle');
 
   sm.setWorkStatus({ action: 'work_focus', level: 'working' });

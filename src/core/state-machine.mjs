@@ -812,8 +812,8 @@ export function createStateMachine({ clock = Date.now, random = Math.random, ini
       speakingAction = null;
       speakingActionUntil = 0;
       pendingWander = null;
-      const glowAction = effActions?.['挥舞荧光棒']
-        ? '挥舞荧光棒'
+      const glowAction = effActions?.wave_glowstick
+        ? 'wave_glowstick'
         : (effActions?.idol_cheer ? 'idol_cheer' : 'idle_wave');
       return { action: glowAction, forceLoop: true, sleeping: false, activeToy, shouldStartWander: false, shouldFlip };
     }

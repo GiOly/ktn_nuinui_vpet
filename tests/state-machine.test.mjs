@@ -112,7 +112,7 @@ test('toys engage coin_sparkle and glowstick appropriately', () => {
 
   sm.setToy('glowstick');
   sm.setToyEngaged(true);
-  assert.equal(sm.resolve({ actions: { '挥舞荧光棒': {} } }).action, '挥舞荧光棒');
+  assert.equal(sm.resolve({ actions: { wave_glowstick: {} } }).action, 'wave_glowstick');
   assert.equal(sm.resolve().action, 'idle_wave');
 
   sm.setToy('none');

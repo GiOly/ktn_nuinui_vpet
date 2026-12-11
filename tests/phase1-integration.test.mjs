@@ -879,8 +879,8 @@ test('P0 regressions: particles clear on 0 count, animPlayer getVideoProgressFor
 
   sm.setToy('glowstick');
   sm.setToyEngaged(true);
-  const glowRes = sm.resolve({ actions: { '挥舞荧光棒': {} } });
-  assert.equal(glowRes.action, '挥舞荧光棒');
+  const glowRes = sm.resolve({ actions: { wave_glowstick: {} } });
+  assert.equal(glowRes.action, 'wave_glowstick');
   assert.equal(glowRes.forceLoop, true, 'engaged glowstick must request forceLoop: true');
 
   // 7e. Physics: stopThrow, throwPower = 0, applyCollisionImpulse (fixed/dragging immunity + full separation)

@@ -573,8 +573,8 @@ def encode_preview_gif(webm_path: Path, gif_path: Path, fps: int = 12, width: in
 
 
 def _auto_scale_factor(src_stem: str, keyed_frames: list[np.ndarray], anchor: dict, out_w: int, out_h: int, target_height_ratio: float = 0.70, feet_y_ratio: float = 0.94) -> float:
-    """Returns 0.97 (3% micro-shrink) when 挥舞荧光棒 sparks clip 3+ edges, keeping standing anchor aligned."""
-    if src_stem != "挥舞荧光棒":
+    """Returns 0.97 (3% micro-shrink) when wave_glowstick sparks clip 3+ edges, keeping standing anchor aligned."""
+    if src_stem != "wave_glowstick":
         return 1.0
     scale = (out_h * target_height_ratio) / max(1.0, anchor["height"])
     paste_x = out_w / 2.0 - anchor["center_x"] * scale
@@ -802,7 +802,7 @@ def main() -> None:
     parser.add_argument("--tolerance", type=float, default=42.0, help="Chroma keying tolerance (default: 42)")
     parser.add_argument("--crf", type=int, default=24, help="VP9 CRF quality (default: 24)")
     parser.add_argument("--keyint", type=int, default=None, help="Optional VP9 keyframe interval (-g & -keyint_min); defaults to 12 for dangle & idle")
-    parser.add_argument("--scale-factor", type=float, default=None, help="Optional uniform canvas scale factor (auto 0.97 for 挥舞荧光棒)")
+    parser.add_argument("--scale-factor", type=float, default=None, help="Optional uniform canvas scale factor (auto 0.97 for wave_glowstick)")
     parser.add_argument("--anchor-height", type=float, default=None, help="Optional standing reference height override (e.g. for curled sleep_loop)")
     parser.add_argument("--workers", "-j", type=int, default=1, help="Parallel worker processes (default: 1)")
     parser.add_argument("--neural-model", type=str, default="auto", help="IS-Net Anime ONNX path, 'auto', or 'none'")

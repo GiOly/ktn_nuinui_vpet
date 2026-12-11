@@ -21,12 +21,12 @@ const ELECTRON_DIST = join(PROJECT_ROOT, 'node_modules', 'electron', 'dist');
 const RCEDIT_EXE = join(PROJECT_ROOT, 'node_modules', 'electron-winstaller', 'vendor', 'rcedit.exe');
 const ICON_ICO = join(PROJECT_ROOT, 'src', 'renderer', 'assets', 'icon.ico');
 
-const EXE_NAME = '藤田琴音桌宠.exe';
-const PORTABLE_DIR_NAME = '藤田琴音桌宠-免安装绿色版';
+const EXE_NAME = 'ktn-pet.exe';
+const PORTABLE_DIR_NAME = 'ktn-pet-portable';
 const DIST_ROOT = join(PROJECT_ROOT, 'dist');
 const BUILD_ASCII_DIR = join(DIST_ROOT, '_portable_stage');
 const OUT_DIR = join(DIST_ROOT, PORTABLE_DIR_NAME);
-const ZIP_PATH = join(DIST_ROOT, `藤田琴音桌宠-v${PKG.version}-win-x64-portable.zip`);
+const ZIP_PATH = join(DIST_ROOT, `ktn-pet-v${PKG.version}-win-x64-portable.zip`);
 const STAGING_APP_DIR = join(DIST_ROOT, '_app_stage');
 
 const skipZip = process.argv.includes('--no-zip');
@@ -91,7 +91,7 @@ async function main() {
       '--set-version-string', 'ProductName', PKG.productName || 'Kotone Chibigurumi Desktop Pet',
       '--set-version-string', 'FileDescription', 'Kotone Chibigurumi Desktop Pet (Portable)',
       '--set-version-string', 'CompanyName', 'ktn-nuinui-vpet',
-      '--set-version-string', 'OriginalFilename', 'KotoneDesktopPet.exe',
+      '--set-version-string', 'OriginalFilename', 'ktn-pet.exe',
       '--set-file-version', `${PKG.version}.0`,
       '--set-product-version', `${PKG.version}.0`
     ], { stdio: 'inherit' });
@@ -145,7 +145,7 @@ async function main() {
     '4. 皮肤素材位于 resources\\skins\\，离线琴音语音包位于 resources\\voice-pack\\（无需 GPU 或联网即可发声）。',
     ''
   ].join('\r\n');
-  writeFileSync(join(OUT_DIR, '使用说明.txt'), readmeText, 'utf8');
+  writeFileSync(join(OUT_DIR, 'README.txt'), readmeText, 'utf8');
 
   const folderBytes = dirSize(OUT_DIR);
   console.log(`  -> Portable folder ready: ${OUT_DIR} (${formatMB(folderBytes)})`);

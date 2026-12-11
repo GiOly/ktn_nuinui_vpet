@@ -146,17 +146,17 @@ export const MOOD_TO_STYLE = Object.freeze({
   work_working: 'Inner',
   working: 'Inner',
 
-  // 10 Chinese Kotone daily actions
-  '偶像飞吻营业': 'Happy',
-  '挥舞荧光棒': 'Excited',
-  '偷偷看存折': 'Playful',
-  '照镜子补发夹': 'Shy',
-  '超大伸懒腰': 'Warm',
-  '听歌打节拍': 'Happy',
-  '吃布丁': 'Happy',
-  '吃便利店饭团': 'Warm',
-  '偷吃零食被抓包': 'Surprised',
-  '给弟妹包礼物': 'Warm'
+  // 10 Kotone daily actions
+  idol_wink_kiss: 'Happy',
+  wave_glowstick: 'Excited',
+  peek_passbook: 'Playful',
+  fix_hairpin: 'Shy',
+  big_stretch: 'Warm',
+  music_groove: 'Happy',
+  eat_pudding: 'Happy',
+  eat_onigiri: 'Warm',
+  caught_snacking: 'Surprised',
+  wrap_gift: 'Warm'
 });
 
 export const PRESET_VOICES = Object.freeze([

@@ -194,7 +194,7 @@ test('#5 Calm default animation weights and mandatory idle breather after ambien
 });
 
 test('#6 Prop-bearing and sleep_loop ZZZ WebMs exist and process_assets.py shields props', () => {
-  for (const name of ['sleep_loop.webm', '听歌打节拍.webm', '偶像飞吻营业.webm', 'coin_sparkle.webm', 'happy_pat.webm']) {
+  for (const name of ['sleep_loop.webm', 'music_groove.webm', 'idol_wink_kiss.webm', 'coin_sparkle.webm', 'happy_pat.webm']) {
     const p = join(PROJECT_ROOT, 'skins', 'casual', 'assets', name);
     assert.ok(existsSync(p) && statSync(p).size > 20_000, `${name} must exist and be non-empty`);
   }
@@ -424,7 +424,7 @@ test('#12 Calm 6s everyday idle duration, living idle micro-breath, immediate gr
   assert.equal(resolveVisualFlipX({ targetAct: 'edge_cling', edgePeekSide: 'left' }, 1), -1, 'left edge cling flips flipX = -1 (hands grip left border)');
   assert.equal(resolveVisualFlipX({ targetAct: 'edge_peek_rest', edgePeekSide: 'right' }, -1), 1, 'right edge peek uses dedicated unmirrored art (flipX = 1)');
   assert.equal(resolveVisualFlipX({ targetAct: 'edge_peek_rest_left', edgePeekSide: 'left' }, 1), 1, 'left edge peek uses dedicated unmirrored art (flipX = 1)');
-  for (const frontAct of ['idle', 'happy_pat', 'idol_cheer', 'whisper_1', 'whisper_2', 'sleep_loop', 'dangle', '挥舞荧光棒', 'turn']) {
+  for (const frontAct of ['idle', 'happy_pat', 'idol_cheer', 'whisper_1', 'whisper_2', 'sleep_loop', 'dangle', 'wave_glowstick', 'turn']) {
     assert.equal(resolveVisualFlipX({ targetAct: frontAct, edgePeekSide: null }, -1), 1, `${frontAct} must NEVER mirror when facing = -1`);
     assert.equal(resolveVisualFlipX({ targetAct: frontAct, edgePeekSide: null }, 1), 1, `${frontAct} must keep flipX = 1 when facing = 1`);
   }

@@ -28,27 +28,27 @@
       {
         "id": "偶像营业",
         "weight": 24,
-        "actions": ["偶像飞吻营业", "挥舞荧光棒", "听歌打节拍", "idle_wave"]
+        "actions": ["idol_wink_kiss", "wave_glowstick", "music_groove", "idle_wave"]
       },
       {
         "id": "存折与攒钱",
         "weight": 14,
-        "actions": ["coin_sparkle", "偷偷看存折"]
+        "actions": ["coin_sparkle", "peek_passbook"]
       },
       {
         "id": "小动作",
         "weight": 18,
-        "actions": ["照镜子补发夹", "超大伸懒腰", "shy_blush", "happy_pat", "pout"]
+        "actions": ["fix_hairpin", "big_stretch", "shy_blush", "happy_pat", "pout"]
       },
       {
         "id": "吃什么",
         "weight": 16,
-        "actions": ["吃布丁", "吃便利店饭团", "偷吃零食被抓包"]
+        "actions": ["eat_pudding", "eat_onigiri", "caught_snacking"]
       },
       {
         "id": "姐姐日常",
         "weight": 8,
-        "actions": ["给弟妹包礼物"]
+        "actions": ["wrap_gift"]
       }
     ],
     "events": {
@@ -66,7 +66,7 @@
         "work_focus",
         "work_result",
         "work_waiting",
-        "挥舞荧光棒",
+        "wave_glowstick",
         "work_error"
       ]
     },
@@ -122,15 +122,15 @@
     "balance_3": { "image": "work_focus.png", "video": "balance_3.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
     "balance_4": { "image": "pout.png", "video": "balance_4.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.02 },
     "balance_5": { "image": "bounce_dizzy.png", "video": "balance_5.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "偶像飞吻营业": { "image": "idol_cheer.png", "video": "偶像飞吻营业.webm", "loop": false, "durationMs": 6000 },
-    "挥舞荧光棒": { "image": "idol_cheer.png", "video": "挥舞荧光棒.webm", "loop": false, "durationMs": 8000 },
-    "偷偷看存折": { "image": "coin_sparkle.png", "video": "偷偷看存折.webm", "loop": false, "durationMs": 8000 },
-    "照镜子补发夹": { "image": "idle.png", "video": "照镜子补发夹.webm", "loop": false, "durationMs": 6000 },
-    "超大伸懒腰": { "image": "happy_pat.png", "video": "超大伸懒腰.webm", "loop": false, "durationMs": 6000 },
-    "听歌打节拍": { "image": "idle_wave.png", "video": "听歌打节拍.webm", "loop": false, "durationMs": 8000 },
-    "吃布丁": { "image": "happy_pat.png", "video": "吃布丁.webm", "loop": false, "durationMs": 8000 },
-    "吃便利店饭团": { "image": "idle.png", "video": "吃便利店饭团.webm", "loop": false, "durationMs": 8000 },
-    "偷吃零食被抓包": { "image": "pout.png", "video": "偷吃零食被抓包.webm", "loop": false, "durationMs": 8000 },
-    "给弟妹包礼物": { "image": "happy_pat.png", "video": "给弟妹包礼物.webm", "loop": false, "durationMs": 8000 }
+    "idol_wink_kiss": { "image": "idol_cheer.png", "video": "idol_wink_kiss.webm", "loop": false, "durationMs": 6000 },
+    "wave_glowstick": { "image": "idol_cheer.png", "video": "wave_glowstick.webm", "loop": false, "durationMs": 8000 },
+    "peek_passbook": { "image": "coin_sparkle.png", "video": "peek_passbook.webm", "loop": false, "durationMs": 8000 },
+    "fix_hairpin": { "image": "idle.png", "video": "fix_hairpin.webm", "loop": false, "durationMs": 6000 },
+    "big_stretch": { "image": "happy_pat.png", "video": "big_stretch.webm", "loop": false, "durationMs": 6000 },
+    "music_groove": { "image": "idle_wave.png", "video": "music_groove.webm", "loop": false, "durationMs": 8000 },
+    "eat_pudding": { "image": "happy_pat.png", "video": "eat_pudding.webm", "loop": false, "durationMs": 8000 },
+    "eat_onigiri": { "image": "idle.png", "video": "eat_onigiri.webm", "loop": false, "durationMs": 8000 },
+    "caught_snacking": { "image": "pout.png", "video": "caught_snacking.webm", "loop": false, "durationMs": 8000 },
+    "wrap_gift": { "image": "happy_pat.png", "video": "wrap_gift.webm", "loop": false, "durationMs": 8000 }
   }
 }

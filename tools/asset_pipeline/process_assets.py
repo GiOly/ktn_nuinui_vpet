@@ -418,7 +418,7 @@ def remove_backdrop(
                     prop_ghost_mask[sl] |= keep_g
                     continue
 
-                # Warm Pink Hearts (happy_pat, 偶像飞吻营业) — detached, compact solid pink heart (sz >= 400, sat >= 0.28)
+                # Warm Pink Hearts (happy_pat, idol_wink_kiss) — detached, compact solid pink heart (sz >= 400, sat >= 0.28)
                 # (Smaller <400px sparkles fall through to luminous white/gold sparkles so their edges un-premultiply cleanly!)
                 if (
                     (not is_shy_blush_frame)

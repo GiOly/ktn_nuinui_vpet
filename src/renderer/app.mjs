@@ -2104,7 +2104,7 @@ function handleCommand(cmd) {
         const dir = (st.x - area.x) > area.width * 0.5 ? -1 : 1;
         const targetX = Math.max(area.x + 12, Math.min(area.x + area.width - st.size - 12, st.x + dir * (160 + Math.random() * 200)));
         actor.startVideoWalk({ action: cmd.action, targetX });
-      } else if (cmd.action === 'idol_cheer' || cmd.action === '挥舞荧光棒') {
+      } else if (cmd.action === 'idol_cheer' || cmd.action === 'wave_glowstick') {
         const st = actor.physics.getState();
         particles.spawn('sparkle', margins.l + st.size / 2, margins.t + st.size * 0.3, 6);
         sfx.play('cheer');
@@ -2346,7 +2346,7 @@ function handleCommand(cmd) {
       if (cmd.text) {
         actor.showBubble(cmd.text, { durationMs: Math.min(5500, cmd.durationMs || 4200) });
       } else {
-        if (cmd.action === 'idol_cheer' || cmd.action === '挥舞荧光棒' || cmd.level === 'success') {
+        if (cmd.action === 'idol_cheer' || cmd.action === 'wave_glowstick' || cmd.level === 'success') {
           actor.sayQuote('hook_done');
         } else if (cmd.action === 'pout') {
           actor.sayQuote('hook_error');
@@ -2962,7 +2962,7 @@ async function boot() {
     const isVideoIdle = videoActive && targetAct === 'idle';
     const breathSpeed = resolved.sleeping
       ? 1.55
-      : (targetAct === 'idol_cheer' || targetAct === '挥舞荧光棒')
+      : (targetAct === 'idol_cheer' || targetAct === 'wave_glowstick')
         ? 5.8
         : (targetAct === 'edge_peek_rest' || targetAct === 'edge_peek_rest_left' || targetAct === 'edge_cling_open' || targetAct === 'edge_cling_blink')
           ? 1.9

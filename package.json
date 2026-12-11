@@ -25,7 +25,7 @@
   "build": {
     "appId": "com.ktn.nuinui.vpet",
     "productName": "Kotone Chibigurumi Desktop Pet",
-    "executableName": "藤田琴音桌宠",
+    "executableName": "ktn-pet",
     "asar": true,
     "asarUnpack": [
       "src/renderer/assets/**"
@@ -59,7 +59,7 @@
           "arch": ["x64"]
         }
       ],
-      "artifactName": "藤田琴音桌宠-v${version}-win-${arch}-portable.${ext}"
+      "artifactName": "ktn-pet-v${version}-win-${arch}-portable.${ext}"
     }
   },
   "devDependencies": {

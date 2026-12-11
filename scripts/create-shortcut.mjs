@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, '..');
-const PACKAGED_DIR = join(PROJECT_ROOT, 'dist', '藤田琴音桌宠-免安装绿色版');
-const PACKAGED_EXE = join(PACKAGED_DIR, '藤田琴音桌宠.exe');
+const PACKAGED_DIR = join(PROJECT_ROOT, 'dist', 'ktn-pet-portable');
+const PACKAGED_EXE = join(PACKAGED_DIR, 'ktn-pet.exe');
 const DEV_ELECTRON_EXE = join(PROJECT_ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const ICON_PATH = join(PROJECT_ROOT, 'src', 'renderer', 'assets', 'icon.ico');
-const SHORTCUT_NAME = '藤田琴音桌宠.lnk';
+const SHORTCUT_NAME = 'ktn-pet.lnk';
+const LEGACY_SHORTCUT_NAME = '藤田琴音桌宠.lnk';
 const DESCRIPTION = '藤田ことね 桌面宠物 (Kotone Desktop Pet)';
 
 function psQuote(s) {
@@ -55,6 +56,16 @@ $targets = @(
   (Join-Path $programs ${psQuote(SHORTCUT_NAME)}),
   (Join-Path ${psQuote(PROJECT_ROOT)} ${psQuote(SHORTCUT_NAME)})
 )
+$legacyTargets = @(
+  (Join-Path $desktop ${psQuote(LEGACY_SHORTCUT_NAME)}),
+  (Join-Path $programs ${psQuote(LEGACY_SHORTCUT_NAME)}),
+  (Join-Path ${psQuote(PROJECT_ROOT)} ${psQuote(LEGACY_SHORTCUT_NAME)})
+)
+foreach ($legacy in $legacyTargets) {
+  if (Test-Path -LiteralPath $legacy) {
+    Remove-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue
+  }
+}
 foreach ($lnkPath in $targets) {
   $sc = $shell.CreateShortcut($lnkPath)
   $sc.TargetPath = ${psQuote(targetExe)}
