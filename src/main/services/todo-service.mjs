@@ -167,7 +167,7 @@ export function formatTodoReminderText(todo, evalRes, lang = 'zh') {
   const span = spanText(evalRes?.remainingMs || 0, lang);
   return lang === 'ja'
     ? `メモっす！「${label}」まであと${span}ですよぉ～`
-    : `提醒っす！「${label}」还有 ${span} 到期哦～`;
+    : `提醒一下！「${label}」还有 ${span} 到期哦～`;
 }
 
 function atomicWriteJson(filePath, data) {

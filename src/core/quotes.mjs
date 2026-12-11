@@ -2,11 +2,13 @@
  * Canonical Fujita Kotone (藤田ことね) bilingual quote pools with paired zh/ja lines
  * and dedicated Irodori-TTS v5 emotional styles.
  *
- * Aligned with D:\Data\Source\gakumas\idol-chat\data\persona\fktn.json and kotone.md:
- *   - First-person: あたし / 我
+ * Aligned with D:\Data\Source\Gakumas\docs\character_codex\03_fktn_藤田ことね.md:
+ *   - First-person: あたし / 我 (never 私 or うち as "I"; ことねちゃん/藤田ことね in appeal mode; お姉ちゃん for siblings/sleep-talk)
  *   - Addresses user: プロデューサー / 制作人
- *   - Tone: playful elongated half-keigo (～ですよぉ～, ～まーす♪, ～っす),
- *     snapping into blunt tsukkomi (おい, ったく, ～じゃん) when poked repeatedly.
+ *   - Tone: 3-gear Kotone voice fingerprint — soft elongated half-keigo (～ですぅ, ～まーす♪, ～っす + katakana accents),
+ *     snapping into crisp blunt tsukkomi (おい, ったく, ～じゃん) when poked/overwhelmed, and clean sincere speech when serious.
+ *   - Core traits: self-love + underdog insecurity (ちょろい / 自己肯定感チャージ), honest money-lover who insists on 倍返し,
+ *     reliable eldest sister (ちびども), canon treats (カットフルーツ) & canon sleep-talk (お姉ちゃん頑張るからなぁ).
  */
 
 export const KOTONE_QUOTE_PAIRS = Object.freeze({
@@ -17,34 +19,34 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
       style: 'Excited'
     }),
     Object.freeze({
-      zh: '辛苦啦～制作人！今天的工作从哪件开始呀？能发挥琴音可爱之处的话就更好啦～',
-      ja: 'お疲れさまでーす、プロデューサー！ 今日のお仕事、何からです？',
+      zh: '辛苦啦～制作人！今天的工作从哪件开始呀？能赚大钱的话我干劲直接拉满哦～♪',
+      ja: 'お疲れさまでーす、プロデューサー！ 今日のお仕事、何からですぅ？ 稼げるヤツならやる気マックスっすよぉ♪',
       style: 'Happy'
     }),
     Object.freeze({
-      zh: '好～的！藤田琴音，随时待命中っす♪',
+      zh: '好～的！藤田琴音，随时准备就绪咯♪',
       ja: 'はぁ～い！ 藤田ことね、いつでも準備オッケーっす♪',
       style: 'Happy'
     })
   ]),
   pat: Object.freeze([
     Object.freeze({
-      zh: '欸嘿嘿～再多夸夸我也可以哦？……不对，你这么认真看着我摸头，我也会害羞的啦。',
-      ja: 'へへー、もっと褒めてもいいんですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけど。',
+      zh: '欸嘿嘿～再多夸夸我也可以哦？……不对，制作人这么一本正经地摸我头，我也是会害羞的啦。',
+      ja: 'えへへ～、もっと褒めてもいーですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけどぉ……',
       style: 'Shy'
     }),
     Object.freeze({
-      zh: '哇～制作人也太喜欢我了吧～？好啦好啦，看在你的份上就让你多摸一会儿♪',
-      ja: 'もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？',
+      zh: '真是的……制作人果然超喜欢我的吧～？欸嘿嘿，我很好哄的，你这么夸我会直接开心起来的哦♡',
+      ja: 'もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？ えへへ、あたしチョロいんで嬉しくなっちゃいますよぉ♡',
       style: 'Playful'
     }),
     Object.freeze({
-      zh: '嗯哼哼～♪ 摸头虽然不能当饭吃……不过干劲确实涨上来啦！',
-      ja: 'むふふ～♪ 撫でられてもギャラは出ないけどぉ……モチベは上がるかもですっ！',
+      zh: '嘿嘿～♪ 虽然摸头也不会发演出费啦……不过自我肯定感确实充上电了哦！',
+      ja: 'にひー♪ 撫でられてもギャラは出ないケドぉ……自己肯定感、チャージされちゃいますっ！',
       style: 'Happy'
     }),
     Object.freeze({
-      zh: '呀，发型要弄乱啦……不过是制作人的话，算了，原谅你咯～',
+      zh: '呀，编发都要弄乱啦……不过是制作人的话，好吧，就原谅你咯♪',
       ja: 'ちょ、編み込み崩れちゃいますってばぁ……まぁ、プロデューサーならいっか♪',
       style: 'Shy'
     })
@@ -61,25 +63,25 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
       style: 'Angry'
     }),
     Object.freeze({
-      zh: '唔咕……再戳下去我真不理你了啦，搞什么嘛！',
+      zh: '唔唔……再戳下去我真不理你了哦！真是的，真拿你没办法啦……',
       ja: 'むぅ……もう知らないっすからね！ ったく、しょうがねーなぁ……',
       style: 'Angry'
     })
   ]),
   dangle: Object.freeze([
     Object.freeze({
-      zh: '哇哇哇！？制作人、抓太高了啦！快把我放下来嘛——！',
+      zh: '哇哇哇！？制作人，别突然把我拎起来嘛——！',
       ja: 'うわわっ！？ プロデューサー、急に持ち上げないでくださいよぉー！',
       style: 'Surprised'
     }),
     Object.freeze({
-      zh: '欸！？突然拎起来干嘛呀！我的防风外套都要滑下来啦！',
+      zh: '等一下，外套都要滑下来啦！快把我放下来——！',
       ja: 'ちょっ、アウターずれちゃいますってばぁ！ 降ろしてくださーい！',
       style: 'Troubled'
     }),
     Object.freeze({
-      zh: '呜哇～悬空好晃啊……制作人你别乱甩哦！？',
-      ja: 'ひゃっ！？ ぶらぶら揺らすの禁止っすからね！？',
+      zh: '呀！？禁止这样晃来晃去啦！比过山车还吓人，我真受不了啊喂！？',
+      ja: 'はぇぇッ！？ ぶらぶら揺らすの禁止っすからね！？ ジェットコースター並みにムリなんでっ！',
       style: 'Surprised'
     })
   ]),
@@ -102,34 +104,34 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
       style: 'Excited'
     }),
     Object.freeze({
-      zh: '等等、那是给我的零花钱吗！？恭敬不如从命啦～♪',
-      ja: 'えっ、それあたしの臨時ボーナスです！？ ありがたくいただきまーす♪',
+      zh: '欸！？那是给我的特别奖金吗！？那我就不客气地收下，用工作加倍奉还哦♪',
+      ja: 'えっ、それあたしの臨時ボーナスです！？ ありがたくいただいて、お仕事で倍返ししますからねっ♪',
       style: 'Excited'
     }),
     Object.freeze({
-      zh: '呼呼呼……要是攒够了就能给家里的那群小不点买好多好吃的啦♪',
-      ja: 'むふふふ……これがあればちびどもにも美味しいもの買ってあげられるかもぉ～♪',
+      zh: '呼呼呼……有了这个就能给家里的那群小不点买好多好吃的啦♪',
+      ja: 'くふふふ……これがあれば、ちびどもにも美味しいもの買ってあげられるかもぉ～♪',
       style: 'Happy'
     }),
     Object.freeze({
-      zh: 'おカネ（钱钱）就在眼前！琴音全力冲刺～！！',
-      ja: '目の前におカネがっ！ ことね、全力ダッシュでーす♪',
+      zh: '钱钱能量满格充能♪ 琴音酱，全力冲刺——！！',
+      ja: 'おカネぱわー、チャーーーージッ♪ ことねちゃん、全力ダッシュでーす！',
       style: 'Excited'
     })
   ]),
   glowstick: Object.freeze([
     Object.freeze({
-      zh: '黄色荧光棒！！看到啦制作人！世界第一可爱的琴音来给你比心咯～♪',
-      ja: '黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねだよっ♪',
+      zh: '黄色荧光棒！！看到啦制作人！世界第一可爱的琴音酱这就给你送粉丝福利咯～♪',
+      ja: '黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねちゃん、ファンサ飛ばしちゃいまーす♪',
       style: 'Excited'
     }),
     Object.freeze({
-      zh: '呼呼～♪ 挥得这么卖力，是不是完全迷上我啦？再来一波安可吧！',
-      ja: 'へへっ♪ そんなに振ってくれて、もうあたしにメロメロですね～？',
+      zh: '欸嘿嘿♪ 挥得这么卖力，已经彻底迷上我了吧～？我会让全场所有人都彻底沉迷的哦！',
+      ja: 'えへへっ♪ そんなに振ってくれて、もうあたしにメロメロですね～？ 全員メロメロにしちゃいますからっ！',
       style: 'Playful'
     }),
     Object.freeze({
-      zh: '偶像藤田琴音，营业全开っす！制作人的应援我全部收到啦♡',
+      zh: '偶像藤田琴音，全力营业中！制作人的应援我全部收到啦♡',
       ja: 'アイドル藤田ことね、全力アピールっす！ 応援ありがとーございますっ♡',
       style: 'Excited'
     })
@@ -141,8 +143,8 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
       style: 'Whisper'
     }),
     Object.freeze({
-      zh: '呼啊……稍微眯一下下，醒来再继续努力赚钱……zzz',
-      ja: 'ふぁぁ……少しだけ寝ますね……起きたらまた頑張るっす……zzz',
+      zh: '呼啊……稍微眯一下下……醒来再继续好好努力哦……',
+      ja: 'ふぁぁ……少しだけ寝ますねぇ……起きたらまたガンバるっす……',
       style: 'Whisper'
     })
   ]),
@@ -153,15 +155,15 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
       style: 'Whisper'
     }),
     Object.freeze({
-      zh: '小不点们……别抢布丁啦……zzz',
-      ja: 'ちびどもぉ……プリン取り合いしちゃダメだよぉ……zzz',
+      zh: '唔嗯……姐姐会努力的啦……小不点们要乖乖的哦……',
+      ja: 'むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……',
       style: 'Whisper'
     })
   ]),
   wake: Object.freeze([
     Object.freeze({
-      zh: '呼啊～睡得好香！制作人，我满血复活回来啦♪',
-      ja: 'ふぁ～よく寝たぁ！ プロデューサー、ことね復活でーす♪',
+      zh: '呼啊～睡得好香！制作人，琴音酱满血复活回来啦♪',
+      ja: 'ふぁ～よく寝たぁ！ プロデューサー、ことねちゃん復活でーす♪',
       style: 'Warm'
     }),
     Object.freeze({
@@ -184,13 +186,13 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
   ]),
   work_focus: Object.freeze([
     Object.freeze({
-      zh: '制作人正在认真忙着呢……好！我也在旁边乖乖应援加油っす！',
+      zh: '制作人正在认真忙着呢……好！我也在旁边进入应援模式啦！',
       ja: 'プロデューサーお仕事中っすね……よし、あたしも隣で応援モードでーす！',
       style: 'Warm'
     }),
     Object.freeze({
-      zh: 'OK～不打扰你，我就在这里默默算下个月的演出预算～',
-      ja: 'おっけ～、邪魔しないように静かに見守ってますねぇ♪',
+      zh: 'OK～不打扰你，我就一边刷着记账软件一边在旁边静静守着你哦♪',
+      ja: 'おっけ～、邪魔しないように、家計簿アプリ眺めながら静かに見守ってますねぇ♪',
       style: 'Inner'
     })
   ]),
@@ -201,7 +203,7 @@ export const KOTONE_QUOTE_PAIRS = Object.freeze({
       style: 'Excited'
     }),
     Object.freeze({
-      zh: '辛苦啦制作人！干得漂亮っす♪',
+      zh: '搞定啦！干得漂亮哦，制作人♪',
       ja: '完了っすね！ ナイスファイトですよぉ、プロデューサー♪',
       style: 'Happy'
     })
@@ -252,7 +254,7 @@ export const DEFAULT_WORK_STATUS_JA = Object.freeze([
  * 6-tier Japanese voice lines aligned with `BALANCE_TIER_LABELS` indices 0..5.
  */
 export const BALANCE_TIER_QUOTES_JA = Object.freeze([
-  Object.freeze({ ja: 'わっ、お財布パンパンっす！ 今日はご褒美にプリン食べちゃいましょ♪', style: 'Excited' }),
+  Object.freeze({ ja: 'わっ、お財布パンパンっす！ 今日はご褒美に、カットフルーツ食べちゃいましょ♪', style: 'Excited' }),
   Object.freeze({ ja: 'チャリンチャリン♪ 残高ばっちり余裕ありっすよぉ！', style: 'Happy' }),
   Object.freeze({ ja: '残高はまずまず順調っすね～、この調子でいきましょ♪', style: 'Warm' }),
   Object.freeze({ ja: 'んー、そろそろ残高気にしたほうがいいかもっす……', style: 'Troubled' }),

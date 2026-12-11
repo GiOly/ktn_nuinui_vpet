@@ -15,9 +15,9 @@
       "tag": "welcome",
       "model": "fktn",
       "style": "Happy",
-      "text": "お疲れさまでーす、プロデューサー！ 今日のお仕事、何からです？",
-      "file": "fktn/02_welcome_fc67c8c4c0c15208.mp3",
-      "bytes": 62737
+      "text": "お疲れさまでーす、プロデューサー！ 今日のお仕事、何からですぅ？ 稼げるヤツならやる気マックスっすよぉ",
+      "file": "fktn/02_welcome_3ac19f0729de77c5.mp3",
+      "bytes": 107250
     },
     {
       "tag": "welcome",
@@ -31,25 +31,25 @@
       "tag": "pat",
       "model": "fktn",
       "style": "Shy",
-      "text": "へへー、もっと褒めてもいいんですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけど。",
-      "file": "fktn/04_pat_a0ac2dbe2b24f5ec.mp3",
-      "bytes": 132014
+      "text": "えへへ～、もっと褒めてもいーですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけどぉ……",
+      "file": "fktn/04_pat_ad8909516a2362e2.mp3",
+      "bytes": 142045
     },
     {
       "tag": "pat",
       "model": "fktn",
       "style": "Playful",
-      "text": "もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？",
-      "file": "fktn/05_pat_a5ffacd7f05aca8b.mp3",
-      "bytes": 67439
+      "text": "もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？ えへへ、あたしチョロいんで嬉しくなっちゃいますよぉ",
+      "file": "fktn/05_pat_bcfa658d538b5e95.mp3",
+      "bytes": 124177
     },
     {
       "tag": "pat",
       "model": "fktn",
       "style": "Happy",
-      "text": "むふふ～ 撫でられてもギャラは出ないけどぉ……モチベは上がるかもですっ！",
-      "file": "fktn/06_pat_8a5655d79d53c059.mp3",
-      "bytes": 79978
+      "text": "にひー 撫でられてもギャラは出ないケドぉ……自己肯定感、チャージされちゃいますっ！",
+      "file": "fktn/06_pat_21357375208409eb.mp3",
+      "bytes": 91577
     },
     {
       "tag": "pat",
@@ -95,41 +95,41 @@
       "tag": "coin",
       "model": "fktn",
       "style": "Excited",
-      "text": "えっ、それあたしの臨時ボーナスです！？ ありがたくいただきまーす",
-      "file": "fktn/12_coin_1a3b7f86d3a7f3c3.mp3",
-      "bytes": 69007
+      "text": "えっ、それあたしの臨時ボーナスです！？ ありがたくいただいて、お仕事で倍返ししますからねっ",
+      "file": "fktn/12_coin_9bb5183e80187408.mp3",
+      "bytes": 95338
     },
     {
       "tag": "coin",
       "model": "fktn",
       "style": "Happy",
-      "text": "むふふふ……これがあればちびどもにも美味しいもの買ってあげられるかもぉ～",
-      "file": "fktn/13_coin_694c6a6689fff8ca.mp3",
-      "bytes": 82799
+      "text": "くふふふ……これがあれば、ちびどもにも美味しいもの買ってあげられるかもぉ～",
+      "file": "fktn/13_coin_c225f03d220d3d4a.mp3",
+      "bytes": 84367
     },
     {
       "tag": "coin",
       "model": "fktn",
       "style": "Excited",
-      "text": "目の前におカネがっ！ ことね、全力ダッシュでーす",
-      "file": "fktn/14_coin_48f4d357911c82d4.mp3",
-      "bytes": 58976
+      "text": "おカネぱわー、チャーーーージッ ことねちゃん、全力ダッシュでーす！",
+      "file": "fktn/14_coin_fd8ee804295014de.mp3",
+      "bytes": 73709
     },
     {
       "tag": "glowstick",
       "model": "fktn",
       "style": "Excited",
-      "text": "黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねだよっ",
-      "file": "fktn/15_glowstick_5d1170186d287d0b.mp3",
-      "bytes": 83740
+      "text": "黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねちゃん、ファンサ飛ばしちゃいまーす",
+      "file": "fktn/15_glowstick_c6c89679016d6458.mp3",
+      "bytes": 112579
     },
     {
       "tag": "glowstick",
       "model": "fktn",
       "style": "Playful",
-      "text": "へへっ そんなに振ってくれて、もうあたしにメロメロですね～？",
-      "file": "fktn/16_glowstick_c97c8c25c802a34c.mp3",
-      "bytes": 63364
+      "text": "えへへっ そんなに振ってくれて、もうあたしにメロメロですね～？ 全員メロメロにしちゃいますからっ！",
+      "file": "fktn/16_glowstick_fc64c85344e1afe4.mp3",
+      "bytes": 100667
     },
     {
       "tag": "glowstick",
@@ -143,9 +143,9 @@
       "tag": "wake",
       "model": "fktn",
       "style": "Warm",
-      "text": "ふぁ～よく寝たぁ！ プロデューサー、ことね復活でーす",
-      "file": "fktn/18_wake_a5fb9adaa39a97cf.mp3",
-      "bytes": 85307
+      "text": "ふぁ～よく寝たぁ！ プロデューサー、ことねちゃん復活でーす",
+      "file": "fktn/18_wake_0eabf7f84aca248b.mp3",
+      "bytes": 88755
     },
     {
       "tag": "wake",
@@ -167,9 +167,9 @@
       "tag": "sleep",
       "model": "fktn",
       "style": "Whisper",
-      "text": "ふぁぁ……少しだけ寝ますね……起きたらまた頑張るっす……zzz",
-      "file": "fktn/21_sleep_4be6d4b9d65db15a.mp3",
-      "bytes": 114146
+      "text": "ふぁぁ……少しだけ寝ますねぇ……起きたらまたガンバるっす……",
+      "file": "fktn/21_sleep_9fef3e02cfe9d673.mp3",
+      "bytes": 99100
     },
     {
       "tag": "dangle",
@@ -191,9 +191,9 @@
       "tag": "dangle",
       "model": "fktn",
       "style": "Surprised",
-      "text": "ひゃっ！？ ぶらぶら揺らすの禁止っすからね！？",
-      "file": "fktn/24_dangle_31047bba6c1db8b7.mp3",
-      "bytes": 46437
+      "text": "はぇぇッ！？ ぶらぶら揺らすの禁止っすからね！？ ジェットコースター並みにムリなんでっ！",
+      "file": "fktn/24_dangle_bd1e45997f55f9d4.mp3",
+      "bytes": 81859
     },
     {
       "tag": "dizzy",
@@ -271,9 +271,9 @@
       "tag": "work_focus",
       "model": "fktn",
       "style": "Inner",
-      "text": "おっけ～、邪魔しないように静かに見守ってますねぇ",
-      "file": "fktn/34_work_focus_43f7df0113e116d9.mp3",
-      "bytes": 59916
+      "text": "おっけ～、邪魔しないように、家計簿アプリ眺めながら静かに見守ってますねぇ",
+      "file": "fktn/34_work_focus_14c9c4a2b44f5a41.mp3",
+      "bytes": 86248
     },
     {
       "tag": "sleep_mumble",
@@ -287,9 +287,9 @@
       "tag": "sleep_mumble",
       "model": "fktn",
       "style": "Whisper",
-      "text": "ちびどもぉ……プリン取り合いしちゃダメだよぉ……zzz",
-      "file": "fktn/36_sleep_mumble_f85316abcff95dc7.mp3",
-      "bytes": 79038
+      "text": "むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……",
+      "file": "fktn/36_sleep_mumble_db5b027ae2d6d603.mp3",
+      "bytes": 108190
     },
     {
       "tag": "work_status_0",
@@ -343,9 +343,9 @@
       "tag": "balance_0",
       "model": "fktn",
       "style": "Excited",
-      "text": "わっ、お財布パンパンっす！ 今日はご褒美にプリン食べちゃいましょ",
-      "file": "fktn/43_balance_0_b09b274eee27399c.mp3",
-      "bytes": 71515
+      "text": "わっ、お財布パンパンっす！ 今日はご褒美に、カットフルーツ食べちゃいましょ",
+      "file": "fktn/43_balance_0_3ce05fa808ad7475.mp3",
+      "bytes": 78724
     },
     {
       "tag": "balance_1",

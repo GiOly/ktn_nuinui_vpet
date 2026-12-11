@@ -734,8 +734,8 @@ if (dpi.dpiProbe) {
     const targetId = petId || getDefaultPetId();
     const lang = configStore.get().language === 'ja' ? 'ja' : 'zh';
     const lines = lang === 'ja'
-      ? ['むにゃ……あと5分だけ寝かせてくださいよぉ……zzz', 'すやぁ……今はオフモードっす……zzz']
-      : ['唔……让我再睡五分钟嘛制作人……zzz', '呼啊……现在是偶像充电时间，别吵我啦……zzz'];
+      ? ['むにゃ……あと5分だけ寝かせてくださいよぉ……', 'すやぁ……今はオフモードっす……']
+      : ['唔……让我再睡五分钟嘛制作人……', '呼啊……现在是偶像充电时间，别吵我啦……'];
     const text = lines[Math.floor(Math.random() * lines.length)];
     windowManager?.sendCommand({
       type: 'say',
@@ -757,16 +757,16 @@ if (dpi.dpiProbe) {
         }
       }
       const sleepPairs = [
-        { zh: '唔嗯……演唱会大成功……zzz', ja: 'むにゃ……ライブ大成功……zzz', style: 'Whisper' },
-        { zh: '呼呼……存折后面又多了一个零……zzz', ja: 'すやぁ……通帳のゼロが増えたっす……zzz', style: 'Whisper' }
+        { zh: '唔嗯……姐姐会努力的啦……小不点们要乖乖的哦……', ja: 'むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……', style: 'Whisper' },
+        { zh: '呼呼……存折后面又多了一个零……', ja: 'すやぁ……通帳のゼロが増えたっす……', style: 'Whisper' }
       ];
       const item = sleepPairs[Math.floor(Math.random() * sleepPairs.length)];
       return { text: lang === 'ja' ? item.ja : item.zh, jaText: item.ja, style: item.style };
     }
     const localPairs = [
-      { zh: '欸欸制作人，忙完记得喝口水哦～♪', ja: 'ねえねえプロデューサー、ちょっと休憩しません？♪', style: 'Warm' },
-      { zh: '今天的世界第一可爱琴音也在桌面上努力营业っす！', ja: '今日も世界一可愛いあたし、ちゃんと見ててねっ！', style: 'Happy' },
-      { zh: '呼呼呼，存折数字要是能再多一个零就好啦～♪', ja: 'むふふ、次のお仕事も稼ぐっすよぉ～♪', style: 'Playful' }
+      { zh: '欸欸制作人，忙完记得稍微歇口气哦～♪', ja: 'ねえねえプロデューサー、ちょっと休憩しません？♪', style: 'Warm' },
+      { zh: '今天的世界第一可爱的我也在桌面上努力营业哦！', ja: '今日も世界一可愛いあたし、ちゃーんと見ててくださいねっ！', style: 'Happy' },
+      { zh: '呼呼呼，下一个工作也要努力多赚点钱哦～♪', ja: 'くふふ、次のお仕事もガンバって稼ぐっすよぉ～♪', style: 'Playful' }
     ];
     const item = localPairs[Math.floor(Math.random() * localPairs.length)];
     return { text: lang === 'ja' ? item.ja : item.zh, jaText: item.ja, style: item.style };

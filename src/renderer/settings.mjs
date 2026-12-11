@@ -1043,7 +1043,7 @@ $('test-voice-btn').addEventListener('click', async () => {
   try {
     const useJapaneseSample = vCfg.provider === 'irodori' || vCfg.voiceName.startsWith('ja-');
     const sampleText = useJapaneseSample
-      ? 'あ、プロデューサー！世界一可愛いことねだよっ！'
+      ? 'あ、プロデューサー！ 世界一可愛いことねちゃんですよぉ♪'
       : '啊，制作人！今天也要好好看着世界第一可爱的我哦！';
     const res = await api.speakText({
       text: sampleText,

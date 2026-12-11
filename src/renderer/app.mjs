@@ -243,8 +243,8 @@ function renderWeatherCardHtml(env, lang = 'zh') {
   const isCold = Number(env.temp) <= 10;
   const isHot = Number(env.temp) >= 29;
   const tip = lang === 'ja'
-    ? (isRain ? '傘わすれずにね、プロデューサー！' : isCold ? 'あったかくして出かけましょ♪' : isHot ? '水分補給しっかりっすよぉ！' : 'いい天気っすね、レッスン日和♪')
-    : (isRain ? '外面在下雨呢，制作人出门记得带伞哦！' : isCold ? '有点冷呢，制作人多穿件外套再出门吧♪' : isHot ? '好热呀，制作人记得多喝水补充水分っす！' : '天气挺舒服的呢，适合努力排练♪');
+    ? (isRain ? '傘わすれないでくださいね、プロデューサー！' : isCold ? 'あったかくして出かけましょ♪' : isHot ? '水分補給しっかりっすよぉ！' : 'いい天気っすね、レッスン日和♪')
+    : (isRain ? '外面在下雨呢，制作人出门记得带伞哦！' : isCold ? '有点冷呢，制作人多穿件外套再出门吧♪' : isHot ? '好热呀，制作人记得多喝水补充水分哦！' : '天气挺舒服的呢，适合努力排练♪');
 
   return `
     <div class="weather-card">
@@ -280,7 +280,7 @@ function renderBalanceCardHtml(bal, page = 0, lang = 'zh') {
 
   if (page === 0) {
     const line = lang === 'ja'
-      ? (bal.tier <= 1 ? 'むふふ、通帳見るの最高ぉ～♪' : bal.tier >= 4 ? 'そろそろ節約しないとっす！' : 'ちょうどいい感じっすね♪')
+      ? (bal.tier <= 1 ? 'くふふ、通帳見るの最高ぉ～♪' : bal.tier >= 4 ? 'そろそろ節約しないとっす！' : 'ちょうどいい感じっすね♪')
       : (bal.tier <= 1 ? '呼呼呼，看存折数字真开心～♪' : bal.tier >= 4 ? '得省着点花咯制作人！' : '当前余额还算充裕哦♪');
     return `
       <div class="balance-card">

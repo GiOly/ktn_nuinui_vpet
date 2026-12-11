@@ -21,7 +21,7 @@ const MAX_HISTORY_ENTRIES_PER_PET = 200;
 
 const VALID_STYLE_BY_LOWER = new Map(IRODORI_STYLES.map((s) => [s.toLowerCase(), s]));
 const BILINGUAL_VOICE_DIRECTIVE_HINT =
-  `\n\n（仅在回复末尾另起一行附加语音轨标记：[JA:ことね口吻的自然简短日语台词] [STYLE:情绪风格]，风格仅限 ${IRODORI_STYLES.join('/')}，不影响中文正文，不要解释。）`;
+  `\n\n（仅在回复末尾另起一行附加语音轨标记：[JA:ことね口吻的自然简短日语台词，第一人称必用あたし、称呼プロデューサー] [STYLE:情绪风格]，风格仅限 ${IRODORI_STYLES.join('/')}，不影响中文正文，不要解释。）`;
 
 const BLOCKED_CHAT_ACTIONS = new Set([
   'idle',
@@ -277,7 +277,9 @@ export function createAiService({ dataDir, getConfig, getWeatherSummary, getSkin
       || (cfg.ai?.persona && cfg.ai.persona.trim())
       || DEFAULT_KOTONE_PERSONA;
     const petName = pet?.name || '藤田ことね';
-    const langHint = cfg.language === 'ja' ? '请使用日语回复。' : '请使用简体中文回复（可自然夹带ことね标志性语气词如「っす」「♪」）。';
+    const langHint = cfg.language === 'ja'
+      ? '请使用日语回复（第一人称必用「あたし」，称呼对方「プロデューサー」）。'
+      : '请使用简体中文回复（贴合ことね轻快俏皮的语感，认真走心时收起浮夸符号，不要生硬夹杂日语假名「っす」）。';
     const weatherLine = getWeatherSummary ? getWeatherSummary() : '';
     return [
       basePersona,
@@ -455,7 +457,7 @@ export function createAiService({ dataDir, getConfig, getWeatherSummary, getSkin
 
     const systemPrompt = resolvePersona(petId);
     const baseUserPrompt = sleeping
-      ? '你现在正趴在桌面上打盹睡觉，迷迷糊糊说一句简短可爱的梦话（20字以内，带一点困意或关于存折/弟妹的梦境）。'
+      ? '你现在正趴在桌面上打盹睡觉，迷迷糊糊说一句简短可爱的梦话（20字以内，带一点困意，可梦到存折数字、舞台，或无意识说出照顾弟妹的长女梦话）。'
       : memeKey
         ? `请顺口碎碎念一句简短自然的话（20字以内），配合这个画面情绪：「${memeDesc}」。不要提图片或表情包。`
         : '请结合当前时段或天气，自然地对制作人碎碎念一句简短可爱的话（20字以内）。';

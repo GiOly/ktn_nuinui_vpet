@@ -104,13 +104,13 @@ export function createBalanceService({ getConfig }) {
     const amount = `${result.total} ${result.currency}`;
     if (lang === 'ja') {
       return result.tier <= 1
-        ? `💰 ${tierLabel}！残高 ${amount} っす！ むふふ、通帳見るの最高ぉ～♪`
+        ? `💰 ${tierLabel}！残高 ${amount} っす！ くふふ、通帳見るの最高ぉ～♪`
         : result.tier >= 4
           ? `💸 ${tierLabel}…残高 ${amount} しかないっす！ 節約しないとぉ！`
           : `🪙 ${tierLabel}｜残高 ${amount} ですぅ～`;
     }
     return result.tier <= 1
-      ? `💰 ${tierLabel}！余额 ${amount} っす！呼呼呼，看存折数字真开心～♪`
+      ? `💰 ${tierLabel}！余额 ${amount} 哦！呼呼呼，看存折数字真开心～♪`
       : result.tier >= 4
         ? `💸 ${tierLabel}…只剩 ${amount} 了啦！得省着点花咯！`
         : `🪙 ${tierLabel}｜当前余额 ${amount} 哦～`;
