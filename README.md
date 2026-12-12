@@ -11,10 +11,10 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20Portable-2DC6E0?style=flat-square&labelColor=2B3548)](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest)
 [![Electron](https://img.shields.io/badge/Electron-35%20ESM-47848F?style=flat-square&labelColor=2B3548)](https://www.electronjs.org/)
 [![Voice Pack](https://img.shields.io/badge/Offline%20Voice-68%20Native%20fktn%20MP3s-FF8C24?style=flat-square&labelColor=2B3548)](#voice-engine)
-[![Animations](https://img.shields.io/badge/VP9--Alpha-40%20Seamless%20WebMs-F8C112?style=flat-square&labelColor=2B3548)](#seamless-engine)
-[![Tests](https://img.shields.io/badge/Tests-84%2F84%20Passing-34C77B?style=flat-square&labelColor=2B3548)](#architecture)
+[![Animations](https://img.shields.io/badge/VP9--Alpha-30%20Seamless%20WebMs-F8C112?style=flat-square&labelColor=2B3548)](#seamless-engine)
+[![Tests](https://img.shields.io/badge/Tests-87%2F87%20Passing-34C77B?style=flat-square&labelColor=2B3548)](#architecture)
 
-[**⬇ 直接下载 v0.3.1 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
+[**⬇ 直接下载 v0.3.2 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
 
 </div>
 
@@ -60,7 +60,7 @@
 相比功能堆砌却容易打扰工作的传统工具型桌宠，**`ktn_nuinui_vpet` 做了彻底的减法与深度的体验跃迁**：
 
 - **零冗余负担**：不塞天气、待办、余额或花哨工具箱，把全部打磨精力倾注在**动画丝滑度、角色还原度、语音表现力与「不打扰」的陪伴边界**上。
-- **开箱即用**：内置全部 **40 段精修 VP9-Alpha 透明动画** 与 **68 条本地离线 `fktn` 原生配音**，解压即玩，不联网、不装 Python、无 GPU 也能零延迟享受到完整原声互动。
+- **开箱即用**：内置全部 **30 段精修 VP9-Alpha 透明动画** 与 **68 条本地离线 `fktn` 原生配音**，解压即玩，不联网、不装 Python、无 GPU 也能零延迟享受到完整原声互动。
 - **原生《学マス》视觉基因**：提取自初星学园视觉体系的日光纯白（`#FFFFFF`）、冰银描边（`#D8E2EC`）、ことね应援黄（`#F8C112`）与橘金主按钮，全程**零 `backdrop-filter` / 零软件模糊开销**，低占流畅。
 
 ---
@@ -153,8 +153,8 @@ flowchart LR
 
 ### 方式一：直接下载免安装绿色版（推荐）
 
-1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.1-win-x64-portable.zip`（约 183 MB）。
-2. 解压至任意文件夹，双击 **`ktn-pet.exe`** 即可启动（零依赖，无需 Node.js）。
+1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.2-win-x64-portable.zip`（约 169 MB）。
+2. 将压缩包**完整解压**至任意文件夹，双击 **`ktn-pet.exe`** 即可启动（零依赖，无需 Node.js；若 Windows 弹蓝色 SmartScreen 提示，点「更多信息 → 仍要运行」）。
 3. 如需开启 AI 自由聊天，右键ことね → 设置（`PRODUCER DESK`）→ **对话与人设**，填入 DeepSeek / OpenAI 等兼容 API Key 即可。
    - *便携数据模式*：在 `ktn-pet.exe` 同级新建空文件夹 `data/`，配置与聊天记录会自动写入 `data/`，实现 U 盘随身携带。
 
@@ -174,7 +174,7 @@ npm install
 # 3. 启动桌面宠物
 npm start
 
-# 4. 运行全套 86 项自动化测试
+# 4. 运行全套 87 项自动化测试
 npm test
 
 # 5. 构建免安装便携版目录与 ZIP（输出至 dist/）
@@ -196,7 +196,7 @@ npm run build:portable
 <a id="architecture"></a>
 ## 📂 自动化测试与架构目录
 
-项目采用严格分层的纯 ESM 架构（`core` 零 Electron 依赖、可纯 Node 测试），内置 **14 个测试套件共 86 项自动化回归测试**（覆盖全量 WebM `ffprobe` 关键帧/BT.709 校验、单 Canvas 合成器、状态机、多屏物理、双轨语音、AI SSE 流式解析、安全红线与 IPC 契约）：
+项目采用严格分层的纯 ESM 架构（`core` 零 Electron 依赖、可纯 Node 测试），内置 **14 个测试套件共 87 项自动化回归测试**（覆盖全量 WebM `ffprobe` 关键帧/BT.709 校验、单 Canvas 合成器、状态机、多屏物理、双轨语音、AI SSE 流式解析、安全红线与 IPC 契约）：
 
 ```text
 ktn_nuinui_vpet/
@@ -222,11 +222,11 @@ ktn_nuinui_vpet/
 │       ├── particles.mjs & sfx.mjs
 │       ├── gakumas-theme.css & styles.css
 │       └── index.html / chat.html / settings.html / quick-chat.mjs
-├── skins/casual/              # 私服ことね全动态皮肤（40 段精修 WebM + 表情包 + skin.json Beats）
+├── skins/casual/              # 私服ことね全动态皮肤（30 段精修 WebM + 表情包 + skin.json Beats）
 ├── voice-pack/                # 68 条离线原生 fktn MP3 原声包与 manifest.json
 ├── scripts/                   # build-portable.mjs / build-voice-pack.mjs / create-shortcut.mjs
 ├── docs/showcase/             # README 实机截图与动态合集 GIF
-└── tests/                     # 14 套共 84 项端到端回归测试（node --test）
+└── tests/                     # 14 套共 87 项端到端回归测试（node --test）
 ```
 
 ---

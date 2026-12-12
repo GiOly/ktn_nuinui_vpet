@@ -88,6 +88,12 @@ public static class KtnEnvNative {
   public static extern IntPtr GetForegroundWindow();
 
   [DllImport("user32.dll")]
+  public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsZoomed(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
   public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
   [DllImport("user32.dll")]
@@ -109,6 +115,7 @@ while ($true) {
   $fgPid = 0
   $fgProc = ''
   $fullscreen = $false
+  $maximizedWindow = $false
   try {
     $hwnd = [KtnEnvNative]::GetForegroundWindow()
     if ($hwnd -ne [IntPtr]::Zero) {
@@ -118,8 +125,12 @@ while ($true) {
       if ($fgPid -gt 0) {
         try { $fgProc = (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName } catch {}
       }
+      $wStyle = [KtnEnvNative]::GetWindowLong($hwnd, -16)
+      $isZoomed = [KtnEnvNative]::IsZoomed($hwnd)
+      $hasWinFrame = ((($wStyle -band 0x00C00000) -eq 0x00C00000) -or (($wStyle -band 0x00040000) -ne 0))
+      $maximizedWindow = ($isZoomed -and $hasWinFrame)
       $wRect = New-Object KtnEnvNative+RECT
-      if ([KtnEnvNative]::GetWindowRect($hwnd, [ref]$wRect)) {
+      if (-not $maximizedWindow -and [KtnEnvNative]::GetWindowRect($hwnd, [ref]$wRect)) {
         $mon = [KtnEnvNative]::MonitorFromWindow($hwnd, 2)
         if ($mon -ne [IntPtr]::Zero) {
           $mi = New-Object KtnEnvNative+MONITORINFO
@@ -146,7 +157,8 @@ while ($true) {
   } catch {}
   $escaped = if ($fgProc) { $fgProc.Replace('\\', '\\\\').Replace('"', '\\"') } else { '' }
   $fsStr = if ($fullscreen) { 'true' } else { 'false' }
-  [Console]::Out.WriteLine(('{"quns":' + $quns + ',"fullscreen":' + $fsStr + ',"pid":' + $fgPid + ',"processName":"' + $escaped + '"}'))
+  $maxStr = if ($maximizedWindow) { 'true' } else { 'false' }
+  [Console]::Out.WriteLine(('{"quns":' + $quns + ',"fullscreen":' + $fsStr + ',"maximizedWindow":' + $maxStr + ',"pid":' + $fgPid + ',"processName":"' + $escaped + '"}'))
   [Console]::Out.Flush()
 }
 `;
@@ -265,7 +277,8 @@ function atomicWriteJson(filePath, data) {
 export function evaluateEnvironmentSample(sample, {
   autoFullscreen = true,
   blacklistApps = DEFAULT_BLACKLIST_APPS,
-  selfPid = process.pid
+  selfPid = process.pid,
+  respectWindowsQuietTime = false
 } = {}) {
   if (!sample || typeof sample !== 'object') {
     return { shouldQuiet: false, reason: null, processName: '' };
@@ -297,16 +310,22 @@ export function evaluateEnvironmentSample(sample, {
   }
 
   // 2. Windows SHQueryUserNotificationState signals
+  // Note: QUNS_QUIET_TIME (6, Win11 Focus Assist / Do Not Disturb) is opt-in only because many
+  // Windows 11 desktops leave Focus Assist enabled continuously (e.g. dual monitors / evening schedule),
+  // which previously caused fresh portable installs to appear completely silent.
   const quns = Number(sample.quns) || 0;
   if (quns === 3) return { shouldQuiet: true, reason: 'fullscreen-d3d', processName: procNorm };
   if (quns === 4) return { shouldQuiet: true, reason: 'presentation', processName: procNorm };
-  if (quns === 6) return { shouldQuiet: true, reason: 'windows-quiet-time', processName: procNorm };
+  if (quns === 6 && respectWindowsQuietTime) {
+    return { shouldQuiet: true, reason: 'windows-quiet-time', processName: procNorm };
+  }
   if (quns === 2 && !isSelf && !SHELL_PROCESS_EXCLUSIONS.has(procNorm)) {
     return { shouldQuiet: true, reason: 'fullscreen-busy', processName: procNorm };
   }
 
-  // 3. Foreground window covering full monitor rect (catches borderless fullscreen games & video players)
-  if (sample.fullscreen && !isSelf && !SHELL_PROCESS_EXCLUSIONS.has(procNorm)) {
+  // 3. Foreground window covering full monitor rect (catches borderless fullscreen games & video players,
+  //    while excluding normal maximized windows on monitors with auto-hide taskbar).
+  if (sample.fullscreen && !sample.maximizedWindow && !isSelf && !SHELL_PROCESS_EXCLUSIONS.has(procNorm)) {
     return { shouldQuiet: true, reason: procNorm ? `fullscreen:${procNorm}` : 'fullscreen', processName: procNorm };
   }
 

@@ -548,8 +548,11 @@ test('Polish v2 #3: AI 4-layer prompt, World-Info, whisper validActions/validMem
 test('Polish v2 #4: QuietMode env/3-tier/persist, Voice abort isolation & Edge routing, Notify dedup & slim 3-tab settings.html', async () => {
   // 4a. QuietMode: evaluateEnvironmentSample, 3-tier presenceMode, quiet-deferred.json persistence & QUIET_REPORT_VOICE_JA
   assert.equal(evaluateEnvironmentSample({ quns: 3, processName: 'game.exe' }).shouldQuiet, true);
-  assert.equal(evaluateEnvironmentSample({ quns: 6, processName: 'notepad.exe' }).shouldQuiet, true);
+  // Win11 Focus Assist / Do Not Disturb (quns=6) is opt-in so fresh desktops don't silently mute Kotone
+  assert.equal(evaluateEnvironmentSample({ quns: 6, processName: 'notepad.exe' }).shouldQuiet, false);
+  assert.equal(evaluateEnvironmentSample({ quns: 6, processName: 'notepad.exe' }, { respectWindowsQuietTime: true }).shouldQuiet, true);
   assert.equal(evaluateEnvironmentSample({ fullscreen: true, processName: 'vlc.exe' }).shouldQuiet, true);
+  assert.equal(evaluateEnvironmentSample({ fullscreen: true, maximizedWindow: true, processName: 'chrome.exe' }).shouldQuiet, false);
   assert.equal(evaluateEnvironmentSample({ processName: 'TencentMeeting.exe' }).shouldQuiet, true);
   assert.equal(evaluateEnvironmentSample({ processName: 'Zoom' }).shouldQuiet, true);
   assert.equal(evaluateEnvironmentSample({ fullscreen: true, processName: 'explorer.exe' }).shouldQuiet, false);

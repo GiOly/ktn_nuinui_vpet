@@ -212,26 +212,60 @@ async function main() {
   console.log('[5/6] Copying skins/casual & offline voice-pack/ -> resources/...');
   cpSync(join(PROJECT_ROOT, 'skins', 'casual'), join(resourcesDir, 'skins', 'casual'), {
     recursive: true,
-    filter: (src) => !src.endsWith('_video_pipeline_report.json')
+    filter: (src) => !src.endsWith('_video_pipeline_report.json') && !src.endsWith('_pipeline_report.json')
   });
   const voicePackSrc = join(PROJECT_ROOT, 'voice-pack');
   if (existsSync(voicePackSrc)) {
     cpSync(voicePackSrc, join(resourcesDir, 'voice-pack'), { recursive: true });
   }
 
-  // Drop a short UTF-8 README inside the portable folder for convenience
-  const readmeText = [
-    '藤田ことね 桌面宠物（免安装绿色版）',
-    '====================================',
+  // Drop a friendly UTF-8 (with BOM for Windows Notepad) guide inside the portable folder
+  const guideText = [
+    '================================================',
+    `  藤田ことね 桌面宠物 · 免安装绿色版 (v${PKG.version})`,
+    '  完全免费开源 · 为爱发电同人作品 · 无任何收费',
+    '================================================',
     '',
-    `1. 直接双击 "${EXE_NAME}" 即可运行，无需安装 Node.js / npm 或其他依赖。`,
-    '2. 整个文件夹可自由拷贝到任意目录或 U 盘运行。',
-    '3. 默认设置与聊天记录保存在系统 %APPDATA%\\Kotone Chibigurumi Desktop Pet\\。',
-    '   若需真便携随身带走，可在程序同级目录新建 "data" 文件夹，数据将自动保存至 data\\ 中。',
-    '4. 皮肤素材位于 resources\\skins\\casual\\，离线ことね语音包位于 resources\\voice-pack\\（无需 GPU 或联网即可发声）。',
+    '【一、怎么打开？（必看）】',
+    '1. 请先将整个压缩包【完整解压】到一个文件夹里！',
+    '   ※ 不要在压缩软件预览窗口里直接双击 exe，否则会找不到动画或语音。',
+    `2. 解压后双击 "${EXE_NAME}" 即可召唤ことね（无需安装任何运行环境）。`,
+    '3. 如果 Windows 弹出蓝色拦截提示「Windows 已保护你的电脑」：',
+    '   这是因为个人免费开源软件未购买昂贵的商业代码签名证书。',
+    '   请点击弹窗里的【更多信息】→【仍要运行】即可放心启动。',
+    '',
+    '【二、怎么和ことね互动？】',
+    '- 摸头 / 戳脸颊：会开心笑、害羞脸红冒爱心；戳太多次会鼓腮帮子生气哦～',
+    '- 左键按住拖动：可以把ことね拎起来（会慌张踢腿），轻轻一甩会弹墙晕乎乎',
+    '- 双击ことね：直接弹出轻量快捷对话气泡',
+    '- 拖到屏幕左右边缘：ことね会贴在边边探头偷看你摸鱼',
+    '- 右键ことね / 右键右下角系统托盘图标：打开动作菜单、设置、聊天、专注/免打扰模式',
+    '- 点气泡右下角小喇叭：可以重播刚刚那句原声语音',
+    '',
+    '【三、关于语音 & AI 聊天】',
+    '1. 离线原声开箱即响：日常问候、摸头、撒娇、生气、拎起、睡觉、微剧场与生日彩蛋',
+    '   已内置 68 条ことね离线原声（位于 resources\\voice-pack\\），无需联网、无需显卡。',
+    '2. 想和ことね自由 AI 聊天（可选）：',
+    '   右键ことね →【设置】→【对话与人设】→ 勾选启用 AI，填入你自己的 API Key',
+    '   （支持 DeepSeek 等 OpenAI 兼容接口）保存即可；不配置完全不影响日常离线陪伴！',
+    '3. 语音/音效音量可在【设置 → 语音与音效】里随时调节。',
+    '',
+    '【四、常用快捷键】',
+    '- Ctrl + Shift + K：快速隐藏 / 显示ことね',
+    '- Ctrl + Shift + C：快速打开ことね气泡聊天',
+    '- Ctrl + Shift + Q：一键开启 / 关闭彻底免打扰',
+    '- Ctrl + Shift + P：一键开启 / 关闭鼠标穿透（看视频/打游戏防误点）',
+    '',
+    '【五、数据保存与真便携模式】',
+    '- 默认设置与聊天记录保存在系统 %APPDATA%\\Kotone Chibigurumi Desktop Pet\\',
+    '- 如果想放进 U 盘随身带走，只需在本文件夹内新建一个名为 "data" 的空文件夹，',
+    '  下次启动就会自动把配置和记录存进 data\\ 里。',
+    '',
+    '开源项目地址：https://github.com/GiOly/ktn_nuinui_vpet',
+    '祝各位制作人天天开心，记得多多夸奖世界第一可爱的ことね哦～♪',
     ''
   ].join('\r\n');
-  writeFileSync(join(OUT_DIR, 'README.txt'), readmeText, 'utf8');
+  writeFileSync(join(OUT_DIR, '点我看使用说明.txt'), `\uFEFF${guideText}`, 'utf8');
 
   const folderBytes = dirSize(OUT_DIR);
   console.log(`  -> Portable folder ready: ${OUT_DIR} (${formatMB(folderBytes)})`);

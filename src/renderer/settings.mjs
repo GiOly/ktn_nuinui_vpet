@@ -10,6 +10,7 @@
  */
 
 import { DEFAULT_KOTONE_PERSONA } from '../core/constants.mjs';
+import { KOTONE_QUOTE_PAIRS } from '../core/quotes.mjs';
 
 const api = window.kotoneAPI || window.ktnPet;
 const $ = (id) => document.getElementById(id);
@@ -39,9 +40,11 @@ const FALLBACK_HOTKEYS = Object.freeze({
 const DEFAULT_WEIGHTS = Object.freeze({ idle: 72, turn: 0, move: 12 });
 const DEFAULT_BLACKLIST_STR = 'Zoom, Teams, TencentMeeting, wemeetapp, obs64, POWERPNT';
 
-// Canonical `welcome[0]` Japanese sample so clean machines hit bundled offline `voice-pack` 100%!
-const VOICE_SAMPLE_WELCOME_JA = 'やっほー、プロデューサー！ 今日も世界一可愛いあたし、ちゃーんと見ててくださいねっ！';
-const VOICE_SAMPLE_WELCOME_ZH = '呀吼～制作人！今天也要好好看着世界第一可爱的我哦！';
+// Canonical `welcome[0]` Japanese sample synced directly from `KOTONE_QUOTE_PAIRS` so clean machines hit bundled offline `voice-pack` 100%!
+const VOICE_SAMPLE_WELCOME_ENTRY = KOTONE_QUOTE_PAIRS.welcome[0];
+const VOICE_SAMPLE_WELCOME_JA = VOICE_SAMPLE_WELCOME_ENTRY.ja;
+const VOICE_SAMPLE_WELCOME_ZH = VOICE_SAMPLE_WELCOME_ENTRY.zh;
+const VOICE_SAMPLE_WELCOME_STYLE = VOICE_SAMPLE_WELCOME_ENTRY.style || 'Excited';
 
 const FALLBACK_JA_VOICES = [
   { id: 'ja-JP-NanamiNeural', label: 'Nanami（清晰标准 · 日语）', lang: 'ja' },
@@ -1194,7 +1197,9 @@ $('test-voice-btn').addEventListener('click', async () => {
       text: sampleText,
       jaText: VOICE_SAMPLE_WELCOME_JA,
       ...vCfg,
-      style: vCfg.provider === 'irodori' ? (vCfg.irodoriStyle || 'Excited') : undefined,
+      style: vCfg.provider === 'irodori'
+        ? (vCfg.irodoriStyle && vCfg.irodoriStyle !== 'Neutral' ? vCfg.irodoriStyle : VOICE_SAMPLE_WELCOME_STYLE)
+        : undefined,
       bypassBundled: vCfg.provider !== 'irodori'
     });
     const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(2);

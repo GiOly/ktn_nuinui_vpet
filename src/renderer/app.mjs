@@ -216,6 +216,13 @@ function isQuietActive() {
   return Boolean(quietState?.active || presenceMode === 'quiet');
 }
 
+function isManualQuietActive() {
+  return Boolean(
+    quietState?.manualActive ||
+    (presenceMode === 'quiet' && !quietState?.autoActive)
+  );
+}
+
 function isFocusActive() {
   return Boolean(!isQuietActive() && presenceMode === 'focus');
 }
@@ -1485,7 +1492,9 @@ function createPetActor(petCfg, initialPosition) {
     if (!actionId) return;
     spawnActionParticles(actionId);
     if (particlesOnly) return;
-    if (isQuietActive() || isFocusActive() || isSleepingState()) return;
+    if (isManual ? isManualQuietActive() : (isQuietActive() || isFocusActive())) return;
+    if (isSleepingState()) return;
+    const allowAutoQuietBypass = isManual && !isManualQuietActive();
     if (DAILY_MICRO_THEATER_ACTIONS.has(actionId)) {
       if (!isManual && (!bubble.hidden || inst.isVoiceBusy() || Math.random() > 0.25)) return;
       const pair = quotesMod.pickActionMicroQuote?.(actionId, config?.language || 'zh');
@@ -1493,6 +1502,7 @@ function createPetActor(petCfg, initialPosition) {
         inst.sayPair(pair, {
           kind: actionId,
           force: isManual,
+          bypassQuiet: allowAutoQuietBypass,
           hasAnimation: true,
           durationMs: estimateReadingTimeMs(pair.text)
         });
@@ -1502,6 +1512,7 @@ function createPetActor(petCfg, initialPosition) {
     if (isManual && MANUAL_ACTION_QUOTE_KIND[actionId]) {
       inst.sayQuote(MANUAL_ACTION_QUOTE_KIND[actionId], {
         force: true,
+        bypassQuiet: allowAutoQuietBypass,
         hasAnimation: true
       });
     }
@@ -1976,10 +1987,11 @@ function createPetActor(petCfg, initialPosition) {
       const volumeScale = Number.isFinite(opts.volumeScale)
         ? opts.volumeScale
         : (isSleepEntry ? 0.65 : isSleepMumble ? 0.45 : 1);
+      const allowInQuiet = Boolean(opts.bypassQuiet);
       const wantVoice = Boolean(
         !opts.silent &&
         !isSleepingSilent &&
-        !isQuietActive() &&
+        (!isQuietActive() || allowInQuiet) &&
         config?.voice?.enabled &&
         config?.voice?.quoteVoiceEnabled !== false &&
         typeof api.speakQuote === 'function'
@@ -2033,7 +2045,8 @@ function createPetActor(petCfg, initialPosition) {
         text: pair.text,
         voiceText: pair.voiceText || pair.text,
         style,
-        mood: kind
+        mood: kind,
+        allowInQuiet
       }).then((res) => {
         if (myVoiceSeq !== quoteVoiceSeq) return;
         clearQuoteGraceTimer();
@@ -2503,7 +2516,7 @@ function createPetActor(petCfg, initialPosition) {
       dangleLandingStartedAt = 0;
       const res = sm.onDragStart();
       if (!res.keptSleeping) {
-        playSfx('pickup');
+        playSfx('pickup', { bypassQuiet: !isManualQuietActive() });
         physics.impulseSquash(-1.1);
         const dangleSpec = inst.skin?.actions?.dangle;
         animPlayer.setAction('dangle', {
@@ -2516,7 +2529,7 @@ function createPetActor(petCfg, initialPosition) {
           holdLoop: dangleSpec?.holdLoop || null
         });
       }
-      if (res.quoteKind) inst.sayQuote(res.quoteKind);
+      if (res.quoteKind) inst.sayQuote(res.quoteKind, { bypassQuiet: !isManualQuietActive(), hasAnimation: true });
       reportHitRegionsNow();
       return;
     }
@@ -2619,8 +2632,9 @@ function createPetActor(petCfg, initialPosition) {
     if (now - lastPatComboAt > 4500) {
       patComboCount = 0;
     }
+    const bypassAutoQuiet = !isManualQuietActive();
     const quoteVoiceEnabled = Boolean(
-      !isQuietActive() &&
+      bypassAutoQuiet &&
       config?.voice?.enabled &&
       config?.voice?.quoteVoiceEnabled !== false &&
       typeof api.speakQuote === 'function'
@@ -2637,7 +2651,7 @@ function createPetActor(petCfg, initialPosition) {
       tapNudgeTiltDeg = (Math.abs(relOff) < 0.15 ? (patComboCount % 2 === 0 ? 1 : -1) * 0.6 : relOff) * 3.5;
       particles.spawn('heart', px, py, 2);
       particles.spawn('sparkle', px, py - 4, 2, { scale: 0.78 });
-      playSfx('pat', { combo: patComboCount, volumeScale: 0.56 });
+      playSfx('pat', { combo: patComboCount, volumeScale: 0.56, bypassQuiet: bypassAutoQuiet });
       return;
     }
 
@@ -2647,27 +2661,27 @@ function createPetActor(petCfg, initialPosition) {
       markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: tapRes.action });
       physics.triggerSquash(0.84, 200);
       particles.spawn('heart', px, py, 6);
-      playSfx('pat', { combo: patComboCount, volumeScale: 0.72 });
+      playSfx('pat', { combo: patComboCount, volumeScale: 0.72, bypassQuiet: bypassAutoQuiet });
       const forceSwap = tapRes.streak >= 3 || tapRes.zone === 'cheek' || (!bubble.hidden && activeBubbleKind && activeBubbleKind !== 'shy_blush');
-      inst.sayQuote('shy_blush', { force: forceSwap, hasAnimation: true });
+      inst.sayQuote('shy_blush', { force: forceSwap, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
     } else if (tapRes.kind === 'pat') {
       patComboCount = Math.min(6, patComboCount + 1);
       lastPatComboAt = now;
       markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: tapRes.action });
       physics.triggerSquash(0.84, 200);
       particles.spawn('heart', px, py, 3);
-      playSfx('pat', { combo: patComboCount, volumeScale: 0.62 });
+      playSfx('pat', { combo: patComboCount, volumeScale: 0.62, bypassQuiet: bypassAutoQuiet });
       const targetKind = tapRes.action === 'idle_wave' ? 'idle_wave' : 'pat';
       const forceSwap = Boolean(!bubble.hidden && activeBubbleKind && activeBubbleKind !== targetKind);
-      inst.sayQuote(targetKind, { force: forceSwap, hasAnimation: true });
+      inst.sayQuote(targetKind, { force: forceSwap, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
     } else if (tapRes.kind === 'pout') {
       patComboCount = 0;
       markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: 'pout' });
       physics.triggerSquash(0.84, 200);
       particles.spawn('anger', px + 26, py - 10, 2);
-      const said = inst.sayQuote('pout', { force: true, hasAnimation: true });
+      const said = inst.sayQuote('pout', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
       if (!said?.spokeVoice && !quoteVoiceEnabled) {
-        playSfx('pout');
+        playSfx('pout', { bypassQuiet: bypassAutoQuiet });
       }
     } else if (tapRes.kind === 'sleep_stir') {
       if (inst.skin?.actions?.sleep_loop?.mode === 'video') {
@@ -2677,16 +2691,16 @@ function createPetActor(petCfg, initialPosition) {
         physics.triggerSquash(0.92, 240);
         particles.spawn('zzz', px + 14, py - 8, 2);
       }
-      inst.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
+      inst.sayQuote('sleep_mumble', { force: true, bypassQuiet: bypassAutoQuiet, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
     } else if (tapRes.kind === 'sleep_cancel') {
       markNextTransition({ blendMode: 'live', targetAct: 'idle' });
       // Gently cancel falling asleep without wake quote or wake SFX
     } else if (tapRes.kind === 'sleep_wake') {
       markNextTransition({ blendMode: 'live', targetAct: 'sleep_wake' });
       particles.spawn('sparkle', px, py, 6);
-      const said = inst.sayQuote('wake', { force: true, hasAnimation: true });
+      const said = inst.sayQuote('wake', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
       if (!said?.spokeVoice && !quoteVoiceEnabled) {
-        playSfx('wake');
+        playSfx('wake', { bypassQuiet: bypassAutoQuiet });
       }
     }
   }
@@ -3103,18 +3117,20 @@ window.addEventListener('keydown', (e) => {
         actor.physics.exitEdgePeek?.({ pullToDesktop: true });
       }
       quickChat.close();
-      playSfx('sleep');
-      actor.sayQuote('sleep', { force: true, hasAnimation: true });
+      const bypassAutoQuiet = !isManualQuietActive();
+      playSfx('sleep', { bypassQuiet: bypassAutoQuiet });
+      actor.sayQuote('sleep', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
     } else if (res.kind !== 'sleep_cancel' && res.quoteKind !== null) {
-      const said = actor.sayQuote('wake', { force: true, hasAnimation: true });
+      const bypassAutoQuiet = !isManualQuietActive();
+      const said = actor.sayQuote('wake', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
       const quoteVoiceEnabled = Boolean(
-        !isQuietActive() &&
+        bypassAutoQuiet &&
         config?.voice?.enabled &&
         config?.voice?.quoteVoiceEnabled !== false &&
         typeof api.speakQuote === 'function'
       );
       if (!said?.spokeVoice && !quoteVoiceEnabled) {
-        playSfx('wake');
+        playSfx('wake', { bypassQuiet: bypassAutoQuiet });
       }
     }
   }
@@ -3258,18 +3274,20 @@ function handleCommand(cmd) {
           actor.physics.exitEdgePeek?.({ pullToDesktop: true });
         }
         quickChat.close();
-        playSfx('sleep');
-        actor.sayQuote('sleep', { force: true, hasAnimation: true });
+        const bypassAutoQuiet = !isManualQuietActive();
+        playSfx('sleep', { bypassQuiet: bypassAutoQuiet });
+        actor.sayQuote('sleep', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
       } else if (res.kind !== 'sleep_cancel' && res.quoteKind !== null) {
-        const said = actor.sayQuote('wake', { force: true, hasAnimation: true });
+        const bypassAutoQuiet = !isManualQuietActive();
+        const said = actor.sayQuote('wake', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
         const quoteVoiceEnabled = Boolean(
-          !isQuietActive() &&
+          bypassAutoQuiet &&
           config?.voice?.enabled &&
           config?.voice?.quoteVoiceEnabled !== false &&
           typeof api.speakQuote === 'function'
         );
         if (!said?.spokeVoice && !quoteVoiceEnabled) {
-          playSfx('wake');
+          playSfx('wake', { bypassQuiet: bypassAutoQuiet });
         }
       }
       break;
@@ -3289,23 +3307,25 @@ function handleCommand(cmd) {
           actor.physics.exitEdgePeek?.({ pullToDesktop: true });
         }
         quickChat.close();
-        playSfx('sleep');
-        actor.sayQuote('sleep', { force: true, hasAnimation: true });
+        const bypassAutoQuiet = !isManualQuietActive();
+        playSfx('sleep', { bypassQuiet: bypassAutoQuiet });
+        actor.sayQuote('sleep', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
       } else {
         const changed = actor.sm.wakeUp({ sleepStartElapsedMs: actor.getSleepStartElapsedMs?.() || 0 });
         if (!changed) break;
         actor.stopVideoWalk();
         if (actor.sm.getFlags().waking) {
           actor.markNextTransition?.({ blendMode: 'live', targetAct: 'sleep_wake' });
-          const said = actor.sayQuote('wake', { force: true, hasAnimation: true });
+          const bypassAutoQuiet = !isManualQuietActive();
+          const said = actor.sayQuote('wake', { force: true, bypassQuiet: bypassAutoQuiet, hasAnimation: true });
           const quoteVoiceEnabled = Boolean(
-            !isQuietActive() &&
+            bypassAutoQuiet &&
             config?.voice?.enabled &&
             config?.voice?.quoteVoiceEnabled !== false &&
             typeof api.speakQuote === 'function'
           );
           if (!said?.spokeVoice && !quoteVoiceEnabled) {
-            playSfx('wake');
+            playSfx('wake', { bypassQuiet: bypassAutoQuiet });
           }
         } else {
           actor.markNextTransition?.({ blendMode: 'live', targetAct: 'idle' });
@@ -3720,7 +3740,7 @@ async function boot() {
 
   if (petId === 'main') {
     setTimeout(() => {
-      if (!actor || isQuietActive() || actor.sm.getFlags().sleeping) return;
+      if (!actor || isManualQuietActive() || actor.sm.getFlags().sleeping) return;
       const welcome = quotesMod.pickWelcomeQuote?.({
         date: new Date(),
         userBirthday: config?.ai?.userBirthday,
@@ -3738,6 +3758,7 @@ async function boot() {
         actor.sayPair(welcome, {
           kind: welcome.special || 'welcome',
           force: true,
+          bypassQuiet: true,
           hasAnimation: isBirthday,
           durationMs: Math.max(4800, estimateReadingTimeMs(welcome.text))
         });
@@ -3748,10 +3769,10 @@ async function boot() {
           particles.spawn('cake', cx, cy, 6);
           particles.spawn('heart', cx, cy, 5);
           particles.spawn('sparkle', cx, cy, 8);
-          playSfx('cheer');
+          playSfx('cheer', { bypassQuiet: true });
         }
       } else {
-        actor.sayQuote('welcome', { force: true, durationMs: 4800 });
+        actor.sayQuote('welcome', { force: true, bypassQuiet: true, durationMs: 4800 });
       }
     }, 450);
   }
@@ -3967,7 +3988,7 @@ async function boot() {
     if (p.mode === 'drag') {
       const sustained = actor.sm.onDragSustained?.();
       if (sustained?.triggered && sustained.quoteKind) {
-        actor.sayQuote(sustained.quoteKind, { force: true, hasAnimation: true });
+        actor.sayQuote(sustained.quoteKind, { force: true, bypassQuiet: !isManualQuietActive(), hasAnimation: true });
       }
     }
 
@@ -3996,7 +4017,7 @@ async function boot() {
         }
         particles.spawn('sparkle', margins.l + sz / 2, margins.t + 40, 5);
         if (dizzy.quoteKind) {
-          actor.sayQuote(dizzy.quoteKind, { force: true, hasAnimation: true });
+          actor.sayQuote(dizzy.quoteKind, { force: true, bypassQuiet: !isManualQuietActive(), hasAnimation: true });
         }
       }
     }
@@ -4049,7 +4070,7 @@ async function boot() {
       }
       particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.95 });
       if (fi.quoteKind) {
-        actor.sayQuote(fi.quoteKind, { force: true, hasAnimation: true });
+        actor.sayQuote(fi.quoteKind, { force: true, bypassQuiet: !isManualQuietActive(), hasAnimation: true });
       }
     } else if (prevPhysicsMode === 'throw' && p.mode === 'idle') {
       // Gentle throw touchdown without dizzy impact: tactile foot dust + kinetic handoff into standing idle

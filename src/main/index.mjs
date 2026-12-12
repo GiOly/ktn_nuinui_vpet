@@ -845,10 +845,10 @@ if (dpi.dpiProbe) {
     }
     const fallbackJa = sleeping
       ? 'むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……'
-      : 'ねえねえプロデューサー、ちょっと休憩しません？♪';
+      : 'プロデューサー、ひと段落したらちゃんと水分取ってくださいね？ 倒れられたら困りますから！';
     const fallbackZh = sleeping
       ? '唔嗯……姐姐会努力的啦……小不点们要乖乖的哦……'
-      : '欸欸制作人，忙完记得稍微歇口气哦～♪';
+      : '制作人忙完这阵记得喝口水哦——才不是担心你，你累倒了谁带我赚大钱呀！';
     return {
       text: lang === 'ja' ? fallbackJa : fallbackZh,
       jaText: fallbackJa,

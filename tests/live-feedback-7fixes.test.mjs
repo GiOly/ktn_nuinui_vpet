@@ -60,8 +60,8 @@ test('#2 & #8 Move pool uses side-profile walk exclusively and crab_walk is comp
     assert.ok(!cat.actions.includes('crab_walk'), `crab_walk must not remain in category ${cat.id}`);
   }
   assert.equal(Object.prototype.hasOwnProperty.call(ACTION_LABELS, 'crab_walk'), false, 'crab_walk must be removed from ACTION_LABELS');
-  assert.match(CASUAL_SKIN.description.zh, /39/, 'casual skin description zh should report 39 WebMs (including edge_cling)');
-  assert.match(CASUAL_SKIN.description.ja, /39/, 'casual skin description ja should report 39 WebMs (including edge_cling)');
+  assert.match(CASUAL_SKIN.description.zh, /30/, 'casual skin description zh should report 30 active WebMs');
+  assert.match(CASUAL_SKIN.description.ja, /30/, 'casual skin description ja should report 30 active WebMs');
 
   const menu = buildPetMenuTemplate({
     config: DEFAULT_CONFIG,
@@ -1464,4 +1464,35 @@ test('#23 Windows layered-window drag & passthrough resilience: hit-catch backin
   assert.match(wmSrc, /ALPHA_REJECT_MOVE_PX/, 'window-manager must clear alphaReject immediately when cursor moves across pixels');
   assert.match(wmSrc, /if \(win === petWin && petMeta\?\.dragging\) return;/, 'applyAlwaysOnTop must not mutate Win32 Z-order mid-drag');
   assert.match(wmSrc, /win\.setIgnoreMouseEvents\(false\)/, 'setWindowIgnore(false) must call setIgnoreMouseEvents(false) cleanly');
+});
+
+test('#24 Portable voice reliability, quiet-mode anti-false-mute & slimmed asset manifest', () => {
+  const settingsSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.mjs'), 'utf8');
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  const quietSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'services', 'quiet-mode.mjs'), 'utf8');
+  const packagerSrc = readFileSync(join(PROJECT_ROOT, 'scripts', 'build-portable.mjs'), 'utf8');
+  const manifest = JSON.parse(readFileSync(join(PROJECT_ROOT, 'voice-pack', 'manifest.json'), 'utf8'));
+
+  // 1. Settings voice preview uses canonical live welcome[0] directly from quotes.mjs (never stale sample string)
+  assert.match(settingsSrc, /import\s*\{\s*KOTONE_QUOTE_PAIRS\s*\}\s*from\s*'\.\.\/core\/quotes\.mjs'/, 'settings.mjs must sync test voice sample from KOTONE_QUOTE_PAIRS');
+  assert.match(settingsSrc, /KOTONE_QUOTE_PAIRS\.welcome\[0\]/, 'settings.mjs must source preview sample from KOTONE_QUOTE_PAIRS.welcome[0]');
+
+  // 2. Direct user clicks bypass auto-quiet while still respecting manual quiet mode
+  assert.match(appSrc, /function isManualQuietActive\(/, 'app.mjs must distinguish manual quiet from auto-quiet');
+  assert.match(appSrc, /allowInQuiet/, 'app.mjs sayPair must forward allowInQuiet to api.speakQuote when bypassing auto-quiet');
+
+  // 3. Windows env probe ignores normal maximized windows (auto-hide taskbar false-positive) & Win11 Focus Assist by default
+  assert.match(quietSrc, /IsZoomed\(/, 'quiet-mode probe must inspect IsZoomed to exclude normal maximized windows');
+  assert.match(quietSrc, /respectWindowsQuietTime\s*=\s*false/, 'evaluateEnvironmentSample must not auto-mute on Win11 Focus Assist by default');
+
+  // 4. Emergency local whisper fallback uses canonical bundled Japanese line
+  assert.match(mainSrc, /プロデューサー、ひと段落したらちゃんと水分取ってくださいね？ 倒れられたら困りますから！/, 'index.mjs fallback whisper must hit bundled voice-pack');
+
+  // 5. Retired WebMs & retired voice-pack MP3s pruned; portable builder ships user guide
+  assert.equal(manifest.entries.length, 68, 'voice-pack/manifest.json should retain exactly the 68 active quotes');
+  for (const retired of ['balance_0.webm', 'work_waiting.webm', 'work_focus.webm', 'work_result.webm', 'work_error.webm']) {
+    assert.equal(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', retired)), false, `retired asset ${retired} must be pruned`);
+  }
+  assert.match(packagerSrc, /点我看使用说明\.txt/, 'build-portable.mjs must bundle a friendly Chinese user guide');
 });

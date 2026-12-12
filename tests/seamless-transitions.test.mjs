@@ -35,13 +35,13 @@ const CORE_250MS_KEYINT_CLIPS = [
 // ============================================================================
 // Wave 1: Offline Asset Seams, Keyframes, Color Tags, Left Edge Assets & Budget
 // ============================================================================
-test('Wave 1: all 40 WebMs meet BT.709, dense keyframe caps, zero tmp files, edge_cling_left & 52MB active cache budget', () => {
+test('Wave 1: all 30 active WebMs meet BT.709, dense keyframe caps, zero tmp files, edge_cling_left & 52MB active cache budget', () => {
   const allFiles = readdirSync(ASSETS_DIR);
   const tmpFiles = allFiles.filter((f) => /\.tmp/i.test(f));
   assert.deepEqual(tmpFiles, [], `residual temporary files must be cleaned from assets/: ${tmpFiles.join(', ')}`);
 
   const webms = allFiles.filter((f) => f.endsWith('.webm')).sort();
-  assert.equal(webms.length, 40, `expected all 40 WebMs (39 legacy + edge_cling_left), got ${webms.length}`);
+  assert.equal(webms.length, 30, `expected all 30 active WebMs (retired balance_*/work_* pruned), got ${webms.length}`);
 
   // Dedicated unmirrored left-edge assets exist on disk
   for (const req of ['edge_cling_left.webm', 'edge_cling_left_open.png', 'edge_cling_left_blink.png']) {
