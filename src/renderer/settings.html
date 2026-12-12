@@ -3,571 +3,1008 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>藤田ことね桌宠设置</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ktn-skin:; img-src 'self' ktn-skin: data: blob:; media-src 'self' ktn-skin: data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>ことね · 陪伴设定</title>
+  <link rel="stylesheet" href="./gakumas-theme.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    ::-webkit-scrollbar-track {
-      background: rgba(255, 246, 214, 0.48);
-      border-radius: 999px;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: rgba(136, 214, 200, 0.78);
-      border-radius: 999px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #5FC9BA;
-    }
+    [hidden] { display: none !important; }
     body {
-      font-family: "Microsoft YaHei UI", "Hiragino Sans", system-ui, sans-serif;
-      background: #FFFDF7;
-      color: #46321F;
+      position: relative;
+      font-family: var(--gk-font-ui);
+      background: var(--gk-bg);
+      color: var(--gk-ink);
       height: 100vh;
       display: flex;
-      overflow: hidden;
-    }
-    aside {
-      width: 196px;
-      background: linear-gradient(180deg, #FFF5D2 0%, #ECFAF7 100%);
-      border-right: 2px solid #88EBDC;
-      padding: 16px 12px;
-      display: flex;
       flex-direction: column;
-      gap: 6px;
-    }
-    aside h2 { font-size: 15px; padding: 4px 8px 12px; font-weight: 800; color: #52391F; }
-    .nav-btn {
-      text-align: left;
-      border: none;
-      background: transparent;
-      padding: 9px 12px;
-      border-radius: 10px;
       font-size: 13px;
-      font-weight: 600;
-      color: #5A4329;
-      cursor: pointer;
-    }
-    .nav-btn:hover { background: rgba(255, 255, 255, 0.7); }
-    .nav-btn.active { background: #FFFFFF; color: #2D5C55; box-shadow: 0 2px 8px rgba(70, 50, 31, 0.08); }
-    .spacer { flex: 1; }
-    main {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
       overflow: hidden;
     }
-    .content {
+
+    /* Ambient bottom-right Hatsuboshi crest watermark (5% opacity, zero blur) */
+    .desk-crest {
+      position: fixed;
+      right: -24px;
+      bottom: 58px;
+      width: 240px;
+      height: 240px;
+      opacity: 0.05;
+      z-index: 0;
+    }
+
+    /* Hero Header with softly brightened Kotone banner + crisp white inner hairline + bottom ✦ break */
+    header.desk-hero {
+      position: relative;
+      z-index: 4;
+      padding: 15px 22px 16px;
+      background:
+        linear-gradient(90deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.82) 52%, rgba(255, 255, 255, 0.62) 100%),
+        url("./assets/gakumas/fktn-banner.webp") right center / cover no-repeat;
+      border-bottom: 1.5px solid var(--gk-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 3px 12px rgba(36, 40, 48, 0.05);
+    }
+    header.desk-hero::before {
+      content: "";
+      position: absolute;
+      inset: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.88);
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    .hero-star-break {
+      position: absolute;
+      left: 50%;
+      bottom: -8px;
+      transform: translateX(-50%);
+      width: 18px;
+      height: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--gk-surface);
+      border: 1px solid var(--gk-border);
+      border-radius: 999px;
+      color: var(--ktn-yellow);
+      font-size: 10px;
+      line-height: 1;
+      box-shadow: 0 2px 6px rgba(36, 40, 48, 0.08);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .header-left {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .hero-icon-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: #FFFFFF;
+      border: 1.5px solid var(--gk-border);
+      box-shadow: 0 3px 10px rgba(36, 40, 48, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .hero-icon-badge img {
+      width: 28px;
+      height: 28px;
+      object-fit: contain;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .hero-titles {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .desk-eyebrow {
+      color: var(--ktn-yellow-deep);
+      font-size: 10.5px;
+    }
+    .hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    header h1 {
+      font-size: 16.5px;
+      font-weight: 800;
+      color: var(--gk-ink);
+      line-height: 1.2;
+    }
+    .dirty-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--ktn-yellow-tint);
+      color: #8A5D00;
+      border: 1px solid #F2D479;
+    }
+    #reset-btn {
+      position: relative;
+      z-index: 1;
+      padding: 6px 13px;
+      font-size: 12px;
+    }
+
+    /* Top-centered ice-gray segmented 3-tab pill track */
+    .tabs-bar {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      justify-content: center;
+      padding: 13px 20px 10px;
+      background: var(--gk-bg);
+    }
+    .tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: #E9EEF5;
+      border: 1px solid var(--gk-border);
+      box-shadow: inset 0 1px 2px rgba(36, 40, 48, 0.05);
+    }
+    .tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 18px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--gk-ink-sub);
+      font-family: var(--gk-font-ui);
+      font-size: 12.5px;
+      transition: background 0.16s, color 0.16s, box-shadow 0.16s, border-color 0.16s;
+      white-space: nowrap;
+    }
+    .tab-num {
+      font-family: var(--gk-font-display);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--gk-ink-muted);
+    }
+    .tab:hover:not(.active) {
+      color: var(--gk-ink);
+      background: rgba(255, 255, 255, 0.56);
+    }
+    .tab.active {
+      background: #FFFFFF;
+      color: var(--gk-ink);
+      border-color: var(--gk-border);
+      box-shadow: 0 3px 10px rgba(36, 40, 48, 0.09);
+    }
+    .tab.active .tab-num {
+      color: var(--ktn-yellow-deep);
+    }
+    .tab.active::after {
+      content: "";
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      bottom: 2px;
+      height: 2.5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--ktn-yellow) 0%, var(--gk-orange) 100%);
+    }
+
+    /* Main scroll container */
+    main {
+      position: relative;
+      z-index: 2;
       flex: 1;
       overflow-y: auto;
-      padding: 20px 24px;
+      padding: 4px 20px 22px;
     }
-    .panel { display: none; flex-direction: column; gap: 16px; }
+    .panel {
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 748px;
+      margin: 0 auto;
+    }
     .panel.active { display: flex; }
+
+    /* Dossier Cards */
     .card {
-      background: #FFFFFF;
-      border: 1.5px solid #EFE2C6;
-      border-radius: 14px;
-      padding: 16px;
+      padding: 16px 18px 18px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 11px;
     }
-    .card h3 { font-size: 14px; color: #3E2A16; border-bottom: 1px solid #F5EBD6; padding-bottom: 8px; }
-    .row {
-      display: grid;
-      grid-template-columns: 165px 1fr;
-      align-items: center;
-      gap: 10px;
-      font-size: 13px;
-    }
-    .row label { font-weight: 600; color: #5C442B; }
-    input[type="text"], input[type="password"], input[type="number"], select, textarea {
-      width: 100%;
-      padding: 7px 10px;
-      border: 1.5px solid #DFD0B2;
-      border-radius: 9px;
-      font-family: inherit;
-      font-size: 13px;
-      color: #46321F;
-      background: #FFFDF9;
-      outline: none;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-    input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, select:focus, textarea:focus {
-      border-color: #62D4C3;
-      box-shadow: 0 0 0 2.5px rgba(136, 235, 220, 0.35);
-    }
-    button:focus-visible {
-      outline: 2px solid #62D4C3;
-      outline-offset: 1px;
-    }
-    textarea { min-height: 76px; resize: vertical; }
-    .check-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .check-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .pet-card {
-      border: 1.5px solid #BCEEE6;
-      background: #FAFFFE;
-      border-radius: 12px;
-      padding: 12px;
+    .card-head {
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 4px;
+      margin-bottom: 2px;
     }
-    .pet-card-head {
+    .card-title-row {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      font-weight: 700;
-    }
-    .inline-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    button.btn {
-      border: 1.5px solid #D7C6A5;
-      background: #FFFDF8;
-      color: #46321F;
-      padding: 7px 14px;
-      border-radius: 10px;
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    button.btn:hover { background: #FFF2C6; border-color: #88EBDC; }
-    button.btn.primary { background: #F9C862; border-color: #DDA32D; }
-    button.btn.primary:hover { background: #FFD875; }
-    button.btn.danger { color: #B93A3A; border-color: #E7B8B8; }
-    footer {
-      padding: 12px 24px;
-      border-top: 2px solid #F3E5C3;
-      background: #FFFDF7;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    #toast { font-size: 12.5px; color: #2D6E64; font-weight: 700; }
-    .hint { font-size: 11.5px; color: #8D765A; }
-    .sub-group {
-      display: flex;
-      flex-direction: column;
       gap: 10px;
+    }
+    .card h2 {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--gk-ink);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .card-title-row .gk-sparkle-divider {
+      flex: 1;
+      min-width: 24px;
+    }
+
+    .info-callout {
       padding: 10px 12px;
       border-radius: 10px;
-      background: #FFFDF5;
-      border: 1px dashed #E5D3AD;
-    }
-    .sub-group[hidden] { display: none; }
-    .status-ok { color: #24785B; font-weight: 700; }
-    .status-warn { color: #9A6700; font-weight: 700; }
-    .status-err { color: #B93A3A; font-weight: 700; }
-    .advanced-fold {
-      border: 1px solid #ECE0C6;
-      border-radius: 9px;
-      padding: 6px 10px;
-      background: #FFFEFA;
-    }
-    .advanced-fold summary {
-      cursor: pointer;
+      background: var(--ktn-mint-tint);
+      border: 1px solid #BFECE2;
+      border-left: 3px solid var(--ktn-mint);
+      color: #1B5A50;
       font-size: 12px;
-      font-weight: 700;
-      color: #6B5337;
-      user-select: none;
+      line-height: 1.5;
     }
-    .advanced-fold .fold-body {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-top: 8px;
-    }
-    .irodori-status-line {
-      font-size: 12px;
-      line-height: 1.45;
-      padding: 6px 10px;
-      border-radius: 8px;
-      background: #FFF9E8;
-      border: 1px solid #EFE2C6;
-    }
-    .check-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .hotkey-row {
-      display: grid;
-      grid-template-columns: 148px 1fr auto auto;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-    }
-    .hotkey-row label { font-weight: 600; color: #5C442B; }
-    .hotkey-input {
-      cursor: pointer;
-      font-family: ui-monospace, "Cascadia Code", "Consolas", monospace;
+
+    .row { display: grid; grid-template-columns: 176px 1fr; align-items: center; gap: 12px; }
+    .row.top { align-items: start; }
+    label {
       font-weight: 600;
-      letter-spacing: 0.2px;
-      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+      color: var(--gk-ink-sub);
+      font-size: 12.5px;
+    }
+    .label-with-icon {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .key-icon {
+      width: 18px;
+      height: 18px;
+      object-fit: contain;
+      flex-shrink: 0;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 7px 11px;
+      border: 1.5px solid var(--gk-border);
+      border-radius: 10px;
+      background: var(--gk-surface-sub);
+      color: var(--gk-ink);
+      font-family: inherit;
+      font-size: 12.5px;
+      transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+    }
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    input[type="number"]:focus,
+    select:focus,
+    textarea:focus {
+      background: #FFFFFF;
+      border-color: var(--ktn-yellow);
+      box-shadow: 0 0 0 3px rgba(248, 193, 18, 0.20);
+      outline: none;
+    }
+    textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
+    #ai-persona { min-height: 220px; line-height: 1.55; }
+    .persona-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .persona-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+    .checks { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+    .check {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      color: var(--gk-ink);
+      cursor: pointer;
+    }
+    .range-wrap { display: flex; align-items: center; gap: 12px; }
+    .range-wrap input[type="range"] { flex: 1; }
+    .range-val {
+      min-width: 44px;
+      text-align: right;
+      font-family: var(--gk-font-display);
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--gk-producer);
+      font-variant-numeric: tabular-nums;
+    }
+    .hint { font-size: 11.5px; color: var(--gk-ink-muted); line-height: 1.48; }
+    .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+    button:focus-visible {
+      outline: 2px solid var(--ktn-yellow);
+      outline-offset: 2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: var(--gk-surface-sub);
+      color: var(--gk-ink-sub);
+      border: 1px solid var(--gk-border);
+    }
+    .status-pill.is-running { background: var(--ktn-mint-tint); color: var(--ktn-mint-deep); border-color: #9EE5D7; }
+    .status-pill.is-starting { background: var(--ktn-yellow-tint); color: #8A5D00; border-color: #F2D479; }
+    .status-pill.is-error { background: var(--ktn-danger-tint); color: var(--ktn-danger); border-color: #F0BEBE; }
+    .status-ok { color: var(--ktn-mint-deep); font-weight: 700; }
+    .status-err { color: var(--ktn-danger); font-weight: 700; }
+
+    /* 3-Column "Idol Road" Semantic Top-Bar Presence Triptych */
+    .presence-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding-bottom: 8px;
+    }
+    .presence-btn {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      padding: 14px 12px 13px;
+      border-radius: 12px;
+      border: 1.5px solid var(--gk-border);
+      background: #FFFFFF;
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--gk-font-ui);
+      overflow: visible;
+      transition: border-color 0.16s, background 0.16s, transform 0.16s var(--gk-ease-pop), box-shadow 0.16s;
+    }
+    .presence-btn::before {
+      content: "";
+      position: absolute;
+      left: -1px;
+      right: -1px;
+      top: -1px;
+      height: 4px;
+      border-radius: 11px 11px 0 0;
+      background: var(--presence-accent, var(--ktn-yellow));
+    }
+    .presence-btn[data-presence="active"] { --presence-accent: var(--ktn-yellow); --presence-tint: var(--ktn-yellow-tint); }
+    .presence-btn[data-presence="focus"]  { --presence-accent: var(--ktn-mint);   --presence-tint: var(--ktn-mint-tint); }
+    .presence-btn[data-presence="quiet"]  { --presence-accent: var(--gk-producer); --presence-tint: var(--gk-producer-soft); }
+
+    .presence-btn:hover {
+      border-color: var(--presence-accent);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(36, 40, 48, 0.08);
+    }
+    .presence-btn .p-code {
+      font-family: var(--gk-font-display);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--presence-accent);
+      line-height: 1;
+    }
+    .presence-btn[data-presence="active"] .p-code { color: var(--ktn-yellow-deep); }
+    .presence-btn[data-presence="focus"]  .p-code { color: var(--ktn-mint-deep); }
+    .presence-btn .p-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--gk-ink);
+    }
+    .presence-btn .p-desc {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--gk-ink-muted);
+      line-height: 1.38;
+    }
+    .presence-btn.is-active {
+      background: var(--presence-tint);
+      border-color: var(--presence-accent);
+      box-shadow: 0 4px 14px rgba(36, 40, 48, 0.10);
+    }
+    .presence-btn.is-active::after {
+      content: "✦";
+      position: absolute;
+      left: 50%;
+      bottom: -9px;
+      transform: translateX(-50%);
+      width: 18px;
+      height: 16px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 1.5px solid var(--presence-accent);
+      color: var(--presence-accent);
+      font-size: 10px;
+      line-height: 13px;
+      text-align: center;
+      box-shadow: 0 2px 6px rgba(36, 40, 48, 0.10);
+    }
+    .presence-btn[data-presence="active"].is-active::after { color: var(--ktn-yellow-deep); }
+    .presence-btn[data-presence="focus"].is-active::after  { color: var(--ktn-mint-deep); }
+
+    /* Timed Quiet Pill Group */
+    .quiet-btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .quiet-btn {
+      padding: 5px 12px;
+      font-size: 12px;
+    }
+    .quiet-btn.is-active {
+      background: var(--gk-producer);
+      border-color: var(--gk-producer);
+      color: #FFFFFF;
+      box-shadow: 0 3px 8px rgba(43, 53, 72, 0.20);
+    }
+    .quiet-btn.is-active:hover {
+      background: var(--gk-producer-hover);
+      border-color: var(--gk-producer-hover);
+      color: #FFFFFF;
+    }
+
+    .quiet-status-bar {
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--gk-surface-sub);
+      border: 1px dashed var(--gk-border-strong);
+      font-size: 12px;
+      color: var(--gk-ink-sub);
+    }
+    .quiet-status-bar.is-active {
+      background: var(--ktn-mint-tint);
+      border-color: var(--ktn-mint);
+      color: var(--ktn-mint-deep);
+      font-weight: 700;
+    }
+
+    /* Hotkey Recorder */
+    .hotkey-cell { display: flex; align-items: center; gap: 8px; }
+    .hotkey-input {
+      flex: 1;
+      min-width: 170px;
+      cursor: pointer;
+      font-family: var(--gk-font-display);
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
     }
     .hotkey-input.is-recording {
-      border-color: #DDA32D;
-      background: #FFF7DC;
-      box-shadow: 0 0 0 2px rgba(249, 200, 98, 0.35);
+      border-color: var(--ktn-mint);
+      background: var(--ktn-mint-tint);
+      box-shadow: 0 0 0 3px rgba(92, 206, 184, 0.25);
     }
     .hotkey-input.is-conflict {
-      border-color: #D9534F;
-      background: #FFF5F5;
-    }
-    button.btn.btn-sm {
-      padding: 5px 10px;
-      font-size: 12px;
-      border-radius: 8px;
+      border-color: var(--ktn-danger);
+      background: var(--ktn-danger-tint);
     }
     .hotkey-badge {
       display: inline-flex;
       align-items: center;
-      justify-content: center;
-      min-width: 86px;
-      padding: 3px 9px;
+      padding: 2px 9px;
       border-radius: 999px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 700;
       white-space: nowrap;
-      border: 1px solid transparent;
+      border: 1px solid var(--gk-border);
+      background: var(--gk-surface-sub);
+      color: var(--gk-ink-sub);
     }
-    .hotkey-badge.is-ok {
-      color: #1F6F54;
-      background: #E7FAF3;
-      border-color: #9EE2CC;
+    .hotkey-badge.is-ok { background: var(--ktn-mint-tint); color: var(--ktn-mint-deep); border-color: #9EE5D7; }
+    .hotkey-badge.is-conflict { background: var(--ktn-danger-tint); color: var(--ktn-danger); border-color: #F0BEBE; }
+    .hotkey-badge.is-pending { background: var(--ktn-yellow-tint); color: #8A5D00; border-color: #F2D479; }
+    .hotkey-clear-btn { padding: 5px 10px; font-size: 11.5px; color: var(--gk-ink-sub); }
+
+    /* Advanced Fold */
+    details.advanced-fold {
+      background: #FFFFFF;
+      border: 1.5px dashed var(--gk-border-strong);
+      border-radius: 12px;
+      padding: 11px 15px;
     }
-    .hotkey-badge.is-conflict {
-      color: #B93A3A;
-      background: #FDECEC;
-      border-color: #F2B5B5;
+    details.advanced-fold summary {
+      cursor: pointer;
+      font-weight: 800;
+      color: var(--gk-ink-sub);
+      font-size: 12.5px;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
-    .hotkey-badge.is-unset {
-      color: #7D6D5B;
-      background: #F4EFE6;
-      border-color: #E2D8C7;
+    details.advanced-fold summary::-webkit-details-marker { display: none; }
+    details.advanced-fold summary::after {
+      content: "展开 ▾";
+      font-size: 11.5px;
+      color: var(--gk-ink-muted);
+      font-weight: 600;
     }
-    .hotkey-badge.is-pending {
-      color: #9A6700;
-      background: #FFF6DC;
-      border-color: #EED48A;
-    }
-    .quiet-bar {
+    details.advanced-fold[open] summary::after { content: "收起 ▴"; }
+    .advanced-body {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--gk-rule);
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      padding-top: 10px;
-      border-top: 1px dashed #ECE0C6;
+      gap: 10px;
     }
-    .quiet-status-line {
-      font-size: 12.5px;
-      font-weight: 600;
-      padding: 6px 10px;
-      border-radius: 8px;
-      background: #FFF9E8;
-      border: 1px solid #EFE2C6;
-      color: #5C442B;
+
+    /* Voice action buttons */
+    #test-voice-btn > .gk-btn-inner {
+      padding: 6px 15px;
+      font-size: 12px;
     }
-    .quiet-status-line.is-active {
-      background: linear-gradient(90deg, #ECFAF7 0%, #FFF7DC 100%);
-      border-color: #88EBDC;
-      color: #2D5C55;
+
+    /* Footer */
+    footer {
+      position: relative;
+      z-index: 4;
+      padding: 11px 22px;
+      background: var(--gk-surface);
+      border-top: 1.5px solid var(--gk-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 -2px 10px rgba(36, 40, 48, 0.04);
     }
-    button.btn.quiet-btn.is-selected {
-      background: #F9C862;
-      border-color: #DDA32D;
-      color: #46321F;
+    #toast {
+      font-size: 12px;
+      color: var(--ktn-mint-deep);
+      font-weight: 700;
+    }
+    #save-btn > .gk-btn-inner {
+      padding: 7px 18px;
+    }
+    .btn-star {
+      font-size: 11px;
+      line-height: 1;
     }
   </style>
 </head>
 <body>
-  <aside>
-    <h2>✨ ことね设置</h2>
-    <button class="nav-btn active" data-tab="pets">🐾 宠物与多开</button>
-    <button class="nav-btn" data-tab="physics">⚡ 物理与动画权重</button>
-    <button class="nav-btn" data-tab="ai">💬 AI 对话与余额</button>
-    <button class="nav-btn" data-tab="voice">🔊 语音与天气</button>
-    <button class="nav-btn" data-tab="general">🎨 外观与通用</button>
-    <div class="spacer"></div>
-    <button id="reset-btn" class="btn danger" type="button">恢复默认配置</button>
-  </aside>
+  <div class="desk-crest gk-crest-watermark" aria-hidden="true"></div>
+
+  <header class="desk-hero">
+    <div class="header-left">
+      <div class="hero-icon-badge">
+        <img src="./assets/gakumas/fktn-pocketbook.webp" alt="" aria-hidden="true" />
+      </div>
+      <div class="hero-titles">
+        <div class="gk-eyebrow desk-eyebrow">PRODUCER SETTINGS // FKTN-03</div>
+        <div class="hero-title-row">
+          <h1 id="settings-header-title">ことね · 陪伴设定</h1>
+          <span id="dirty-pill" class="dirty-pill" hidden>● 有未保存修改</span>
+        </div>
+      </div>
+    </div>
+    <button id="reset-btn" type="button" class="gk-btn-secondary gk-btn-danger">恢复默认</button>
+    <span class="hero-star-break" aria-hidden="true">✦</span>
+  </header>
+
+  <nav class="tabs-bar" aria-label="设置分类">
+    <div class="tabs">
+      <button type="button" class="tab active" data-tab="overview" id="tab-btn-overview">
+        <span class="tab-num">01</span><span class="tab-label">陪伴与互动</span>
+      </button>
+      <button type="button" class="tab" data-tab="ai" id="tab-btn-ai">
+        <span class="tab-num">02</span><span class="tab-label">对话与人设</span>
+      </button>
+      <button type="button" class="tab" data-tab="voice" id="tab-btn-voice">
+        <span class="tab-num">03</span><span class="tab-label">语音与音效</span>
+      </button>
+    </div>
+  </nav>
 
   <main>
-    <div class="content">
-      <!-- Tab 1: Multi-Pet -->
-      <section class="panel active" id="tab-pets">
-        <div class="card">
-          <h3>同屏宠物列表（支持多开与互撞）</h3>
-          <div id="pets-list"></div>
-          <div class="inline-actions">
-            <button id="add-pet-btn" class="btn primary" type="button">+ 添加一只ことね同屏</button>
-            <span class="hint">可同时放一只 2D Q 版和一只毛绒版互相碰撞玩耍♪</span>
+    <!-- Tab 1: 陪伴与互动 -->
+    <section id="tab-overview" class="panel active">
+      <div class="card gk-dossier-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">PRESENCE MODE // AUTO-QUIET</div>
+          <div class="card-title-row">
+            <h2>存在感模式 &amp; 自动免打扰</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
           </div>
         </div>
-      </section>
-
-      <!-- Tab 2: Physics & Weights -->
-      <section class="panel" id="tab-physics">
-        <div class="card">
-          <h3>物理手感（拖拽 / 抛掷 / 弹弓 / 互撞）</h3>
-          <div class="row"><label>重力 (px/s²，0=失重)</label><input id="ph-gravity" type="number" min="0" max="4000" step="50" /></div>
-          <div class="row"><label>反弹弹性 (0~1)</label><input id="ph-restitution" type="number" min="0" max="1" step="0.05" /></div>
-          <div class="row"><label>地面切向摩擦衰减 (/s，0=冰面)</label><input id="ph-friction" type="number" min="0" max="15" step="0.5" /></div>
-          <div class="row"><label>抛掷力度倍率</label><input id="ph-power" type="number" min="0" max="3" step="0.1" /></div>
-          <div class="check-grid">
-            <label class="check-item"><input id="ph-spring" type="checkbox" /> 过阻尼弹簧跟手拖拽</label>
-            <label class="check-item"><input id="ph-ceil" type="checkbox" /> 屏幕顶部反弹</label>
-            <label class="check-item"><input id="ph-tilt" type="checkbox" /> 拖拽/飞行倾角</label>
-            <label class="check-item"><input id="ph-collide" type="checkbox" /> 多宠互撞动量弹开</label>
-            <label class="check-item"><input id="ph-impact" type="checkbox" /> 高速撞击晕眩动画</label>
-            <label class="check-item"><input id="ph-slingshot" type="checkbox" /> 双击弹弓发射</label>
+        <div class="presence-grid">
+          <button type="button" class="presence-btn" data-presence="active">
+            <span class="p-code">ACTIVE</span>
+            <span class="p-title">活跃陪伴</span>
+            <span class="p-desc">正常互动、日常微剧场与碎碎念</span>
+          </button>
+          <button type="button" class="presence-btn" data-presence="focus">
+            <span class="p-code">FOCUS</span>
+            <span class="p-title">专注伴读</span>
+            <span class="p-desc">侧边安静守望，不主动打扰</span>
+          </button>
+          <button type="button" class="presence-btn" data-presence="quiet">
+            <span class="p-code">QUIET</span>
+            <span class="p-title">彻底免打扰</span>
+            <span class="p-desc">静默暂停一切气泡与声音</span>
+          </button>
+        </div>
+        <div class="row">
+          <label>定时免打扰</label>
+          <div class="quiet-btn-group">
+            <button type="button" class="gk-btn-secondary quiet-btn" data-quiet="0">关闭</button>
+            <button type="button" class="gk-btn-secondary quiet-btn" data-quiet="900000">15 分钟</button>
+            <button type="button" class="gk-btn-secondary quiet-btn" data-quiet="1800000">30 分钟</button>
+            <button type="button" class="gk-btn-secondary quiet-btn" data-quiet="3600000">1 小时</button>
+            <button type="button" class="gk-btn-secondary quiet-btn" data-quiet="indefinite">一直开启</button>
           </div>
         </div>
-
-        <div class="card">
-          <h3>随机动画链权重（合计 100%，余量自动归属随机小动作）</h3>
-          <div class="row"><label>待机 idle (%)</label><input id="w-idle" type="number" min="0" max="100" /></div>
-          <div class="row"><label>转向 turn (%)</label><input id="w-turn" type="number" min="0" max="100" /></div>
-          <div class="row"><label>移动 move (%)</label><input id="w-move" type="number" min="0" max="100" /></div>
-          <div class="hint" id="w-summary">随机分类动作占比：70%</div>
+        <div id="quiet-status-text" class="quiet-status-bar">当前为活跃陪伴模式，ことね会按设定正常陪着你哦♪</div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="quiet-auto-fullscreen" /> 检测到全屏游戏 / 视频 / 演示时自动进入免打扰</label>
         </div>
-      </section>
+        <div class="row">
+          <label for="quiet-blacklist">自动静音应用名单</label>
+          <input type="text" id="quiet-blacklist" placeholder="Zoom, Teams, TencentMeeting, wemeetapp, obs64, POWERPNT" />
+        </div>
+        <div class="hint">逗号分隔进程名（无需写 .exe）。前台进入上述应用或全屏时自动静默并降置顶，离开 3 秒后轻柔恢复。</div>
+      </div>
 
-      <!-- Tab 3: AI & Balance -->
-      <section class="panel" id="tab-ai">
-        <div class="card">
-          <h3>AI 碎碎念与对话（兼容 OpenAI / DeepSeek / Gemini / 本地 Ollama）</h3>
-          <label class="check-item"><input id="ai-enabled" type="checkbox" /> 启用 AI 自动碎碎念与对话能力</label>
-          <div class="row"><label>API Base URL</label><input id="ai-base-url" type="text" placeholder="https://api.deepseek.com/v1" /></div>
-          <div class="row"><label>API Key</label><input id="ai-api-key" type="password" placeholder="sk-..." /></div>
-          <div class="row"><label>对话模型</label><input id="ai-chat-model" type="text" placeholder="deepseek-chat" /></div>
-          <div class="row"><label>碎碎念模型（留空同上）</label><input id="ai-whisper-model" type="text" placeholder="留空跟随对话模型" /></div>
-          <div class="row"><label>记忆携带轮数</label><input id="ai-memory-rounds" type="number" min="0" max="50" /></div>
-          <div class="row"><label>碎碎念周期 (秒)</label><input id="ev-whisper-sec" type="number" min="30" max="86400" /></div>
-          <div class="row"><label>默认人设提示词</label><textarea id="ai-persona"></textarea></div>
-          <div class="check-grid">
-            <label class="check-item"><input id="ai-whisper-img" type="checkbox" /> 碎碎念随机配表情包</label>
-            <label class="check-item"><input id="ai-chat-img" type="checkbox" /> 对话智能配表情包</label>
-            <label class="check-item"><input id="ai-chat-anim" type="checkbox" /> 对话联动表演动作</label>
-          </div>
-          <div class="inline-actions">
-            <button id="test-ai-btn" class="btn" type="button">测试模型连通性</button>
-            <span class="hint" id="test-ai-result"></span>
+      <div class="card gk-dossier-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">DISPLAY &amp; WINDOW</div>
+          <div class="card-title-row">
+            <h2>外观与窗口行为</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
           </div>
         </div>
+        <div class="row">
+          <label for="set-language">界面语言</label>
+          <select id="set-language">
+            <option value="zh">简体中文</option>
+            <option value="ja">日本語</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="set-scale">ことね显示大小</label>
+          <select id="set-scale">
+            <option value="0.72">小 (158px)</option>
+            <option value="1">中 · 默认 (220px)</option>
+            <option value="1.28">大 (282px)</option>
+            <option value="1.55">超大 (341px)</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="set-font-family">气泡字体</label>
+          <select id="set-font-family">
+            <option value="clean">清爽系统无衬线（推荐，高清易读）</option>
+            <option value="candy">上首软糖体（可爱手写风）</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="set-font-size">气泡基础字号 (px)</label>
+          <input type="number" id="set-font-size" min="11" max="24" step="1" />
+        </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="set-font-follow" /> 气泡大小跟随ことね尺寸缩放</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-bubbles" /> 显示互动对话气泡</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-sfx" /> 启用交互小音效</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-wander" /> 自主散步与日常动作</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-top" /> 始终置顶</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-autostart" /> 开机自动启动</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-clickthrough" /> 鼠标穿透（防误触）</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-notify" /> 启用系统通知提示</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-notify-focused" /> 聚焦本软件窗口时仍发通知</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="set-confine" /> 限制ことね停留在主屏幕内</label>
+        </div>
+      </div>
 
-        <div class="card">
-          <h3>余额展示（6 档钱袋动画：钱袋满溢 → 分文不剩）</h3>
+      <div class="card gk-dossier-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">GLOBAL HOTKEYS</div>
+          <div class="card-title-row">
+            <h2>全局快捷键</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
+          </div>
+        </div>
+        <div class="hint">点击输入框后直接按下组合键录制（需包含 Ctrl / Alt / Shift 之一，按 Esc 取消，保存后立即生效）。</div>
+        <div class="row">
+          <label for="hk-toggleVisible">显示 / 隐藏ことね</label>
+          <div class="hotkey-cell">
+            <input type="text" id="hk-toggleVisible" class="hotkey-input" readonly placeholder="未设置（点击录制）" />
+            <span id="hk-status-toggleVisible" class="hotkey-badge">检测中</span>
+            <button type="button" class="gk-btn-secondary hotkey-clear-btn" data-clear-hotkey="toggleVisible">清除</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="hk-quickChat">呼出快捷对话</label>
+          <div class="hotkey-cell">
+            <input type="text" id="hk-quickChat" class="hotkey-input" readonly placeholder="未设置（点击录制）" />
+            <span id="hk-status-quickChat" class="hotkey-badge">检测中</span>
+            <button type="button" class="gk-btn-secondary hotkey-clear-btn" data-clear-hotkey="quickChat">清除</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="hk-toggleQuiet">开关免打扰模式</label>
+          <div class="hotkey-cell">
+            <input type="text" id="hk-toggleQuiet" class="hotkey-input" readonly placeholder="未设置（点击录制）" />
+            <span id="hk-status-toggleQuiet" class="hotkey-badge">检测中</span>
+            <button type="button" class="gk-btn-secondary hotkey-clear-btn" data-clear-hotkey="toggleQuiet">清除</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="hk-toggleClickThrough">开关鼠标穿透</label>
+          <div class="hotkey-cell">
+            <input type="text" id="hk-toggleClickThrough" class="hotkey-input" readonly placeholder="未设置（点击录制）" />
+            <span id="hk-status-toggleClickThrough" class="hotkey-badge">检测中</span>
+            <button type="button" class="gk-btn-secondary hotkey-clear-btn" data-clear-hotkey="toggleClickThrough">清除</button>
+          </div>
+        </div>
+      </div>
+
+      <details class="advanced-fold">
+        <summary>✦ 进阶选项：物理手感与日常动画权重</summary>
+        <div class="advanced-body">
+          <div class="checks">
+            <label class="check"><input type="checkbox" class="gk-check" id="phy-spring" /> 启用软绒弹簧拖动</label>
+            <label class="check"><input type="checkbox" class="gk-check" id="phy-flight-tilt" /> 拖动/飞行随速度自然倾斜</label>
+            <label class="check"><input type="checkbox" class="gk-check" id="phy-impact" /> 撞墙/高空坠落触发晕眩演出</label>
+            <label class="check"><input type="checkbox" class="gk-check" id="phy-slingshot" /> 启用弹弓发射（Shift 拖拽 / 中键拖拽）</label>
+            <label class="check"><input type="checkbox" class="gk-check" id="phy-ceiling" /> 启用顶棚轻弹</label>
+          </div>
+          <div class="row"><label for="phy-stiffness">弹簧刚度 (stiffness)</label><input type="number" id="phy-stiffness" min="60" max="900" step="10" /></div>
+          <div class="row"><label for="phy-damping">弹簧阻尼 (damping)</label><input type="number" id="phy-damping" min="6" max="90" step="1" /></div>
+          <div class="row"><label for="phy-gravity">重力加速度 (px/s²)</label><input type="number" id="phy-gravity" min="400" max="3600" step="50" /></div>
+          <div class="row"><label for="phy-throw-power">抛掷力度倍率</label><input type="number" id="phy-throw-power" min="0" max="3" step="0.1" /></div>
+          <div class="row"><label for="phy-throw-threshold">抛掷触发阈值 (px/s)</label><input type="number" id="phy-throw-threshold" min="100" max="1500" step="50" /></div>
+          <div class="row"><label for="phy-friction">地面滑行摩擦系数</label><input type="number" id="phy-friction" min="0.5" max="12" step="0.1" /></div>
+          <div class="row"><label for="phy-restitution">反弹系数 (0=不反弹)</label><input type="number" id="phy-restitution" min="0" max="0.9" step="0.02" /></div>
+          <div class="hint" style="margin-top:4px;">动作调度权重（三项总和不可超过 100%，剩余比例自动分配给ことね的日常可爱微剧场）：</div>
+          <div class="row"><label for="aw-idle">待机权重 (%)</label><input type="number" id="aw-idle" min="0" max="100" step="1" /></div>
+          <div class="row"><label for="aw-turn">转身权重 (%)</label><input type="number" id="aw-turn" min="0" max="100" step="1" /></div>
+          <div class="row"><label for="aw-move">散步权重 (%)</label><input type="number" id="aw-move" min="0" max="100" step="1" /></div>
+          <div id="aw-other-preview" class="hint">剩余日常可爱动作权重：16%</div>
+        </div>
+      </details>
+    </section>
+
+    <!-- Tab 2: 对话与人设 -->
+    <section id="tab-ai" class="panel">
+      <div class="card gk-dossier-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">AI DIALOGUE SERVICE // OPENAI COMPATIBLE</div>
+          <div class="card-title-row">
+            <h2>AI 对话服务（OpenAI 兼容接口）</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
+          </div>
+        </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-enabled" /> 启用 AI 对话功能</label>
+        </div>
+        <div class="row"><label for="ai-base-url">Base URL</label><input type="text" id="ai-base-url" placeholder="https://api.deepseek.com/v1" /></div>
+        <div class="row">
+          <label class="label-with-icon" for="ai-api-key">
+            <img class="key-icon" src="./assets/gakumas/fktn-key.webp" alt="" aria-hidden="true" />
+            <span>API Key</span>
+          </label>
+          <input type="password" id="ai-api-key" placeholder="sk-..." />
+        </div>
+        <div class="row"><label for="ai-chat-model">对话模型</label><input type="text" id="ai-chat-model" placeholder="deepseek-chat" /></div>
+        <div class="row"><label for="ai-whisper-model">碎碎念模型（可选）</label><input type="text" id="ai-whisper-model" placeholder="留空则复用对话模型" /></div>
+        <div class="row"><label for="ai-rounds">记忆轮数 (0=不带历史)</label><input type="number" id="ai-rounds" min="0" max="30" /></div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-chat-img" /> 对话允许配表情包</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-chat-anim" /> 对话自动触发动作</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-whisper-img" /> 碎碎念允许配表情包</label>
+        </div>
+        <div class="inline">
+          <button id="test-ai-btn" type="button" class="gk-btn-secondary">测试 AI 连通</button>
+          <span id="test-ai-result" class="hint"></span>
+        </div>
+      </div>
+
+      <div class="card gk-dossier-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">KOTONE PERSONA // DAILY RHYTHM</div>
+          <div class="card-title-row">
+            <h2>ことね人设与陪伴日程</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
+          </div>
+        </div>
+        <div class="row">
+          <label for="ai-birthday">制作人生日 (MM-DD)</label>
+          <input type="text" id="ai-birthday" placeholder="例如 08-15（当天触发ことね专属生日祝福♪）" />
+        </div>
+        <div class="row top">
+          <label for="ai-persona">角色人设 Prompt</label>
+          <div class="persona-field">
+            <textarea id="ai-persona"></textarea>
+            <div class="persona-actions">
+              <span class="hint">已内置最新时间线ことね精炼角色卡（不含具体剧情事件与其他角色名）；你自定义的内容不会被自动覆盖。</span>
+              <button id="reset-persona-btn" type="button" class="gk-btn-secondary">恢复默认人设</button>
+            </div>
+          </div>
+        </div>
+        <div class="row">
+          <label for="ev-whisper">自动碎碎念间隔 (秒)</label>
+          <input type="number" id="ev-whisper" min="30" max="7200" step="30" />
+        </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-sleep-talk" /> 睡觉时偶尔说轻声梦话（本地离线，不消耗 AI 额度）</label>
+        </div>
+        <div class="row">
+          <label for="ev-sleeptalk">睡梦话间隔 (秒)</label>
+          <input type="number" id="ev-sleeptalk" min="60" max="7200" step="60" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 语音与音效 -->
+    <section id="tab-voice" class="panel">
+      <div class="card gk-dossier-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">VOICE &amp; OFFLINE VOICE-PACK</div>
+          <div class="card-title-row">
+            <h2>语音播报 &amp; 离线原声包</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
+          </div>
+        </div>
+        <div class="info-callout">
+          ♪ 已内置 <strong>ことね离线原声包</strong>：日常问候、摸头、撒娇、睡醒与微剧场台词均可 0ms 瞬时播放，无需联网也无需本地 GPU！
+        </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="v-enabled" /> 启用语音播报</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="v-bilingual" /> 中字日配（气泡中文 · 语音ことね日语）</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="v-quote-voice" /> 点击/摸头互动朗读原声</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="v-precache" /> 本地 Irodori 在线时后台预缓存台词</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="v-whisper" /> 自动碎碎念朗读</label>
+        </div>
+        <div class="row">
+          <label for="v-provider">动态合成引擎</label>
+          <select id="v-provider">
+            <option value="irodori">Irodori-TTS 本地藤田ことね原声（推荐 · 支持 12 种情绪）</option>
+            <option value="edge">Microsoft Edge-TTS（免部署在线双语音色）</option>
+            <option value="sapi">Windows 本地 SAPI（仅离线保底）</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="v-offline-mode">本地引擎离线策略</label>
+          <select id="v-offline-mode">
+            <option value="bundled-only">仅播内置离线原声包（推荐，杜绝割裂音色）</option>
+            <option value="edge">动态台词自动回退至在线 Edge-TTS</option>
+            <option value="silent">离线时静默仅弹文字气泡</option>
+          </select>
+        </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="v-allow-sapi" /> 允许在 Edge-TTS 断网时回退至 Windows 机械 SAPI（默认关闭）</label>
+        </div>
+        <div class="row">
+          <label for="v-volume">语音音量</label>
+          <div class="range-wrap">
+            <input type="range" class="gk-range" id="v-volume" min="0" max="1" step="0.05" />
+            <span id="v-volume-val" class="range-val">85%</span>
+          </div>
+        </div>
+        <div class="row">
+          <label for="v-sfx-volume">交互音效音量 (SFX)</label>
+          <div class="range-wrap">
+            <input type="range" class="gk-range" id="v-sfx-volume" min="0" max="1" step="0.05" />
+            <span id="v-sfx-volume-val" class="range-val">70%</span>
+          </div>
+        </div>
+        <div id="edge-settings-group">
           <div class="row">
-            <label>余额服务商</label>
-            <select id="bal-provider">
-              <option value="deepseek">DeepSeek 官方 API</option>
-              <option value="custom">自定义 JSON 接口</option>
-              <option value="none">关闭自动余额查询</option>
-            </select>
+            <label for="v-name">Edge 日语配语音色</label>
+            <select id="v-name"></select>
           </div>
-          <div class="row"><label>余额专用 Key（留空用上方 Key）</label><input id="bal-key" type="password" /></div>
-          <div class="row"><label>自定义余额 URL</label><input id="bal-url" type="text" placeholder="https://.../balance" /></div>
-          <div class="inline-actions">
-            <button id="test-bal-btn" class="btn" type="button">立即查询余额并演一次</button>
-            <span class="hint" id="test-bal-result"></span>
+          <div class="row" style="margin-top:8px;">
+            <label for="v-zh-name">Edge 中文配语音色</label>
+            <select id="v-zh-name"></select>
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <label for="v-rate">Edge 语速 (如 +8% / -5%)</label>
+            <input type="text" id="v-rate" placeholder="+0%" />
           </div>
         </div>
-      </section>
+        <div class="inline" style="margin-top:4px;">
+          <button id="test-voice-btn" type="button" class="gk-btn-primary">
+            <span class="gk-btn-inner">▶ 试听ことね语音</span>
+          </button>
+          <span id="test-voice-result" class="hint"></span>
+        </div>
+      </div>
 
-      <!-- Tab 4: Voice & Weather -->
-      <section class="panel" id="tab-voice">
-        <div class="card">
-          <h3>语音播报（默认优先 Irodori-TTS v5 本地角色语音，气泡等待播完再收）</h3>
-          <label class="check-item"><input id="v-enabled" type="checkbox" /> 开启对话回复与手动碎碎念语音播报</label>
-          <div class="row">
-            <label>语音合成引擎</label>
-            <select id="v-provider">
-              <option value="irodori">Irodori-TTS 本地模型 (藤田ことね)</option>
-              <option value="edge">Edge-TTS 在线</option>
-              <option value="sapi">Windows 离线 SAPI</option>
-            </select>
-          </div>
-
-          <div id="v-irodori-group" class="sub-group">
-            <div class="check-stack">
-              <label class="check-item"><input id="v-irodori-autostart" type="checkbox" /> 启动桌宠时自动启动本地 Irodori-TTS 服务</label>
-              <label class="check-item"><input id="v-bilingual" type="checkbox" /> 中字日配双轨（中文气泡 + 日语原声配音）</label>
-              <label class="check-item"><input id="v-precache" type="checkbox" /> 启动就绪后后台预缓存高频互动语音（0ms 秒响）</label>
-              <label class="check-item"><input id="v-quote-voice" type="checkbox" /> 日常点击 / 玩具 / 欢迎互动开口播报</label>
-            </div>
-            <div class="row"><label>Irodori 服务地址</label><input id="v-irodori-url" type="text" placeholder="http://127.0.0.1:5000" /></div>
-            <div class="row">
-              <label>角色模型名 (model_name)</label>
-              <div>
-                <input id="v-irodori-model" type="text" list="v-irodori-models-list" placeholder="fktn" />
-                <datalist id="v-irodori-models-list">
-                  <option value="fktn">fktn (藤田ことね)</option>
-                </datalist>
-              </div>
-            </div>
-            <div class="row">
-              <label>默认情感风格 (Style)</label>
-              <select id="v-irodori-style">
-                <option value="Neutral">Neutral（自然默认）</option>
-                <option value="Happy">Happy（明亮开心）</option>
-                <option value="Excited">Excited（元气兴奋）</option>
-                <option value="Angry">Angry（傲娇吐槽）</option>
-                <option value="Sad">Sad（委屈切ない）</option>
-                <option value="Warm">Warm（温柔治愈）</option>
-                <option value="Shy">Shy（害羞照れ）</option>
-                <option value="Whisper">Whisper（悄悄话/梦话）</option>
-                <option value="Surprised">Surprised（吃惊反应）</option>
-                <option value="Playful">Playful（俏皮捉弄）</option>
-                <option value="Troubled">Troubled（慌张困扰）</option>
-                <option value="Inner">Inner（内心独白/思考）</option>
-              </select>
-            </div>
-            <div class="row"><label>采样步数 (num_steps)</label><input id="v-irodori-steps" type="number" min="4" max="100" step="2" /></div>
-            <div class="row"><label>时长/语速倍率 (length)</label><input id="v-irodori-length" type="number" min="0.5" max="2.0" step="0.05" /></div>
-            <div class="row"><label>说话人 CFG 强度</label><input id="v-irodori-cfg" type="number" min="0.5" max="15" step="0.5" /></div>
-            <details class="advanced-fold">
-              <summary>高级：自定义本地 Python 与服务脚本路径（留空自动探测）</summary>
-              <div class="fold-body">
-                <div class="row"><label>Python 解释器路径</label><input id="v-irodori-python" type="text" placeholder="留空自动探测 ../Gakumas/Irodori-TTS/.venv/Scripts/python.exe" /></div>
-                <div class="row"><label>服务脚本路径</label><input id="v-irodori-script" type="text" placeholder="留空自动探测 ../Gakumas/tools/irodori_tts/server_fastapi.py" /></div>
-              </div>
-            </details>
-            <div class="inline-actions">
-              <button id="start-irodori-btn" class="btn primary" type="button">🚀 立即启动服务</button>
-              <button id="check-irodori-btn" class="btn" type="button">🔌 检测 Irodori 连接</button>
-              <span class="hint" id="irodori-health-result"></span>
-            </div>
-            <div class="irodori-status-line hint" id="irodori-manager-status">本地服务状态：查询中…</div>
-          </div>
-
-          <div id="v-edge-group" class="sub-group" hidden>
-            <div class="row"><label>Edge-TTS 音色选择</label><select id="v-name"></select></div>
-          </div>
-
-          <div id="v-sapi-group" class="sub-group" hidden>
-            <span class="hint">使用 Windows 内置 System.Speech 离线语音合成，无需联网或本地 GPU。</span>
-          </div>
-
-          <div class="row"><label>音量 (0~1，0=静音)</label><input id="v-volume" type="number" min="0" max="1" step="0.05" /></div>
-          <div class="check-grid">
-            <label class="check-item"><input id="v-whisper" type="checkbox" /> 自动碎碎念也朗读</label>
-            <label class="check-item"><input id="v-todo" type="checkbox" /> 待办提醒朗读</label>
-            <label class="check-item"><input id="v-notify" type="checkbox" /> 工作状态通知朗读</label>
-          </div>
-          <div class="inline-actions">
-            <button id="test-voice-btn" class="btn" type="button">🔊 试听当前语音设置</button>
-            <span class="hint" id="test-voice-result"></span>
+      <div class="card gk-dossier-card" id="irodori-settings-group">
+        <div class="card-head">
+          <div class="gk-eyebrow">IRODORI-TTS // LOCAL EMOTIONAL VOICE</div>
+          <div class="card-title-row">
+            <h2>本地 Irodori-TTS 情感语音服务</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
           </div>
         </div>
-
-        <div class="card">
-          <h3>天气与位置（免 Key Open-Meteo，自动作为 AI 对话环境背景）</h3>
-          <div class="row"><label>手动城市名（留空=IP 自动定位）</label><input id="env-city" type="text" placeholder="例如：上海 / 东京 / 北京" /></div>
-          <div class="inline-actions">
-            <button id="test-weather-btn" class="btn" type="button">🌤️ 立即查天气并弹气泡</button>
-            <span class="hint" id="test-weather-result"></span>
-          </div>
+        <div class="row">
+          <label for="v-irodori-url">服务地址</label>
+          <input type="text" id="v-irodori-url" placeholder="http://127.0.0.1:5000" />
         </div>
-      </section>
-
-      <!-- Tab 5: General & Appearance -->
-      <section class="panel" id="tab-general">
-        <div class="card">
-          <h3>外观、字体与全局开关</h3>
-          <div class="row">
-            <label>气泡与提示字体</label>
-            <select id="font-family">
-              <option value="clean">清爽系统无衬线（默认，中日统一）</option>
-              <option value="yahei">微软雅黑 / 苹方</option>
-              <option value="youyuan">幼圆</option>
-              <option value="kaiti">楷体</option>
-              <option value="candy">上首软糖体（装饰圆体）</option>
-              <option value="system">系统默认</option>
-            </select>
-          </div>
-          <div class="row"><label>气泡基准字号 (px)</label><input id="font-size" type="number" min="10" max="28" /></div>
-          <div class="row">
-            <label>界面与台词语言</label>
-            <select id="gen-lang">
-              <option value="zh">简体中文</option>
-              <option value="ja">日本語</option>
-            </select>
-          </div>
-          <div class="row"><label>本地 HTTP API 端口</label><input id="gen-port" type="number" min="1024" max="65535" /></div>
-          <div class="check-grid">
-            <label class="check-item"><input id="gen-follow-pet" type="checkbox" /> 气泡字号随宠物缩放</label>
-            <label class="check-item"><input id="gen-bubbles" type="checkbox" /> 显示台词气泡</label>
-            <label class="check-item"><input id="gen-sfx" type="checkbox" /> 点击与互动音效</label>
-            <label class="check-item"><input id="gen-tooltip" type="checkbox" /> 悬浮显示宠物名字</label>
-            <label class="check-item"><input id="gen-top" type="checkbox" /> 始终置顶</label>
-            <label class="check-item"><input id="gen-through" type="checkbox" /> 鼠标穿透</label>
-            <label class="check-item"><input id="gen-confine" type="checkbox" /> 锁定在当前屏幕</label>
-            <label class="check-item"><input id="gen-notif" type="checkbox" /> 失焦时弹系统通知</label>
-            <label class="check-item"><input id="gen-notif-focus" type="checkbox" /> 前台聚焦时也提醒</label>
-            <label class="check-item"><input id="gen-autostart" type="checkbox" /> 开机自启</label>
-          </div>
+        <div class="row">
+          <label for="v-irodori-model">角色模型</label>
+          <input type="text" id="v-irodori-model" list="irodori-model-list" placeholder="fktn" />
+          <datalist id="irodori-model-list"><option value="fktn">藤田ことね (fktn)</option></datalist>
         </div>
-
-        <div class="card">
-          <h3>全局快捷键与免打扰</h3>
-          <div class="hint">点击快捷键输入框后直接按下组合键（如 Ctrl+Shift+K）即可录制；按 Esc 取消，保存配置后自动生效并刷新占用状态。</div>
-          <div class="hotkey-row">
-            <label for="hk-toggleVisible">显示 / 隐藏桌宠</label>
-            <input id="hk-toggleVisible" class="hotkey-input" data-hotkey="toggleVisible" type="text" readonly placeholder="点击后按下组合键…" />
-            <button type="button" class="btn btn-sm" data-clear-hotkey="toggleVisible">清空</button>
-            <span id="hk-status-toggleVisible" class="hotkey-badge is-unset">未设置</span>
-          </div>
-          <div class="hotkey-row">
-            <label for="hk-quickChat">呼出快捷聊天</label>
-            <input id="hk-quickChat" class="hotkey-input" data-hotkey="quickChat" type="text" readonly placeholder="点击后按下组合键…" />
-            <button type="button" class="btn btn-sm" data-clear-hotkey="quickChat">清空</button>
-            <span id="hk-status-quickChat" class="hotkey-badge is-unset">未设置</span>
-          </div>
-          <div class="hotkey-row">
-            <label for="hk-toggleQuiet">切换免打扰</label>
-            <input id="hk-toggleQuiet" class="hotkey-input" data-hotkey="toggleQuiet" type="text" readonly placeholder="点击后按下组合键…" />
-            <button type="button" class="btn btn-sm" data-clear-hotkey="toggleQuiet">清空</button>
-            <span id="hk-status-toggleQuiet" class="hotkey-badge is-unset">未设置</span>
-          </div>
-          <div class="hotkey-row">
-            <label for="hk-toggleClickThrough">切换鼠标穿透</label>
-            <input id="hk-toggleClickThrough" class="hotkey-input" data-hotkey="toggleClickThrough" type="text" readonly placeholder="点击后按下组合键…" />
-            <button type="button" class="btn btn-sm" data-clear-hotkey="toggleClickThrough">清空</button>
-            <span id="hk-status-toggleClickThrough" class="hotkey-badge is-unset">未设置</span>
-          </div>
-          <div class="quiet-bar">
-            <div class="quiet-status-line" id="quiet-status-text">☀️ 当前未开启免打扰</div>
-            <div class="inline-actions">
-              <span class="hint" style="font-weight:700;color:#5C442B;">免打扰快捷控制：</span>
-              <button type="button" class="btn btn-sm quiet-btn" data-quiet-ms="0">关闭</button>
-              <button type="button" class="btn btn-sm quiet-btn" data-quiet-ms="900000">15分钟</button>
-              <button type="button" class="btn btn-sm quiet-btn" data-quiet-ms="1800000">30分钟</button>
-              <button type="button" class="btn btn-sm quiet-btn" data-quiet-ms="3600000">1小时</button>
-              <button type="button" class="btn btn-sm quiet-btn" data-quiet-ms="indefinite">一直免打扰</button>
-            </div>
-          </div>
+        <div class="row">
+          <label for="v-irodori-style">默认情绪风格</label>
+          <select id="v-irodori-style">
+            <option value="Neutral">Neutral（自然标准）</option>
+            <option value="Happy">Happy（开心元气）</option>
+            <option value="Excited">Excited（兴奋激动）</option>
+            <option value="Warm">Warm（温暖亲切）</option>
+            <option value="Playful">Playful（俏皮撒娇）</option>
+            <option value="Shy">Shy（害羞脸红）</option>
+            <option value="Surprised">Surprised（惊讶慌张）</option>
+            <option value="Troubled">Troubled（困扰着急）</option>
+            <option value="Angry">Angry（鼓腮吐槽）</option>
+            <option value="Sad">Sad（委屈失落）</option>
+            <option value="Whisper">Whisper（轻声耳语）</option>
+            <option value="Inner">Inner（认真思考）</option>
+          </select>
         </div>
-      </section>
-    </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="v-irodori-autostart" /> 随桌宠自动在后台启动本地 Irodori-TTS 服务</label>
+        </div>
+        <div class="inline">
+          <button id="start-irodori-btn" type="button" class="gk-btn-secondary">✦ 启动 Irodori 服务</button>
+          <button id="check-irodori-btn" type="button" class="gk-btn-secondary">检测服务状态</button>
+          <span id="irodori-status-pill" class="status-pill">未检测</span>
+        </div>
+        <div id="irodori-health-result" class="hint"></div>
 
-    <footer>
-      <span id="toast"></span>
-      <button id="save-btn" class="btn primary" type="button">💾 保存并立即生效</button>
-    </footer>
+        <details class="advanced-fold" style="margin-top:4px;">
+          <summary>✦ 本地模型路径与推理参数（进阶）</summary>
+          <div class="advanced-body">
+            <div class="row"><label for="v-irodori-steps">推理步数 (推荐 16)</label><input type="number" id="v-irodori-steps" min="8" max="64" step="1" /></div>
+            <div class="row"><label for="v-irodori-length">语速倍率 (0.5–2.0)</label><input type="number" id="v-irodori-length" min="0.5" max="2.0" step="0.05" /></div>
+            <div class="row"><label for="v-irodori-cfg">CFG 强度 (1.0–10.0)</label><input type="number" id="v-irodori-cfg" min="1.0" max="10.0" step="0.5" /></div>
+            <div class="row"><label for="v-irodori-python">Python 路径（可选）</label><input type="text" id="v-irodori-python" placeholder="留空自动探测系统 / Conda 环境" /></div>
+            <div class="row"><label for="v-irodori-script">Server 脚本路径（可选）</label><input type="text" id="v-irodori-script" placeholder="留空自动探测项目旁 Irodori 目录" /></div>
+          </div>
+        </details>
+      </div>
+    </section>
   </main>
+
+  <footer>
+    <span id="toast"></span>
+    <div class="inline">
+      <button id="close-btn" type="button" class="gk-btn-secondary">关闭</button>
+      <button id="save-btn" type="button" class="gk-btn-primary">
+        <span class="gk-btn-inner"><span class="btn-star">✦</span><span id="save-btn-label">保存并立即生效</span></span>
+      </button>
+    </div>
+  </footer>
 
   <script type="module" src="./settings.mjs"></script>
 </body>

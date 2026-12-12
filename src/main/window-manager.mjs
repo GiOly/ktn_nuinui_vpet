@@ -1,36 +1,41 @@
 /**
- * Per-Pet Independent Local Transparent Window Manager (exact dsh-pet desktop architecture).
+ * Streamlined 3-Window Desktop Manager for Fujita Kotone (`petWin` + `chatWin` + `settingsWin`).
  *
- * Key upgrades over full-screen overlay:
- *   1. One compact local transparent BrowserWindow per pet (avoids Windows DWM full-screen video black-screen bug)
- *   2. Multi-monitor union-of-displays geometry + DPI linearization (`setZoomFactor(scale)`)
- *   3. Cross-window multi-pet collision broker (16ms throttled `pet:flight-states` + `pet:hit` relay)
- *   4. Per-window 60ms click-through fallback pump (`hitRects`, `dragging` lease, `pet:pointer-left` tooltip guard)
- *   5. Lightweight 96x96 click-through cursor-follower Toy window (only created when activeToy !== 'none')
- *   6. Windows taskbar watchdog (3s + powerMonitor resume/unlock) + default-off topmost watchdog
+ * Key guarantees:
+ *   1. All 3 BrowserWindows enforce `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`,
+ *      plus strict `will-navigate`, `setWindowOpenHandler`, and `will-attach-webview` lockdown.
+ *   2. Multi-monitor union-of-displays geometry + L-shaped display projection + normalized persistence
+ *      (`{ displayId, normX, normY }`) + Windows DPI linearization (`setZoomFactor`).
+ *   3. Change-short-circuited cursor hit-test pump (120ms off-body release, 4px auto-hide taskbar
+ *      click-through strip, 60Hz drag cursor fallback).
+ *   4. Split `isSuspended` + `isLocked` power lifecycle, fullscreen/meeting auto-quiet topmost avoidance
+ *      (`DEFAULT_TOPMOST_LEVEL = 'floating'`), and paused-when-idle taskbar watchdog.
  */
 
 import { BrowserWindow, Menu, nativeImage, powerMonitor, screen } from 'electron';
 import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BASE_PET_SIZE } from '../core/constants.mjs';
 import { hitsInteractiveRegion } from '../core/hit-test.mjs';
 import {
   buildDesktopGeometry,
-  clampHullPosition,
-  clampLocalPosition,
-  defaultPetPosition
+  defaultPetPosition,
+  isInBottomTaskbarStrip,
+  projectPetBoundsToDisplay,
+  restorePetPosition,
+  serializePetPosition as serializePetPositionForGeo
 } from './display-geometry.mjs';
 import {
+  DEFAULT_TOPMOST_LEVEL,
   TASKBAR_WATCHDOG_TICK_MS,
   TOPMOST_WATCHDOG_ENABLED,
   keepOffTaskbar
 } from './topmost-watchdog.mjs';
 import { buildPetMenuTemplate } from './tray.mjs';
 
+const MAIN_PET_ID = 'main';
 const preloadPath = fileURLToPath(new URL('./preload.cjs', import.meta.url));
 const rendererHtmlPath = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
-const toyHtmlPath = fileURLToPath(new URL('../renderer/toy.html', import.meta.url));
 const chatHtmlPath = fileURLToPath(new URL('../renderer/chat.html', import.meta.url));
 const settingsHtmlPath = fileURLToPath(new URL('../renderer/settings.html', import.meta.url));
 const iconIcoPath = fileURLToPath(new URL('../renderer/assets/icon.ico', import.meta.url));
@@ -63,12 +68,28 @@ function resolveWindowIcon() {
   return undefined;
 }
 
+function hardenWebContents(wc, allowedHtmlPath = null) {
+  if (!wc || wc.isDestroyed()) return;
+  const allowedBaseUrl = allowedHtmlPath ? pathToFileURL(allowedHtmlPath).href.toLowerCase() : null;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (event, url) => {
+    const base = typeof url === 'string' ? url.split(/[?#]/)[0].toLowerCase() : '';
+    if (allowedBaseUrl && base === allowedBaseUrl) return;
+    event.preventDefault();
+  });
+  wc.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+}
+
 const IDLE_POLL_MS = 60;
 const ACTIVE_POLL_MS = 16;
-const OFF_BODY_RELEASE_MS = 400;
+const OFF_BODY_RELEASE_MS = 120;
+const BOTTOM_TASKBAR_STRIP_CSS_PX = 4;
 const SCALE_VERIFY_BOOT_DELAY_MS = 1500;
 const SCALE_VERIFY_EVENT_DELAY_MS = 1000;
-const TOY_LOGICAL_SIZE = 128;
+const CHAT_LOGICAL = Object.freeze({ width: 460, height: 620, minWidth: 360, minHeight: 420 });
+const SETTINGS_LOGICAL = Object.freeze({ width: 780, height: 620, minWidth: 640, minHeight: 500 });
 
 export function petWindowMargins(size = BASE_PET_SIZE) {
   const s = Math.max(96, Number(size) || BASE_PET_SIZE);
@@ -83,7 +104,6 @@ export function petWindowMargins(size = BASE_PET_SIZE) {
 export function createWindowManager({
   configStore,
   getSkin,
-  listSkins,
   getRuntimeState,
   getQuietState,
   menuHandlers,
@@ -91,51 +111,51 @@ export function createWindowManager({
   onPowerPauseChange,
   onSettingsClosed
 }) {
-  const petWindows = new Map(); // petId -> BrowserWindow
-  const winMeta = new Map(); // win.id -> { petId, bounds, hitRects, dragging, busyUi, edgePeekSide, edgeProximityNear, focusable, focusLock, lastFocusedAt, ignoring, inBody, lastReqKey }
-  const petStates = new Map(); // petId -> { x, y, vx, vy, size } (CSS hull coords for collision broker)
-  let flightStateTimer = null;
-
-  let toyWin = null;
-  let toyReady = false;
-  let activeToyKind = 'none';
-  let prevToyCursor = null;
-  let lastToyVx = 0;
+  let petWin = null;
+  let petMeta = null;
 
   let chatWin = null;
   let chatReady = false;
   let pendingAttachImage = null;
-  let pendingPetId = null;
 
   let settingsWin = null;
   let visible = true;
-  let powerSuspended = false;
+  let isSuspended = false;
+  let isLocked = false;
+  let autoQuietSuppressed = false;
+  let lastBroadcastPaused = false;
+  let destroying = false;
+
   let pollTimer = null;
   let pollIntervalMs = IDLE_POLL_MS;
-  let lastCursorKey = '';
   let displayDebounce = null;
   let scaleVerifyTimer = null;
   let scaleVerifyInFlight = false;
   let desktopGeo = null;
+  let lastAppliedScale = 0;
 
-  function defaultPetId() {
-    return configStore.get().pets?.[0]?.id || 'main';
+  function hasLivePetWin() {
+    return Boolean(petWin && !petWin.isDestroyed());
   }
 
   function getScale() {
     return dpi?.petScale?.() || 1;
   }
 
+  function isPowerPaused() {
+    return isSuspended || isLocked;
+  }
+
   function isPaused() {
-    return !visible || powerSuspended;
+    return !visible || isPowerPaused();
   }
 
   function broadcastPowerPause(paused, reason) {
-    const payload = { paused: Boolean(paused), reason: String(reason || '') };
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) {
-        try { win.webContents.send('pet:power-pause', payload); } catch { /* ignore */ }
-      }
+    const nextPaused = Boolean(paused);
+    lastBroadcastPaused = nextPaused;
+    const payload = { paused: nextPaused, reason: String(reason || '') };
+    if (hasLivePetWin()) {
+      try { petWin.webContents.send('pet:power-pause', payload); } catch { /* ignore */ }
     }
     try {
       onPowerPauseChange?.(payload);
@@ -156,28 +176,45 @@ export function createWindowManager({
   }
 
   function topmostLevel() {
-    return process.platform === 'darwin' ? 'floating' : 'screen-saver';
+    return DEFAULT_TOPMOST_LEVEL;
+  }
+
+  function shouldAllowTopmost() {
+    return Boolean(configStore.get().alwaysOnTop !== false && visible && !isPowerPaused() && !autoQuietSuppressed);
   }
 
   function applyAlwaysOnTop(win, enabled) {
     if (!win || win.isDestroyed()) return;
-    if (enabled) win.setAlwaysOnTop(true, topmostLevel());
-    else win.setAlwaysOnTop(false);
+    try {
+      if (enabled && !autoQuietSuppressed) {
+        win.setAlwaysOnTop(true, topmostLevel());
+      } else {
+        win.setAlwaysOnTop(false);
+      }
+    } catch {
+      // Window may be mid-teardown
+    }
   }
 
   let topmostTimer = null;
 
   function enforceTopmostAll() {
-    if (!configStore.get().alwaysOnTop) return;
-    const level = topmostLevel();
-    for (const win of petWindows.values()) {
-      if (win && !win.isDestroyed() && win.isVisible()) {
-        try { win.setAlwaysOnTop(true, level); } catch { /* ignore */ }
-      }
+    if (!shouldAllowTopmost()) return;
+    if (hasLivePetWin() && petWin.isVisible()) {
+      try { petWin.setAlwaysOnTop(true, topmostLevel()); } catch { /* ignore */ }
     }
-    if (toyWin && !toyWin.isDestroyed() && toyWin.isVisible()) {
-      try { toyWin.setAlwaysOnTop(true, level); } catch { /* ignore */ }
+  }
+
+  function setAutoQuietSuppressed(suppressed) {
+    const next = Boolean(suppressed);
+    if (autoQuietSuppressed === next) return autoQuietSuppressed;
+    autoQuietSuppressed = next;
+
+    if (hasLivePetWin()) {
+      const cfg = configStore.get();
+      applyAlwaysOnTop(petWin, !next && cfg.alwaysOnTop !== false);
     }
+    return autoQuietSuppressed;
   }
 
   const topmostWatchdog = {
@@ -196,506 +233,358 @@ export function createWindowManager({
     enforce: enforceTopmostAll
   };
 
-  let multiTaskbarTimer = null;
+  let taskbarTimer = null;
 
-  function startMultiTaskbarWatchdog() {
-    if (process.platform !== 'win32' || multiTaskbarTimer) return;
-    multiTaskbarTimer = setInterval(() => {
-      for (const w of petWindows.values()) {
-        if (!w.isDestroyed()) {
-          try { w.setSkipTaskbar(true); } catch { /* ignore */ }
-        }
-      }
-      if (toyWin && !toyWin.isDestroyed()) {
-        try { toyWin.setSkipTaskbar(true); } catch { /* ignore */ }
-      }
+  function startTaskbarWatchdog() {
+    if (process.platform !== 'win32' || taskbarTimer || isPaused()) return;
+    taskbarTimer = setInterval(() => {
+      if (isPaused() || !hasLivePetWin()) return;
+      // Never mutate Win32 taskbar/window state mid-drag (avoids spurious WM_CAPTURECHANGED)
+      if (petMeta?.dragging) return;
+      try { petWin.setSkipTaskbar(true); } catch { /* ignore */ }
     }, TASKBAR_WATCHDOG_TICK_MS);
-    multiTaskbarTimer.unref?.();
+    taskbarTimer.unref?.();
   }
 
-  function stopMultiTaskbarWatchdog() {
-    if (multiTaskbarTimer) {
-      clearInterval(multiTaskbarTimer);
-      multiTaskbarTimer = null;
+  function stopTaskbarWatchdog() {
+    if (taskbarTimer) {
+      clearInterval(taskbarTimer);
+      taskbarTimer = null;
     }
   }
 
-  function setWindowIgnore(win, ignore) {
+  function setWindowIgnore(win, ignore, { force = false } = {}) {
     if (!win || win.isDestroyed()) return;
-    const meta = winMeta.get(win.id);
-    if (meta && meta.ignoring === ignore) return;
-    if (meta) meta.ignoring = ignore;
-    win.setIgnoreMouseEvents(ignore, { forward: true });
-  }
-
-  function broadcastFlightStates() {
-    if (flightStateTimer) {
-      clearTimeout(flightStateTimer);
-      flightStateTimer = null;
-    }
-    if (petWindows.size < 2) return;
-    const snapshot = {};
-    for (const [pid, st] of petStates.entries()) {
-      snapshot[pid] = { x: st.x, y: st.y, vx: st.vx, vy: st.vy, size: st.size };
-    }
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) win.webContents.send('pet:flight-states', snapshot);
+    if (!force && petMeta && petMeta.ignoring === ignore) return;
+    if (petMeta) petMeta.ignoring = ignore;
+    try {
+      win.setIgnoreMouseEvents(ignore, { forward: true });
+    } catch {
+      // Ignore transient errors during teardown
     }
   }
 
-  function scheduleFlightBroadcast() {
-    if (petWindows.size < 2 || flightStateTimer) return;
-    flightStateTimer = setTimeout(broadcastFlightStates, 16);
-    flightStateTimer.unref?.();
-  }
-
-  function updatePetBounds({ petId, winX, winY, winW, winH, bodyX, bodyY, size, vx = 0, vy = 0 }) {
-    const win = petWindows.get(petId);
-    if (!win || win.isDestroyed()) return;
-    const meta = winMeta.get(win.id);
+  function updatePetBounds({ winX, winY, winW, winH, bodyX, bodyY, size }) {
+    if (!hasLivePetWin()) return;
     let rx = Math.round(winX);
     let ry = Math.round(winY);
     const rw = Math.max(64, Math.round(winW));
     const rh = Math.max(64, Math.round(winH));
-    let clampedBodyX = bodyX;
-    let clampedBodyY = bodyY;
 
-    // Safe bounds clamping: allow sliding up to ~55% of pet width off outer left/right workArea edges
-    // for VPet edge_peek while guaranteeing at least 56px remains on-screen vertically and horizontally.
+    // Project onto the containing or nearest real display workArea (eliminates L-shaped multi-monitor dead zones)
     if (Number.isFinite(bodyX) && Number.isFinite(bodyY) && Number.isFinite(size) && size > 0) {
       const geo = getDesktopGeometry();
       const s = getScale();
       const areas = geo?.areas;
       if (Array.isArray(areas) && areas.length > 0 && s > 0) {
-        const MIN_ONSCREEN_PX = 56;
-        const minAreaX = Math.min(...areas.map((a) => a.x));
-        const maxAreaRight = Math.max(...areas.map((a) => a.x + a.width));
-        const minAreaY = Math.min(...areas.map((a) => a.y));
-        const maxAreaBottom = Math.max(...areas.map((a) => a.y + a.height));
-
-        const maxOffscreenX = Math.max(0, Math.min(size * 0.58, size - MIN_ONSCREEN_PX));
-        const minBodyX = minAreaX - maxOffscreenX;
-        const maxBodyX = maxAreaRight - size + maxOffscreenX;
-        const minBodyY = minAreaY - Math.max(0, size - MIN_ONSCREEN_PX);
-        const maxBodyY = maxAreaBottom - Math.min(size, MIN_ONSCREEN_PX);
-
-        clampedBodyX = Math.max(minBodyX, Math.min(maxBodyX, bodyX));
-        clampedBodyY = Math.max(minBodyY, Math.min(maxBodyY, bodyY));
-        if (clampedBodyX !== bodyX) {
-          rx = Math.round(winX + (clampedBodyX - bodyX) * s);
+        const projected = projectPetBoundsToDisplay(bodyX, bodyY, size, areas);
+        if (projected.x !== bodyX) {
+          rx = Math.round(winX + (projected.x - bodyX) * s);
         }
-        if (clampedBodyY !== bodyY) {
-          ry = Math.round(winY + (clampedBodyY - bodyY) * s);
+        if (projected.y !== bodyY) {
+          ry = Math.round(winY + (projected.y - bodyY) * s);
         }
       }
     }
 
     const reqKey = `${rx},${ry},${rw},${rh}`;
-
-    if (!meta || meta.lastReqKey !== reqKey) {
-      const sizeChanged = Boolean(meta?.bounds && (meta.bounds.width !== rw || meta.bounds.height !== rh));
-      if (meta) {
-        meta.lastReqKey = reqKey;
-        meta.bounds = { x: rx, y: ry, width: rw, height: rh };
+    if (!petMeta || petMeta.lastReqKey !== reqKey) {
+      const sizeChanged = Boolean(petMeta?.bounds && (petMeta.bounds.width !== rw || petMeta.bounds.height !== rh));
+      if (petMeta) {
+        petMeta.lastReqKey = reqKey;
+        petMeta.bounds = { x: rx, y: ry, width: rw, height: rh };
+        petMeta.lastHitCheckKey = '';
       }
       try {
-        if (sizeChanged) win.setResizable(true);
-        win.setContentBounds({ x: rx, y: ry, width: rw, height: rh }, false);
-        if (sizeChanged) win.setResizable(false);
+        if (sizeChanged) petWin.setResizable(true);
+        petWin.setContentBounds({ x: rx, y: ry, width: rw, height: rh }, false);
+        if (sizeChanged) petWin.setResizable(false);
       } catch {
         // Ignore transient move errors during teardown
-      }
-    }
-
-    if (Number.isFinite(clampedBodyX) && Number.isFinite(clampedBodyY) && Number.isFinite(size)) {
-      const nextVx = Number(vx) || 0;
-      const nextVy = Number(vy) || 0;
-      const prev = petStates.get(petId);
-      const changed =
-        !prev ||
-        prev.x !== clampedBodyX ||
-        prev.y !== clampedBodyY ||
-        prev.vx !== nextVx ||
-        prev.vy !== nextVy ||
-        prev.size !== size;
-      if (changed) {
-        petStates.set(petId, { x: clampedBodyX, y: clampedBodyY, vx: nextVx, vy: nextVy, size });
-        scheduleFlightBroadcast();
       }
     }
   }
 
   function setInteractiveFromRenderer(payload) {
-    if (!payload) return;
-    const petId = payload.petId || defaultPetId();
+    if (!payload || !hasLivePetWin() || !petMeta) return;
     const interactive = Boolean(payload.interactive);
-    const win = petWindows.get(petId);
-    if (!win || win.isDestroyed()) return;
-    const meta = winMeta.get(win.id);
-    if (!meta) return;
     const cfg = configStore.get();
-    if (cfg.clickThrough && !meta.busyUi) {
-      setWindowIgnore(win, true);
+    if (cfg.clickThrough && !petMeta.busyUi) {
+      setWindowIgnore(petWin, true);
       return;
     }
-    if (meta.dragging) {
-      setWindowIgnore(win, false);
+    if (petMeta.dragging) {
+      setWindowIgnore(petWin, false);
       return;
     }
-    setWindowIgnore(win, !interactive);
-    meta.inBody = interactive;
-    meta.lastInteractiveAt = interactive ? Date.now() : 0;
+    setWindowIgnore(petWin, !interactive);
+    petMeta.inBody = interactive;
+    petMeta.lastInteractiveAt = interactive ? Date.now() : 0;
+    petMeta.lastHitCheckKey = '';
   }
 
   function setHitRegions(payload) {
-    if (!payload) return;
-    const petId = Array.isArray(payload) ? defaultPetId() : (payload.petId || defaultPetId());
+    if (!payload || !hasLivePetWin() || !petMeta) return;
     const rects = Array.isArray(payload) ? payload : (Array.isArray(payload.rects) ? payload.rects : []);
     const dragging = Array.isArray(payload) ? false : Boolean(payload.dragging);
     const busyUi = Array.isArray(payload) ? false : Boolean(payload.busyUi);
     const rawEdgePeekSide = Array.isArray(payload) ? null : payload.edgePeekSide;
     const edgePeekSide = rawEdgePeekSide === 'left' || rawEdgePeekSide === 'right' ? rawEdgePeekSide : null;
-    const win = petWindows.get(petId);
-    if (!win || win.isDestroyed()) return;
-    const meta = winMeta.get(win.id);
-    if (!meta) return;
-    meta.hitRects = rects;
-    meta.dragging = dragging;
-    meta.busyUi = busyUi;
-    const prevEdgePeekSide = meta.edgePeekSide || null;
-    meta.edgePeekSide = edgePeekSide;
-    if (!meta.edgePeekSide) {
-      meta.edgeProximityNear = false;
-      meta.edgeProximityArmed = false;
-    } else if (prevEdgePeekSide !== meta.edgePeekSide) {
-      // Freshly tucked onto screen edge: require cursor to move away once before triggering proximity wave,
-      // so dropping Kotone at the edge lets her settle & cling calmly instead of popping right back out!
-      meta.edgeProximityNear = false;
-      meta.edgeProximityArmed = false;
+
+    petMeta.hitRects = rects;
+    petMeta.hitRectsVersion = (petMeta.hitRectsVersion || 0) + 1;
+    petMeta.dragging = dragging;
+    petMeta.busyUi = busyUi;
+    petMeta.lastHitCheckKey = '';
+    const prevEdgePeekSide = petMeta.edgePeekSide || null;
+    petMeta.edgePeekSide = edgePeekSide;
+    if (!petMeta.edgePeekSide) {
+      petMeta.edgeProximityNear = false;
+      petMeta.edgeProximityArmed = false;
+    } else if (prevEdgePeekSide !== petMeta.edgePeekSide) {
+      petMeta.edgeProximityNear = false;
+      petMeta.edgeProximityArmed = false;
     }
-    if (dragging) setWindowIgnore(win, false);
+    if (dragging) setWindowIgnore(petWin, false);
   }
 
-  function updateHitRegions(petId, { rects = [], dragging = false, busyUi = false, edgePeekSide = null } = {}) {
-    setHitRegions({ petId, rects, dragging, busyUi, edgePeekSide });
+  function updateHitRegions(_petId, { rects = [], dragging = false, busyUi = false, edgePeekSide = null } = {}) {
+    setHitRegions({ rects, dragging, busyUi, edgePeekSide });
   }
 
-  function relayCollision({ targetPetId, sourcePetId, vx, vy, dx, dy, impactSpeed }) {
-    const win = petWindows.get(targetPetId);
-    if (!win || win.isDestroyed()) return;
-    win.webContents.send('pet:hit', { sourcePetId, vx, vy, dx, dy, impactSpeed });
-  }
-
-  function setPetFocusable(petId = defaultPetId(), focusable = false, { focus = false, keepFocusable } = {}) {
-    const targetId = petId || defaultPetId();
-    const win = petWindows.get(targetId) || petWindows.get(defaultPetId()) || petWindows.values().next().value;
-    if (!win || win.isDestroyed()) return false;
-    const meta = winMeta.get(win.id);
-
-    if (meta) {
+  function setPetFocusable(_petId = MAIN_PET_ID, focusable = false, { focus = false, keepFocusable } = {}) {
+    if (!hasLivePetWin()) return false;
+    if (petMeta) {
       if (typeof keepFocusable === 'boolean') {
-        meta.focusLock = keepFocusable;
+        petMeta.focusLock = keepFocusable;
       } else if (!focusable) {
-        // Explicitly turning focusable off releases any lingering focusLock
-        meta.focusLock = false;
+        petMeta.focusLock = false;
       }
     }
 
-    const nextFocusable = Boolean(focusable) || Boolean(meta?.focusLock);
-    if (!meta || meta.focusable !== nextFocusable) {
+    const nextFocusable = Boolean(focusable) || Boolean(petMeta?.focusLock);
+    if (!petMeta || petMeta.focusable !== nextFocusable) {
       try {
-        win.setFocusable(nextFocusable);
+        petWin.setFocusable(nextFocusable);
       } catch {
         // Ignore transient focusable errors on unsupported platforms
       }
-      if (meta) meta.focusable = nextFocusable;
+      if (petMeta) petMeta.focusable = nextFocusable;
     }
 
     if (nextFocusable && focus) {
       const now = Date.now();
-      const alreadyFocused = win.isFocused();
-      const recentlyFocused = Boolean(meta && (now - (meta.lastFocusedAt || 0) < 120));
+      const alreadyFocused = petWin.isFocused();
+      const recentlyFocused = Boolean(petMeta && (now - (petMeta.lastFocusedAt || 0) < 120));
       if (!alreadyFocused || !recentlyFocused) {
         try {
-          if (!alreadyFocused) win.focus();
-          win.webContents.focus();
+          if (!alreadyFocused) petWin.focus();
+          petWin.webContents.focus();
         } catch {
           // Ignore focus errors during teardown
         }
-        if (meta) meta.lastFocusedAt = now;
+        if (petMeta) petMeta.lastFocusedAt = now;
       }
     }
     return nextFocusable;
   }
 
-  function requestKeyboardFocus(petId = defaultPetId()) {
+  function requestKeyboardFocus(petId = MAIN_PET_ID) {
     return setPetFocusable(petId, true, { focus: true });
   }
 
+  function broadcastToWindows(channel, payload, { includeSettings = true, includeChat = true, includePet = true } = {}) {
+    if (includePet && hasLivePetWin()) {
+      try { petWin.webContents.send(channel, payload); } catch { /* ignore */ }
+    }
+    if (includeChat && chatWin && !chatWin.isDestroyed()) {
+      try { chatWin.webContents.send(channel, payload); } catch { /* ignore */ }
+    }
+    if (includeSettings && settingsWin && !settingsWin.isDestroyed()) {
+      try { settingsWin.webContents.send(channel, payload); } catch { /* ignore */ }
+    }
+  }
+
   function broadcastAudioStop(exceptChannelId = null) {
-    const payload = { exceptChannelId: exceptChannelId ?? null };
-    for (const win of petWindows.values()) {
-      if (win && !win.isDestroyed()) {
-        try { win.webContents.send('audio:stop', payload); } catch { /* ignore */ }
-      }
-    }
-    if (chatWin && !chatWin.isDestroyed()) {
-      try { chatWin.webContents.send('audio:stop', payload); } catch { /* ignore */ }
-    }
-    if (settingsWin && !settingsWin.isDestroyed()) {
-      try { settingsWin.webContents.send('audio:stop', payload); } catch { /* ignore */ }
-    }
+    broadcastToWindows('audio:stop', { exceptChannelId: exceptChannelId ?? null });
   }
 
   function broadcastQuietState(quietState) {
     if (!quietState) return;
-    for (const win of petWindows.values()) {
-      if (win && !win.isDestroyed()) {
-        try { win.webContents.send('quiet:state', quietState); } catch { /* ignore */ }
-      }
-    }
-    if (chatWin && !chatWin.isDestroyed()) {
-      try { chatWin.webContents.send('quiet:state', quietState); } catch { /* ignore */ }
-    }
-    if (settingsWin && !settingsWin.isDestroyed()) {
-      try { settingsWin.webContents.send('quiet:state', quietState); } catch { /* ignore */ }
-    }
+    broadcastToWindows('quiet:state', quietState);
   }
 
-  function ensureToyWindow() {
-    if (toyWin && !toyWin.isDestroyed()) return toyWin;
-    const cursor = screen.getCursorScreenPoint();
-    const scale = getScale();
-    const toySize = Math.round(TOY_LOGICAL_SIZE * scale);
-    const halfToy = toySize / 2;
-    const appIcon = resolveWindowIcon();
-    toyReady = false;
-    toyWin = new BrowserWindow({
-      x: Math.round(cursor.x - halfToy),
-      y: Math.round(cursor.y - halfToy),
-      width: toySize,
-      height: toySize,
-      ...(appIcon ? { icon: appIcon } : {}),
-      transparent: true,
-      frame: false,
-      hasShadow: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      focusable: false,
-      show: false,
-      backgroundColor: '#00000000',
-      webPreferences: {
-        preload: preloadPath,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false,
-        backgroundThrottling: false
-      }
-    });
-    const targetToy = toyWin;
-    applyAlwaysOnTop(targetToy, true);
-    targetToy.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
-    targetToy.setIgnoreMouseEvents(true);
-    targetToy.webContents.on('did-finish-load', () => {
-      if (targetToy.isDestroyed() || toyWin !== targetToy) return;
-      toyReady = true;
-      targetToy.webContents.setZoomFactor(getScale());
-      keepOffTaskbar(targetToy);
-      if (activeToyKind !== 'none' && !isPaused()) {
-        targetToy.webContents.send('toy:state', { kind: activeToyKind, vx: lastToyVx });
-        if (!targetToy.isVisible()) targetToy.showInactive();
-      }
-    });
-    targetToy.on('closed', () => {
-      if (toyWin === targetToy) {
-        toyWin = null;
-        toyReady = false;
-      }
-    });
-    targetToy.loadFile(toyHtmlPath);
-    return targetToy;
+  function broadcastPresenceMode(payload) {
+    if (!payload) return;
+    broadcastToWindows('quiet:presence-mode', payload);
   }
 
-  function setActiveToy(kind) {
-    activeToyKind = ['coin', 'glowstick'].includes(kind) ? kind : 'none';
-    prevToyCursor = null;
-    lastCursorKey = '';
-    lastToyVx = 0;
-    if (activeToyKind === 'none') {
-      if (toyWin && !toyWin.isDestroyed()) {
-        if (toyReady) {
-          try { toyWin.webContents.send('toy:state', { kind: 'none', vx: 0 }); } catch { /* ignore */ }
-        }
-        toyWin.hide();
-      }
-      if (pollIntervalMs !== IDLE_POLL_MS && !isPaused()) restartCursorPoll(IDLE_POLL_MS);
-    } else {
-      const tw = ensureToyWindow();
-      if (tw && !tw.isDestroyed() && toyReady) {
-        tw.webContents.send('toy:state', { kind: activeToyKind, vx: 0 });
-        if (!tw.isVisible() && !isPaused()) tw.showInactive();
-      }
-      if (pollIntervalMs !== ACTIVE_POLL_MS && !isPaused()) restartCursorPoll(ACTIVE_POLL_MS);
-    }
+  function broadcastChatHistoryUpdated(payload) {
+    broadcastToWindows('chat:history-updated', payload || {}, { includeSettings: false });
+  }
+
+  function sendChatStreamChunk(payload) {
+    broadcastToWindows('chat:stream-chunk', payload || {}, { includeSettings: false });
   }
 
   function pollCursorAndHitTest() {
-    if (isPaused() || petWindows.size === 0) return;
+    if (isPaused() || !hasLivePetWin() || !petWin.isVisible() || !petMeta) return;
     const cfg = configStore.get();
     const cursor = screen.getCursorScreenPoint();
     const scale = getScale();
     const geo = getDesktopGeometry();
-    let anyDragging = false;
+    const now = Date.now();
+    const inBottomStrip =
+      process.platform === 'win32' && isInBottomTaskbarStrip(cursor, geo, scale, BOTTOM_TASKBAR_STRIP_CSS_PX);
 
-    for (const win of petWindows.values()) {
-      if (win.isDestroyed() || !win.isVisible()) continue;
-      const meta = winMeta.get(win.id);
-      if (!meta) continue;
-      const bounds = meta.bounds || win.getContentBounds();
-      if (meta.dragging) anyDragging = true;
+    const isDragging = Boolean(petMeta.dragging);
+    let bounds = petMeta.bounds;
+    const canSkipLiveBounds =
+      Boolean(bounds) &&
+      !isDragging &&
+      !petMeta.inBody &&
+      petMeta.ignoring === true;
 
-      if (cfg.clickThrough && !meta.busyUi) {
-        setWindowIgnore(win, true);
-        if (meta.inBody) {
-          meta.inBody = false;
-          win.webContents.send('pet:pointer-left');
-        }
-        if (meta.edgeProximityNear) {
-          meta.edgeProximityNear = false;
-          try { win.webContents.send('pet:edge-proximity', { near: false, side: meta.edgePeekSide || null }); } catch { /* ignore */ }
-        }
-        continue;
-      }
+    const quickKey = bounds
+      ? `${cursor.x},${cursor.y}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${petMeta.hitRectsVersion || 0}|${cfg.clickThrough ? 1 : 0}|${petMeta.busyUi ? 1 : 0}|${petMeta.edgePeekSide || ''}|${inBottomStrip ? 1 : 0}|${scale}`
+      : '';
 
-      if (meta.dragging) {
-        setWindowIgnore(win, false);
-        if (meta.edgeProximityNear) {
-          meta.edgeProximityNear = false;
-          try { win.webContents.send('pet:edge-proximity', { near: false, side: meta.edgePeekSide || null }); } catch { /* ignore */ }
-        }
-        continue;
-      }
-
-      const origin = { x: bounds.x, y: bounds.y };
-      const hit = hitsInteractiveRegion(cursor, origin, meta.hitRects, scale);
-      if (hit) {
-        setWindowIgnore(win, false);
-        meta.inBody = true;
-        meta.lastInteractiveAt = Date.now();
-      } else {
-        const insideWin =
-          cursor.x >= bounds.x &&
-          cursor.x < bounds.x + bounds.width &&
-          cursor.y >= bounds.y &&
-          cursor.y < bounds.y + bounds.height;
-        const staleInMargin =
-          !insideWin ||
-          !meta.lastInteractiveAt ||
-          Date.now() - meta.lastInteractiveAt >= OFF_BODY_RELEASE_MS;
-        if (staleInMargin) {
-          setWindowIgnore(win, true);
-          if (meta.inBody) {
-            meta.inBody = false;
-            win.webContents.send('pet:pointer-left');
+    if (!(canSkipLiveBounds && quickKey && petMeta.lastHitCheckKey === quickKey)) {
+      if (!canSkipLiveBounds || !bounds) {
+        try {
+          const liveBounds = petWin.getContentBounds();
+          if (liveBounds && liveBounds.width >= 32 && liveBounds.height >= 32) {
+            bounds = liveBounds;
+            petMeta.bounds = liveBounds;
           }
+        } catch {
+          // Fallback to cached petMeta.bounds
         }
       }
 
-      if (meta.edgePeekSide === 'left' || meta.edgePeekSide === 'right') {
-        const r0 = Array.isArray(meta.hitRects) && meta.hitRects.length > 0 ? meta.hitRects[0] : null;
-        let rectLeft;
-        let rectTop;
-        let rectRight;
-        let rectBottom;
-        if (r0 && r0.width > 0 && r0.height > 0) {
-          rectLeft = bounds.x + r0.x * scale;
-          rectTop = bounds.y + r0.y * scale;
-          rectRight = rectLeft + r0.width * scale;
-          rectBottom = rectTop + r0.height * scale;
+      if (bounds) {
+        if (cfg.clickThrough && !petMeta.busyUi) {
+          setWindowIgnore(petWin, true);
+          if (petMeta.inBody) {
+            petMeta.inBody = false;
+            try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
+          }
+          if (petMeta.edgeProximityNear) {
+            petMeta.edgeProximityNear = false;
+            try { petWin.webContents.send('pet:edge-proximity', { near: false, side: petMeta.edgePeekSide || null }); } catch { /* ignore */ }
+          }
+          petMeta.lastHitCheckKey = `${cursor.x},${cursor.y}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${petMeta.hitRectsVersion || 0}|1|0|${petMeta.edgePeekSide || ''}|${inBottomStrip ? 1 : 0}|${scale}`;
+        } else if (isDragging) {
+          setWindowIgnore(petWin, false);
+          petMeta.lastHitCheckKey = '';
+          if (petMeta.edgeProximityNear) {
+            petMeta.edgeProximityNear = false;
+            try { petWin.webContents.send('pet:edge-proximity', { near: false, side: petMeta.edgePeekSide || null }); } catch { /* ignore */ }
+          }
+          const dragCursorKey = `${cursor.x},${cursor.y}`;
+          if (petMeta.lastDragCursorKey !== dragCursorKey) {
+            petMeta.lastDragCursorKey = dragCursorKey;
+            const cssX = cursor.x / scale - geo.hull.x;
+            const cssY = cursor.y / scale - geo.hull.y;
+            try {
+              petWin.webContents.send('pet:cursor', {
+                x: cssX,
+                y: cssY,
+                globalX: cursor.x,
+                globalY: cursor.y,
+                insideDisplay: true,
+                dragging: true
+              });
+            } catch {
+              // Ignore transient send errors during teardown
+            }
+          }
         } else {
-          rectLeft = bounds.x;
-          rectTop = bounds.y;
-          rectRight = bounds.x + bounds.width;
-          rectBottom = bounds.y + bounds.height;
-        }
-        const wasNear = Boolean(meta.edgeProximityNear);
-        const padX = (wasNear ? 180 : 125) * scale;
-        const padY = (wasNear ? 140 : 95) * scale;
-        const inHalo =
-          cursor.x >= rectLeft - padX &&
-          cursor.x <= rectRight + padX &&
-          cursor.y >= rectTop - padY &&
-          cursor.y <= rectBottom + padY;
-        if (!meta.edgeProximityArmed) {
-          if (!inHalo) {
-            meta.edgeProximityArmed = true;
+          if (petMeta.lastDragCursorKey) petMeta.lastDragCursorKey = '';
+
+          // Preserve a 4px click-through strip along the bottom screen edge so Windows auto-hide taskbar can always pop up
+          if (inBottomStrip && !petMeta.busyUi) {
+            setWindowIgnore(petWin, true);
+            if (petMeta.inBody) {
+              petMeta.inBody = false;
+              try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
+            }
+            petMeta.lastHitCheckKey = `${cursor.x},${cursor.y}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${petMeta.hitRectsVersion || 0}|${cfg.clickThrough ? 1 : 0}|0|${petMeta.edgePeekSide || ''}|1|${scale}`;
+          } else {
+            const origin = { x: bounds.x, y: bounds.y };
+            const hit = hitsInteractiveRegion(cursor, origin, petMeta.hitRects, scale);
+            if (hit) {
+              setWindowIgnore(petWin, false);
+              petMeta.inBody = true;
+              petMeta.lastInteractiveAt = now;
+              petMeta.lastHitCheckKey = '';
+            } else {
+              const insideWin =
+                cursor.x >= bounds.x &&
+                cursor.x < bounds.x + bounds.width &&
+                cursor.y >= bounds.y &&
+                cursor.y < bounds.y + bounds.height;
+              const staleInMargin =
+                !insideWin ||
+                !petMeta.lastInteractiveAt ||
+                now - petMeta.lastInteractiveAt >= OFF_BODY_RELEASE_MS;
+              if (staleInMargin) {
+                setWindowIgnore(petWin, true);
+                if (petMeta.inBody) {
+                  petMeta.inBody = false;
+                  try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
+                }
+                petMeta.lastHitCheckKey = `${cursor.x},${cursor.y}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${petMeta.hitRectsVersion || 0}|${cfg.clickThrough ? 1 : 0}|${petMeta.busyUi ? 1 : 0}|${petMeta.edgePeekSide || ''}|${inBottomStrip ? 1 : 0}|${scale}`;
+              } else {
+                petMeta.lastHitCheckKey = '';
+              }
+            }
+
+            if (petMeta.edgePeekSide === 'left' || petMeta.edgePeekSide === 'right') {
+              const r0 = Array.isArray(petMeta.hitRects) && petMeta.hitRects.length > 0 ? petMeta.hitRects[0] : null;
+              let rectLeft;
+              let rectTop;
+              let rectRight;
+              let rectBottom;
+              if (r0 && r0.width > 0 && r0.height > 0) {
+                rectLeft = bounds.x + r0.x * scale;
+                rectTop = bounds.y + r0.y * scale;
+                rectRight = rectLeft + r0.width * scale;
+                rectBottom = rectTop + r0.height * scale;
+              } else {
+                rectLeft = bounds.x;
+                rectTop = bounds.y;
+                rectRight = bounds.x + bounds.width;
+                rectBottom = bounds.y + bounds.height;
+              }
+              const wasNear = Boolean(petMeta.edgeProximityNear);
+              const padX = (wasNear ? 180 : 125) * scale;
+              const padY = (wasNear ? 140 : 95) * scale;
+              const inHalo =
+                cursor.x >= rectLeft - padX &&
+                cursor.x <= rectRight + padX &&
+                cursor.y >= rectTop - padY &&
+                cursor.y <= rectBottom + padY;
+              if (!petMeta.edgeProximityArmed) {
+                if (!inHalo) petMeta.edgeProximityArmed = true;
+              } else if (inHalo !== wasNear) {
+                petMeta.edgeProximityNear = inHalo;
+                try {
+                  petWin.webContents.send('pet:edge-proximity', { near: inHalo, side: petMeta.edgePeekSide });
+                } catch {
+                  // Ignore transient send errors during teardown
+                }
+              }
+            } else if (petMeta.edgeProximityNear) {
+              petMeta.edgeProximityNear = false;
+            }
           }
-          continue;
         }
-        const near = inHalo;
-        if (near !== wasNear) {
-          meta.edgeProximityNear = near;
-          try {
-            win.webContents.send('pet:edge-proximity', { near, side: meta.edgePeekSide });
-          } catch {
-            // Ignore transient send errors during teardown
-          }
-        }
-      } else if (meta.edgeProximityNear) {
-        meta.edgeProximityNear = false;
       }
     }
 
-    const wantFast = activeToyKind !== 'none' || anyDragging;
-    if (wantFast && pollIntervalMs !== ACTIVE_POLL_MS) restartCursorPoll(ACTIVE_POLL_MS);
-    else if (!wantFast && pollIntervalMs !== IDLE_POLL_MS) restartCursorPoll(IDLE_POLL_MS);
-
-    if (activeToyKind !== 'none') {
-      const key = `${cursor.x},${cursor.y}`;
-      if (key !== lastCursorKey) {
-        lastCursorKey = key;
-        const now = Date.now();
-        let vx = 0;
-        if (prevToyCursor) {
-          const dt = Math.max(0.008, (now - prevToyCursor.t) / 1000);
-          vx = (cursor.x - prevToyCursor.x) / dt;
-        }
-        prevToyCursor = { x: cursor.x, y: cursor.y, t: now };
-        lastToyVx = vx;
-
-        if (toyWin && !toyWin.isDestroyed() && toyReady) {
-          const toySize = Math.round(TOY_LOGICAL_SIZE * scale);
-          const halfToy = toySize / 2;
-          const tx = Math.round(cursor.x + (activeToyKind === 'coin' ? 24 : 26) * scale - halfToy);
-          const ty = Math.round(cursor.y + (activeToyKind === 'coin' ? -18 : -16) * scale - halfToy);
-          try {
-            toyWin.setBounds({ x: tx, y: ty, width: toySize, height: toySize }, false);
-            toyWin.webContents.send('toy:state', { kind: activeToyKind, vx });
-          } catch { /* ignore */ }
-        }
-
-        // Broadcast cursor in CSS hull coordinates to all pet windows for coin chase / glowstick cheer
-        const cssX = cursor.x / scale - geo.hull.x;
-        const cssY = cursor.y / scale - geo.hull.y;
-        const payload = { x: cssX, y: cssY, globalX: cursor.x, globalY: cursor.y, insideDisplay: true };
-        for (const win of petWindows.values()) {
-          if (!win.isDestroyed()) win.webContents.send('pet:cursor', payload);
-        }
-      } else if (lastToyVx !== 0) {
-        // Send a single settling vx=0 frame after cursor stops, then 0 IPC / 0 setBounds while stationary
-        lastToyVx = 0;
-        prevToyCursor = { x: cursor.x, y: cursor.y, t: Date.now() };
-        if (toyWin && !toyWin.isDestroyed() && toyReady) {
-          try {
-            toyWin.webContents.send('toy:state', { kind: activeToyKind, vx: 0 });
-          } catch { /* ignore */ }
-        }
-      }
-    }
+    if (isDragging && pollIntervalMs !== ACTIVE_POLL_MS) restartCursorPoll(ACTIVE_POLL_MS);
+    else if (!isDragging && pollIntervalMs !== IDLE_POLL_MS) restartCursorPoll(IDLE_POLL_MS);
   }
 
   function restartCursorPoll(ms = IDLE_POLL_MS) {
@@ -706,7 +595,7 @@ export function createWindowManager({
   }
 
   function startCursorPoll() {
-    restartCursorPoll(activeToyKind !== 'none' ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+    restartCursorPoll(petMeta?.dragging ? ACTIVE_POLL_MS : IDLE_POLL_MS);
   }
 
   function stopCursorPoll() {
@@ -716,31 +605,29 @@ export function createWindowManager({
     }
   }
 
-  function computeInitialPetPosition(petCfg, index = 0) {
+  function getMainPetConfig() {
+    const cfg = configStore.get();
+    return cfg.pets?.[0] || { id: MAIN_PET_ID, size: BASE_PET_SIZE, position: cfg.position || null };
+  }
+
+  function computeInitialPetPosition(petCfg = getMainPetConfig()) {
     const geo = getDesktopGeometry();
     const sz = petCfg.size || BASE_PET_SIZE;
     const primaryArea = geo.areas[geo.primaryIndex] || geo.areas[0];
-    const saved = petCfg.position;
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      if (saved.space === 'hull') {
-        return clampHullPosition(saved.x, saved.y, sz, geo);
-      }
-      // Migrate legacy display-local saved coordinates to hull-relative CSS coords
-      const targetArea = geo.areas.find((a) => a.id === saved.displayId) || primaryArea;
-      const clamped = clampLocalPosition(saved.x, saved.y, sz, { x: 0, y: 0, width: targetArea.width, height: targetArea.height });
-      return { x: targetArea.x + clamped.x, y: targetArea.y + clamped.y };
-    }
-    const def = defaultPetPosition(primaryArea, sz, 28 + index * Math.round(sz * 0.9));
+    const restored = restorePetPosition(petCfg.position, sz, geo);
+    if (restored) return restored;
+    const def = defaultPetPosition(primaryArea, sz, 28);
     return { x: def.x, y: def.y };
   }
 
-  function createPetWindow(petCfg, index = 0) {
+  function createPetWindow() {
     const cfg = configStore.get();
+    const petCfg = getMainPetConfig();
     const scale = getScale();
     const geo = getDesktopGeometry();
     const sz = petCfg.size || BASE_PET_SIZE;
     const m = petWindowMargins(sz);
-    const pos = computeInitialPetPosition(petCfg, index);
+    const pos = computeInitialPetPosition(petCfg);
 
     const winW = Math.round((sz + m.l + m.r) * scale);
     const winH = Math.round((sz + m.t + m.b) * scale);
@@ -772,11 +659,13 @@ export function createWindowManager({
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
         backgroundThrottling: false,
         spellcheck: false
       }
     });
+
+    hardenWebContents(win.webContents, rendererHtmlPath);
 
     let firstShowFallbackTimer = null;
     const clearFirstShowFallback = () => {
@@ -793,10 +682,10 @@ export function createWindowManager({
       if (!win.isDestroyed()) {
         win.webContents.setZoomFactor(getScale());
         if (isPaused()) {
-          win.webContents.send('pet:power-pause', {
-            paused: true,
-            reason: powerSuspended ? 'lock-screen' : 'hidden'
-          });
+          const reason = isLocked ? 'lock-screen' : isSuspended ? 'suspend' : 'hidden';
+          try {
+            win.webContents.send('pet:power-pause', { paused: true, reason });
+          } catch { /* ignore */ }
         }
         // Fallback timer in case ready-to-show is missed or delayed on transparent Windows DWM surfaces
         if (visible && !win.isVisible()) {
@@ -814,10 +703,11 @@ export function createWindowManager({
     });
     win.setIgnoreMouseEvents(true, { forward: true });
 
-    winMeta.set(win.id, {
-      petId: petCfg.id,
+    petMeta = {
+      petId: MAIN_PET_ID,
       bounds: { x: winX, y: winY, width: winW, height: winH },
       hitRects: [],
+      hitRectsVersion: 0,
       dragging: false,
       busyUi: false,
       edgePeekSide: null,
@@ -829,8 +719,10 @@ export function createWindowManager({
       ignoring: true,
       inBody: false,
       lastInteractiveAt: 0,
+      lastDragCursorKey: '',
+      lastHitCheckKey: '',
       lastReqKey: `${winX},${winY},${winW},${winH}`
-    });
+    };
 
     win.once('ready-to-show', () => {
       clearFirstShowFallback();
@@ -845,80 +737,105 @@ export function createWindowManager({
     });
 
     win.on('blur', () => {
-      const meta = winMeta.get(win.id);
-      if (meta?.focusLock) return;
-      if (meta?.focusable) {
-        meta.focusable = false;
+      if (petMeta?.focusLock) return;
+      if (petMeta?.focusable) {
+        petMeta.focusable = false;
         try { win.setFocusable(false); } catch { /* ignore */ }
       }
     });
 
     win.on('closed', () => {
       clearFirstShowFallback();
-      winMeta.delete(win.id);
-      if (petWindows.get(petCfg.id) === win) {
-        petWindows.delete(petCfg.id);
-        petStates.delete(petCfg.id);
-        broadcastFlightStates();
+      if (petWin === win) {
+        petWin = null;
+        petMeta = null;
       }
     });
 
-    win.loadFile(rendererHtmlPath, { query: { pet: petCfg.id } });
-    petWindows.set(petCfg.id, win);
+    win.loadFile(rendererHtmlPath, { query: { pet: MAIN_PET_ID } });
+    petWin = win;
     return win;
   }
 
-  function syncPetWindows() {
-    const cfg = configStore.get();
-    const list = cfg.pets || [];
-    const wanted = new Set(list.map((p) => p.id));
+  function ensurePetWindow() {
+    if (hasLivePetWin()) return petWin;
+    return createPetWindow();
+  }
 
-    for (const [id, win] of petWindows.entries()) {
-      if (!wanted.has(id)) {
-        if (!win.isDestroyed()) win.destroy();
-        petWindows.delete(id);
-        petStates.delete(id);
+  function rescaleAuxWindow(win, logicalSpec, prevScale, nextScale) {
+    if (!win || win.isDestroyed() || !Number.isFinite(nextScale) || nextScale <= 0) return;
+    try {
+      win.webContents.setZoomFactor(nextScale);
+      if (logicalSpec.minWidth && logicalSpec.minHeight) {
+        win.setMinimumSize(
+          Math.round(logicalSpec.minWidth * nextScale),
+          Math.round(logicalSpec.minHeight * nextScale)
+        );
       }
+      if (prevScale > 0 && Math.abs(nextScale - prevScale) > 1e-4) {
+        const ratio = nextScale / prevScale;
+        const b = win.getBounds();
+        const nextW = Math.max(
+          Math.round((logicalSpec.minWidth || logicalSpec.width) * nextScale),
+          Math.round(b.width * ratio)
+        );
+        const nextH = Math.max(
+          Math.round((logicalSpec.minHeight || logicalSpec.height) * nextScale),
+          Math.round(b.height * ratio)
+        );
+        const cx = b.x + b.width / 2;
+        const cy = b.y + b.height / 2;
+        win.setBounds(
+          {
+            x: Math.round(cx - nextW / 2),
+            y: Math.round(cy - nextH / 2),
+            width: nextW,
+            height: nextH
+          },
+          false
+        );
+      }
+    } catch {
+      // Ignore transient resize errors
     }
-
-    list.forEach((petCfg, idx) => {
-      if (!petWindows.has(petCfg.id) || petWindows.get(petCfg.id).isDestroyed()) {
-        createPetWindow(petCfg, idx);
-      }
-    });
   }
 
   function pushDisplaysToRenderers() {
     const geo = refreshDesktopGeometry();
     const scale = getScale();
-    for (const win of petWindows.values()) {
-      if (win.isDestroyed()) continue;
-      const meta = winMeta.get(win.id);
-      if (meta) meta.lastReqKey = '';
-      try { win.webContents.setZoomFactor(scale); } catch { /* ignore */ }
-      win.webContents.send('pet:desktop-geometry', geo);
-      keepOffTaskbar(win);
-    }
-    for (const auxWin of [toyWin, chatWin, settingsWin]) {
-      if (auxWin && !auxWin.isDestroyed()) {
-        try { auxWin.webContents.setZoomFactor(scale); } catch { /* ignore */ }
+    const prevScale = lastAppliedScale || scale;
+    lastAppliedScale = scale;
+
+    if (hasLivePetWin()) {
+      if (petMeta) {
+        petMeta.lastReqKey = '';
+        petMeta.lastHitCheckKey = '';
       }
+      try { petWin.webContents.setZoomFactor(scale); } catch { /* ignore */ }
+      try { petWin.webContents.send('pet:desktop-geometry', geo); } catch { /* ignore */ }
+      keepOffTaskbar(petWin);
     }
+
+    rescaleAuxWindow(chatWin, CHAT_LOGICAL, prevScale, scale);
+    rescaleAuxWindow(settingsWin, SETTINGS_LOGICAL, prevScale, scale);
     return geo;
   }
 
   function scheduleScaleVerify(delayMs = SCALE_VERIFY_EVENT_DELAY_MS) {
-    if (!dpi || typeof dpi.probeAsync !== 'function' || !dpi.forcedScale) return;
+    if (!dpi || typeof dpi.probeAsync !== 'function') return;
+    if (!dpi.forcedScale && !dpi.needsProbeRetry) return;
     clearTimeout(scaleVerifyTimer);
     scaleVerifyTimer = setTimeout(async () => {
       scaleVerifyTimer = null;
-      if (scaleVerifyInFlight) return;
+      if (scaleVerifyInFlight || destroying) return;
       scaleVerifyInFlight = true;
       try {
         const real = await dpi.probeAsync();
         if (real > 0 && Math.abs(real - (dpi.primaryScale || 0)) > 1e-6) {
           dpi.setPrimaryScale(real);
-          pushDisplaysToRenderers();
+          if (dpi.forcedScale > 0) {
+            pushDisplaysToRenderers();
+          }
         }
       } catch {
         // Ignore transient probe errors
@@ -929,57 +846,80 @@ export function createWindowManager({
     scaleVerifyTimer.unref?.();
   }
 
+  function syncPauseLifecycle(reason) {
+    const paused = isPaused();
+    if (paused) {
+      stopCursorPoll();
+      stopTaskbarWatchdog();
+      if (!lastBroadcastPaused) {
+        broadcastPowerPause(true, reason);
+      }
+    } else {
+      startTaskbarWatchdog();
+      startCursorPoll();
+      if (lastBroadcastPaused) {
+        broadcastPowerPause(false, reason);
+      }
+    }
+  }
+
   const onDisplayChange = () => {
     clearTimeout(displayDebounce);
     displayDebounce = setTimeout(() => {
       pushDisplaysToRenderers();
       scheduleScaleVerify(SCALE_VERIFY_EVENT_DELAY_MS);
     }, 220);
+    displayDebounce.unref?.();
   };
 
   const onPowerSuspend = () => {
-    powerSuspended = true;
-    stopCursorPoll();
-    if (toyWin && !toyWin.isDestroyed()) toyWin.hide();
-    broadcastPowerPause(true, 'suspend');
+    isSuspended = true;
+    syncPauseLifecycle('suspend');
   };
 
   const onPowerLock = () => {
-    powerSuspended = true;
-    stopCursorPoll();
-    if (toyWin && !toyWin.isDestroyed()) toyWin.hide();
-    broadcastPowerPause(true, 'lock-screen');
+    isLocked = true;
+    syncPauseLifecycle('lock-screen');
   };
 
+  function resyncWindowsAfterPowerResume() {
+    const cfg = configStore.get();
+    refreshDesktopGeometry();
+    if (!hasLivePetWin()) return;
+    if (petMeta) {
+      petMeta.dragging = false;
+      petMeta.lastReqKey = '';
+      petMeta.lastDragCursorKey = '';
+      petMeta.lastHitCheckKey = '';
+    }
+    keepOffTaskbar(petWin);
+    applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
+    setWindowIgnore(petWin, cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? true), { force: true });
+  }
+
   const onPowerResume = () => {
-    powerSuspended = false;
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) keepOffTaskbar(win);
-    }
-    if (visible) {
-      if (activeToyKind !== 'none' && toyWin && !toyWin.isDestroyed() && toyReady) toyWin.showInactive();
-      startCursorPoll();
-      broadcastPowerPause(false, 'resume');
-    }
+    isSuspended = false;
+    resyncWindowsAfterPowerResume();
+    pushDisplaysToRenderers();
+    scheduleScaleVerify(SCALE_VERIFY_EVENT_DELAY_MS);
+    syncPauseLifecycle('resume');
   };
 
   const onPowerUnlock = () => {
-    powerSuspended = false;
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) keepOffTaskbar(win);
-    }
-    if (visible) {
-      if (activeToyKind !== 'none' && toyWin && !toyWin.isDestroyed() && toyReady) toyWin.showInactive();
-      startCursorPoll();
-      broadcastPowerPause(false, 'unlock-screen');
-    }
+    isLocked = false;
+    isSuspended = false;
+    resyncWindowsAfterPowerResume();
+    pushDisplaysToRenderers();
+    scheduleScaleVerify(SCALE_VERIFY_EVENT_DELAY_MS);
+    syncPauseLifecycle('unlock-screen');
   };
 
   function create() {
+    lastAppliedScale = getScale();
     refreshDesktopGeometry();
-    syncPetWindows();
+    ensurePetWindow();
     topmostWatchdog.start();
-    startMultiTaskbarWatchdog();
+    startTaskbarWatchdog();
     startCursorPoll();
     scheduleScaleVerify(SCALE_VERIFY_BOOT_DELAY_MS);
 
@@ -990,7 +930,7 @@ export function createWindowManager({
     powerMonitor.on('lock-screen', onPowerLock);
     powerMonitor.on('resume', onPowerResume);
     powerMonitor.on('unlock-screen', onPowerUnlock);
-    return petWindows.get(defaultPetId()) || petWindows.values().next().value || null;
+    return petWin;
   }
 
   function handleChatReady() {
@@ -999,57 +939,49 @@ export function createWindowManager({
     if (pendingAttachImage) {
       const payload = pendingAttachImage;
       pendingAttachImage = null;
-      pendingPetId = null;
       chatWin.webContents.send('chat:attach-image', payload);
-    } else if (pendingPetId) {
-      const pid = pendingPetId;
-      pendingPetId = null;
-      chatWin.webContents.send('chat:attach-image', { petId: pid, imageDataUrl: null });
     }
   }
 
-  function openChatWindow(petId = defaultPetId(), initialImageDataUrl = null) {
-    const targetPetId = petId || defaultPetId();
+  function openChatWindow(_petId = MAIN_PET_ID, initialImageDataUrl = null) {
     if (chatWin && !chatWin.isDestroyed()) {
+      if (chatWin.isMinimized()) chatWin.restore();
       chatWin.show();
       chatWin.focus();
       if (chatReady) {
         chatWin.webContents.send('chat:attach-image', {
-          petId: targetPetId,
+          petId: MAIN_PET_ID,
           imageDataUrl: initialImageDataUrl || null
         });
-      } else {
-        pendingPetId = targetPetId;
-        if (initialImageDataUrl) {
-          pendingAttachImage = { petId: targetPetId, imageDataUrl: initialImageDataUrl };
-        }
+      } else if (initialImageDataUrl) {
+        pendingAttachImage = { petId: MAIN_PET_ID, imageDataUrl: initialImageDataUrl };
       }
       return chatWin;
     }
 
     const scale = getScale();
     chatReady = false;
-    pendingPetId = targetPetId;
-    pendingAttachImage = initialImageDataUrl ? { petId: targetPetId, imageDataUrl: initialImageDataUrl } : null;
+    pendingAttachImage = initialImageDataUrl ? { petId: MAIN_PET_ID, imageDataUrl: initialImageDataUrl } : null;
 
     const appIcon = resolveWindowIcon();
     chatWin = new BrowserWindow({
-      width: Math.round(460 * scale),
-      height: Math.round(620 * scale),
-      minWidth: Math.round(360 * scale),
-      minHeight: Math.round(420 * scale),
+      width: Math.round(CHAT_LOGICAL.width * scale),
+      height: Math.round(CHAT_LOGICAL.height * scale),
+      minWidth: Math.round(CHAT_LOGICAL.minWidth * scale),
+      minHeight: Math.round(CHAT_LOGICAL.minHeight * scale),
       ...(appIcon ? { icon: appIcon } : {}),
-      title: '和藤田ことね聊天',
+      title: '和ことね聊天',
       autoHideMenuBar: true,
       backgroundColor: '#FFFDF5',
       webPreferences: {
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: true
       }
     });
     const targetWin = chatWin;
+    hardenWebContents(targetWin.webContents, chatHtmlPath);
     targetWin.webContents.on('did-finish-load', () => {
       if (!targetWin.isDestroyed()) {
         targetWin.webContents.setZoomFactor(getScale());
@@ -1060,38 +992,43 @@ export function createWindowManager({
         chatWin = null;
         chatReady = false;
         pendingAttachImage = null;
-        pendingPetId = null;
       }
     });
-    targetWin.loadFile(chatHtmlPath, { query: { pet: targetPetId } });
+    targetWin.loadFile(chatHtmlPath, { query: { pet: MAIN_PET_ID } });
     return targetWin;
   }
 
-  function openSettingsWindow() {
+  function openSettingsWindow(tabName = null) {
+    const tab = typeof tabName === 'string' && tabName.trim() ? tabName.trim() : '';
     if (settingsWin && !settingsWin.isDestroyed()) {
+      if (settingsWin.isMinimized()) settingsWin.restore();
       settingsWin.show();
       settingsWin.focus();
+      if (tab) {
+        try { settingsWin.webContents.send('settings:select-tab', { tab }); } catch { /* ignore */ }
+      }
       return settingsWin;
     }
     const scale = getScale();
     const appIcon = resolveWindowIcon();
     settingsWin = new BrowserWindow({
-      width: Math.round(780 * scale),
-      height: Math.round(620 * scale),
-      minWidth: Math.round(640 * scale),
-      minHeight: Math.round(500 * scale),
+      width: Math.round(SETTINGS_LOGICAL.width * scale),
+      height: Math.round(SETTINGS_LOGICAL.height * scale),
+      minWidth: Math.round(SETTINGS_LOGICAL.minWidth * scale),
+      minHeight: Math.round(SETTINGS_LOGICAL.minHeight * scale),
       ...(appIcon ? { icon: appIcon } : {}),
-      title: '藤田ことね桌宠设置',
+      title: 'ことね桌宠设置',
       autoHideMenuBar: true,
       backgroundColor: '#FFFDF7',
       webPreferences: {
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: true
       }
     });
     const targetWin = settingsWin;
+    hardenWebContents(targetWin.webContents, settingsHtmlPath);
     targetWin.webContents.on('did-finish-load', () => {
       if (!targetWin.isDestroyed()) {
         targetWin.webContents.setZoomFactor(getScale());
@@ -1100,10 +1037,12 @@ export function createWindowManager({
     targetWin.on('closed', () => {
       if (settingsWin === targetWin) {
         settingsWin = null;
-        try { onSettingsClosed?.(); } catch { /* ignore */ }
+        if (!destroying) {
+          try { onSettingsClosed?.(); } catch { /* ignore */ }
+        }
       }
     });
-    targetWin.loadFile(settingsHtmlPath);
+    targetWin.loadFile(settingsHtmlPath, tab ? { query: { tab } } : undefined);
     return targetWin;
   }
 
@@ -1114,7 +1053,7 @@ export function createWindowManager({
     );
   }
 
-  function focusFromNotification({ petId = defaultPetId(), preferChat = false } = {}) {
+  function focusFromNotification({ petId = MAIN_PET_ID, preferChat = false } = {}) {
     if (!visible) {
       setVisible(true);
     }
@@ -1128,59 +1067,32 @@ export function createWindowManager({
       openChatWindow(petId);
       return;
     }
-    const targetId = petId || defaultPetId();
-    const win = petWindows.get(targetId) || petWindows.get(defaultPetId()) || petWindows.values().next().value;
-    if (win && !win.isDestroyed()) {
-      keepOffTaskbar(win);
-      if (!win.isVisible()) win.showInactive();
+    // Never steal OS keyboard focus into the transparent pet window on notification click
+    if (hasLivePetWin()) {
+      keepOffTaskbar(petWin);
+      if (!petWin.isVisible()) petWin.showInactive();
       enforceTopmostAll();
-      try { win.moveTop?.(); } catch { /* ignore */ }
-      setPetFocusable(targetId, true, { focus: true });
+      try { petWin.moveTop?.(); } catch { /* ignore */ }
     }
   }
 
   function sendCommand(cmd) {
-    if (!cmd) return;
-    if (cmd.type === 'set-toy') {
-      setActiveToy(cmd.toy);
-      for (const win of petWindows.values()) {
-        if (!win.isDestroyed()) win.webContents.send('pet:command', cmd);
-      }
-      return;
-    }
-    if (!cmd.petId) {
-      for (const win of petWindows.values()) {
-        if (!win.isDestroyed()) win.webContents.send('pet:command', cmd);
-      }
-      return;
-    }
-    const target = petWindows.get(cmd.petId) || petWindows.get(defaultPetId()) || petWindows.values().next().value;
-    if (target && !target.isDestroyed()) {
-      target.webContents.send('pet:command', cmd);
-    }
+    if (!cmd || !hasLivePetWin()) return;
+    try { petWin.webContents.send('pet:command', cmd); } catch { /* ignore */ }
   }
 
-  function sendBubbleAudio(petId, payload) {
-    if (!payload) return;
-    if (!petId) {
-      for (const win of petWindows.values()) {
-        if (!win.isDestroyed()) win.webContents.send('pet:bubble-audio', payload);
-      }
-      return;
-    }
-    const target = petWindows.get(petId) || petWindows.get(defaultPetId()) || petWindows.values().next().value;
-    if (target && !target.isDestroyed()) {
-      target.webContents.send('pet:bubble-audio', payload);
-    }
+  function sendBubbleAudio(_petId, payload) {
+    if (!payload || !hasLivePetWin()) return;
+    try { petWin.webContents.send('pet:bubble-audio', payload); } catch { /* ignore */ }
   }
 
   function sendConfig(cfg) {
-    syncPetWindows();
-    for (const win of petWindows.values()) {
-      if (win.isDestroyed()) continue;
-      applyAlwaysOnTop(win, cfg.alwaysOnTop !== false);
-      if (cfg.clickThrough) setWindowIgnore(win, true);
-      win.webContents.send('pet:config', cfg);
+    ensurePetWindow();
+    if (hasLivePetWin()) {
+      applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
+      if (cfg.clickThrough) setWindowIgnore(petWin, true);
+      if (petMeta) petMeta.lastHitCheckKey = '';
+      try { petWin.webContents.send('pet:config', cfg); } catch { /* ignore */ }
     }
     if (chatWin && !chatWin.isDestroyed()) {
       try { chatWin.webContents.send('pet:config', cfg); } catch { /* ignore */ }
@@ -1190,55 +1102,27 @@ export function createWindowManager({
     }
   }
 
-  function sendSkin(payload) {
-    if (payload?.petId && petWindows.has(payload.petId)) {
-      const win = petWindows.get(payload.petId);
-      if (win && !win.isDestroyed()) win.webContents.send('pet:skin', payload);
-      return;
-    }
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) win.webContents.send('pet:skin', payload);
-    }
-  }
-
-  function sendTodos(todos) {
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) win.webContents.send('todo:updated', todos);
-    }
-  }
-
   function toggleVisibility() {
     visible = !visible;
     if (!visible) {
-      stopCursorPoll();
-      for (const win of petWindows.values()) {
-        if (!win.isDestroyed()) {
-          const meta = winMeta.get(win.id);
-          if (meta) {
-            meta.focusLock = false;
-            if (meta.focusable) {
-              meta.focusable = false;
-              try { win.setFocusable(false); } catch { /* ignore */ }
-            }
+      if (hasLivePetWin()) {
+        if (petMeta) {
+          petMeta.focusLock = false;
+          if (petMeta.focusable) {
+            petMeta.focusable = false;
+            try { petWin.setFocusable(false); } catch { /* ignore */ }
           }
-          win.hide();
         }
+        petWin.hide();
       }
-      if (toyWin && !toyWin.isDestroyed()) toyWin.hide();
-      broadcastPowerPause(true, 'hidden');
+      syncPauseLifecycle('hidden');
       return false;
     }
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) {
-        keepOffTaskbar(win);
-        win.showInactive();
-      }
+    if (hasLivePetWin()) {
+      keepOffTaskbar(petWin);
+      petWin.showInactive();
     }
-    if (!powerSuspended) {
-      if (activeToyKind !== 'none' && toyWin && !toyWin.isDestroyed() && toyReady) toyWin.showInactive();
-      startCursorPoll();
-      broadcastPowerPause(false, 'shown');
-    }
+    syncPauseLifecycle('shown');
     return true;
   }
 
@@ -1249,38 +1133,47 @@ export function createWindowManager({
   }
 
   function isVisible() {
-    return visible && [...petWindows.values()].some((w) => !w.isDestroyed() && w.isVisible());
+    return visible && hasLivePetWin() && petWin.isVisible();
   }
 
-  function popupContextMenu(petId = defaultPetId()) {
-    const targetId = petId || defaultPetId();
-    const win = petWindows.get(targetId) || petWindows.get(defaultPetId()) || petWindows.values().next().value;
-    if (!win || win.isDestroyed()) return;
+  function popupContextMenu() {
+    if (!hasLivePetWin()) return;
     const template = buildPetMenuTemplate({
       config: configStore.get(),
       runtime: getRuntimeState(),
       quietState: getQuietState?.() || null,
-      skins: listSkins(),
-      activeSkin: getSkin(targetId),
-      petId: targetId,
+      activeSkin: getSkin?.(MAIN_PET_ID),
+      petId: MAIN_PET_ID,
       visible: isVisible(),
       fromContextMenu: true,
       handlers: menuHandlers
     });
     const menu = Menu.buildFromTemplate(template);
-    menu.popup({ window: win });
+    menu.once('menu-will-close', () => {
+      const t = setTimeout(() => {
+        if (!hasLivePetWin()) return;
+        const cfg = configStore.get();
+        keepOffTaskbar(petWin);
+        applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
+        setWindowIgnore(petWin, cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? false), { force: true });
+      }, 30);
+      t.unref?.();
+    });
+    menu.popup({ window: petWin });
   }
 
-  function resetPosition(petSize, petId = defaultPetId()) {
-    const targetId = petId || defaultPetId();
+  function serializePetPosition(x, y, petSize) {
+    return serializePetPositionForGeo(x, y, petSize, getDesktopGeometry());
+  }
+
+  function resetPosition(petSize) {
     const geo = refreshDesktopGeometry();
     const primaryArea = geo.areas[geo.primaryIndex] || geo.areas[0];
-    const pos = defaultPetPosition(primaryArea, petSize);
-    const cfg = configStore.get();
-    const savedPos = { space: 'hull', displayId: primaryArea.id, x: Math.round(pos.x), y: Math.round(pos.y) };
-    const pets = (cfg.pets || []).map((p) => (p.id === targetId ? { ...p, position: savedPos } : p));
-    configStore.update({ pets, position: targetId === defaultPetId() ? savedPos : cfg.position });
-    sendCommand({ type: 'set-position', petId: targetId, x: pos.x, y: pos.y });
+    const sz = petSize || getMainPetConfig().size || BASE_PET_SIZE;
+    const pos = defaultPetPosition(primaryArea, sz);
+    const savedPos = serializePetPositionForGeo(pos.x, pos.y, sz, geo);
+    configStore.updatePet(MAIN_PET_ID, { position: savedPos });
+    sendCommand({ type: 'set-position', petId: MAIN_PET_ID, x: pos.x, y: pos.y });
   }
 
   function getActiveDisplayInfo() {
@@ -1294,20 +1187,16 @@ export function createWindowManager({
     };
   }
 
-  function getInitialPositionForPet(petId = defaultPetId()) {
-    const targetId = petId || defaultPetId();
-    const cfg = configStore.get();
-    const idx = Math.max(0, (cfg.pets || []).findIndex((p) => p.id === targetId));
-    const petCfg = (cfg.pets || [])[idx] || cfg.pets?.[0] || { id: targetId, size: BASE_PET_SIZE };
-    return computeInitialPetPosition(petCfg, idx);
+  function getInitialPositionForPet() {
+    return computeInitialPetPosition(getMainPetConfig());
   }
 
   function destroy() {
+    destroying = true;
     clearTimeout(displayDebounce);
     clearTimeout(scaleVerifyTimer);
-    clearTimeout(flightStateTimer);
     topmostWatchdog.stop();
-    stopMultiTaskbarWatchdog();
+    stopTaskbarWatchdog();
     stopCursorPoll();
     screen.removeListener('display-metrics-changed', onDisplayChange);
     screen.removeListener('display-removed', onDisplayChange);
@@ -1316,43 +1205,43 @@ export function createWindowManager({
     powerMonitor.removeListener('lock-screen', onPowerLock);
     powerMonitor.removeListener('resume', onPowerResume);
     powerMonitor.removeListener('unlock-screen', onPowerUnlock);
-    if (toyWin && !toyWin.isDestroyed()) toyWin.destroy();
-    if (chatWin && !chatWin.isDestroyed()) chatWin.close();
-    if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
-    for (const win of petWindows.values()) {
-      if (!win.isDestroyed()) win.destroy();
-    }
-    petWindows.clear();
+    if (chatWin && !chatWin.isDestroyed()) chatWin.destroy();
+    if (settingsWin && !settingsWin.isDestroyed()) settingsWin.destroy();
+    if (hasLivePetWin()) petWin.destroy();
+    petWin = null;
+    petMeta = null;
   }
 
   return {
     create,
-    syncPetWindows,
+    syncPetWindows: ensurePetWindow,
     openChatWindow,
     handleChatReady,
     openSettingsWindow,
     isAnyAppWindowFocused,
     focusFromNotification,
-    getWindow: (petId = defaultPetId()) => petWindows.get(petId) || petWindows.values().next().value || null,
-    getPetCount: () => petWindows.size,
+    getWindow: () => (hasLivePetWin() ? petWin : null),
+    getPetCount: () => (hasLivePetWin() ? 1 : 0),
     getDesktopGeometry,
-    getInitialPosition: (petSize, petId = defaultPetId()) => getInitialPositionForPet(petId),
+    getInitialPosition: () => getInitialPositionForPet(),
+    serializePetPosition,
     getActiveDisplayInfo,
     updatePetBounds,
     setInteractiveFromRenderer,
     setHitRegions,
     updateHitRegions,
-    relayCollision,
     setPetFocusable,
     requestKeyboardFocus,
     broadcastAudioStop,
     broadcastQuietState,
-    setActiveToy,
+    broadcastPresenceMode,
+    broadcastChatHistoryUpdated,
+    sendChatStreamChunk,
+    setAutoQuietSuppressed,
+    isAutoQuietSuppressed: () => autoQuietSuppressed,
     sendCommand,
     sendBubbleAudio,
     sendConfig,
-    sendSkin,
-    sendTodos,
     toggleVisibility,
     setVisible,
     isVisible,

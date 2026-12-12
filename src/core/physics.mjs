@@ -22,8 +22,13 @@ export const SQ_MAX_SQUASH = 0.55;
 export const TILT_RECOVER_HZ = 18;
 export const THROW_SPEED_ANCHOR = 1200;
 export const SLINGSHOT_REF_RATIO = 0.6;
+export const SLINGSHOT_MAX_SPEED = 2600;
 export const SLINGSHOT_DOUBLE_MS = 200;
 export const DRAG_THRESHOLD_PX = 5;
+export const DEFAULT_BOUNCE_RESTITUTION = 0.42;
+export const DEFAULT_CEILING_BOUNCE = true;
+export const DEFAULT_MAX_TILT_DEG = 16;
+export const DEFAULT_TILT_VELOCITY_FACTOR = 0.012;
 
 export const GROUND_BOUNCE_STOP_VY = 110;
 export const WALL_BOUNCE_STOP_VX = 55;
@@ -45,7 +50,10 @@ export const EDGE_PEEK_HOVER_TILT_DEG = 22;
 export const DROP_SETTLE_DOWN_MS = 180;
 export const DROP_SETTLE_UP_MS = 260;
 export const DROP_SETTLE_DEPTH_PX = 7;
+export const DROP_SETTLE_SLEEP_DEPTH_PX = 3;
 export const DROP_TILT_RECOVER_HZ = 7.5;
+export const SOFT_CLAMP_DURATION_MS = 220;
+export const SLEEP_DRAG_MAX_TILT_DEG = 5;
 
 function easeOutCubic(t) {
   const u = clamp(t, 0, 1);
@@ -101,12 +109,16 @@ export function slingshotPower(dist, size) {
   return dist / ref;
 }
 
-export function slingshotVelocity(pullX, pullY, size, throwPower = 1.0) {
+export function slingshotVelocity(pullX, pullY, size, throwPower = 1.0, maxSpeed = SLINGSHOT_MAX_SPEED) {
   const dist = Math.hypot(pullX, pullY);
   const power = slingshotPower(dist, size);
   const rawPower = Number(throwPower);
   const effectivePower = Number.isFinite(rawPower) ? Math.max(0, rawPower) : 1.0;
-  const speed = THROW_SPEED_ANCHOR * Math.max(0, power) * effectivePower;
+  let speed = THROW_SPEED_ANCHOR * Math.max(0, power) * effectivePower;
+  const speedCap = Number.isFinite(maxSpeed) && maxSpeed > 0 ? maxSpeed : Infinity;
+  if (speed > speedCap) {
+    speed = speedCap;
+  }
   if (speed === 0 || dist < 1e-6) return { vx: 0, vy: 0, speed: 0, power: 0 };
   // Opposite of pull vector
   return {
@@ -123,7 +135,7 @@ export function landingSquash(impactSpeed) {
   return Math.min(0.8, 1 - t * (1 - SQ_MAX_SQUASH));
 }
 
-/** dsh-pet squashScale: u in [0,1] -> scaleY (0..0.45 ease-in down, 0.45..1 easeOutBack with ~4% overshoot). */
+/** dsh-pet squashScale: u in [0,1] -> scaleY (supports depth < 1 squash AND depth > 1 upward stretch). */
 export function squashScale(u, depth = SQ_SQUASH) {
   const p0 = clamp(u, 0, 1);
   if (p0 < 0.45) {
@@ -134,7 +146,11 @@ export function squashScale(u, depth = SQ_SQUASH) {
   const c1 = 1.70158;
   const c3 = c1 + 1;
   const f = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
-  return Math.min(1.12, depth + (1 - depth) * Math.max(f, 0));
+  const val = depth + (1 - depth) * Math.max(f, 0);
+  if (depth > 1) {
+    return clamp(val, 0.9, Math.max(1.28, depth));
+  }
+  return Math.min(1.12, val);
 }
 
 /** dsh-pet flightTiltDeg: velocity vector -> body rotation in (-180, 180] (0 = upright, clockwise positive). */
@@ -248,7 +264,7 @@ export function createPlushPhysics(initial = {}) {
   let throwLockScreen = -1;
   let dragLockScreen = -1;
 
-  let mode = 'idle'; // 'idle' | 'drag' | 'throw' | 'walk' | 'chase' | 'edge_peek'
+  let mode = 'idle'; // 'idle' | 'drag' | 'throw' | 'walk' | 'edge_peek'
   let facing = 1; // 1 = right, -1 = left
   let tiltDeg = 0;
   let prevGroundedThrow = false;
@@ -262,18 +278,24 @@ export function createPlushPhysics(initial = {}) {
   let edgePeekAreaIdx = -1;
   let edgePeekAnim = null; // { elapsedSec, durationSec, fromX, toX, fromTilt, toTilt }
   let edgeExitAnim = null; // { elapsedSec, durationSec, fromX, toX, fromTilt, toTilt, hopPx }
+  let edgeExitSide = null; // locked pivot side kept alive until edgeExitAnim finishes & |tiltDeg| < 0.5
+  let softClampAnim = null; // { elapsedSec, durationSec, fromX, fromY, toX, toY } smooth boundary pull-back
   let pendingEdgePeekFromX = null;
 
-  // dsh-pet exact timed Q-squash curve state (220ms ease-in + easeOutBack)
-  let squashAnim = null; // { elapsedSec, durationSec, depth }
+  // dsh-pet exact timed Q-squash curve state (220ms ease-in + easeOutBack, continuous re-trigger from currentScaleY)
+  let squashAnim = null; // { elapsedSec, durationSec, depth, startScaleY }
+  let currentScaleY = 1;
   // Gentle release plush cushion settle (0 -> +7px over 180ms, spring return to 0px over 260ms)
   let dropSettleAnim = null; // { elapsedSec, downSec, upSec, depthPx }
+  let pendingDropSettle = false;
+  let pendingDropSettleElapsedSec = 0;
 
   let dragOffsetX = 0;
   let dragOffsetY = 0;
   let dragTargetX = x;
   let dragTargetY = y;
   let dragSamples = [];
+  let dragSleeping = false;
 
   let walkTargetX = x;
   let walkSpeed = 125;
@@ -396,30 +418,73 @@ export function createPlushPhysics(initial = {}) {
   }
 
   function nearHorizontalEdge(threshold = 56) {
-    const b = boundsOf();
-    if (x <= b.minX + threshold) return 'left';
-    if (x >= b.maxX - threshold) return 'right';
+    const idx = screenOfBox();
+    const b = boundsOf(idx);
+    const pa = panels[idx] || b.area;
+    const cy = clamp(y + size / 2, b.area.y, b.area.y + Math.max(1, b.area.height) - 1);
+    if (x <= b.minX + threshold && (confineToScreen || indexOfPanelAt(pa.x - 1, cy) < 0)) {
+      return 'left';
+    }
+    if (x >= b.maxX - threshold && (confineToScreen || indexOfPanelAt(pa.x + pa.width + 1, cy) < 0)) {
+      return 'right';
+    }
     return null;
   }
 
+  function clearDropSettleState() {
+    dropSettleAnim = null;
+    pendingDropSettle = false;
+    pendingDropSettleElapsedSec = 0;
+  }
+
+  function clearEdgeExitState() {
+    edgeExitAnim = null;
+    edgeExitSide = null;
+  }
+
+  function triggerDropSettle({
+    depthPx = DROP_SETTLE_DEPTH_PX,
+    downMs = DROP_SETTLE_DOWN_MS,
+    upMs = DROP_SETTLE_UP_MS
+  } = {}) {
+    pendingDropSettle = false;
+    pendingDropSettleElapsedSec = 0;
+    dropSettleAnim = {
+      elapsedSec: 0,
+      downSec: Math.max(0.04, (Number.isFinite(downMs) ? downMs : DROP_SETTLE_DOWN_MS) / 1000),
+      upSec: Math.max(0.06, (Number.isFinite(upMs) ? upMs : DROP_SETTLE_UP_MS) / 1000),
+      depthPx: clamp(Number.isFinite(depthPx) ? depthPx : DROP_SETTLE_DEPTH_PX, 0, 20)
+    };
+  }
+
   function triggerSquash(depth = SQ_SQUASH, durationMs = SQ_DURATION_MS) {
+    const startScaleY = squashAnim ? currentScaleY : 1;
     squashAnim = {
       elapsedSec: 0,
       durationSec: Math.max(0.08, durationMs / 1000),
-      depth: clamp(depth, 0.45, 0.92)
+      depth: clamp(depth, 0.45, 1.28),
+      startScaleY
     };
   }
 
   function impulseSquash(amount) {
-    const mag = Math.abs(Number(amount) || 0);
+    const raw = Number(amount) || 0;
+    const mag = Math.abs(raw);
     if (mag < 0.3) return;
+    if (raw < 0) {
+      // Negative amount triggers upward stretch (scaleY > 1) with volume-preserving horizontal slimming
+      const stretch = clamp(1.06 + mag * 0.045, 1.06, 1.24);
+      triggerSquash(stretch, SQ_DURATION_MS);
+      return;
+    }
     const depth = clamp(0.84 - mag * 0.085, SQ_MAX_SQUASH, 0.84);
     triggerSquash(depth, SQ_DURATION_MS);
   }
 
   function setWorkArea(nextWorkArea) {
     if (!nextWorkArea) return;
-    edgeExitAnim = null;
+    clearEdgeExitState();
+    softClampAnim = null;
     workArea = {
       x: nextWorkArea.x || 0,
       y: nextWorkArea.y || 0,
@@ -438,7 +503,8 @@ export function createPlushPhysics(initial = {}) {
   }
 
   function setDesktopGeometry({ areas: nextAreas, panels: nextPanels, confineToScreen: nextConfine } = {}) {
-    edgeExitAnim = null;
+    clearEdgeExitState();
+    softClampAnim = null;
     if (Array.isArray(nextAreas) && nextAreas.length > 0) {
       areas = nextAreas.map((a) => ({ x: a.x || 0, y: a.y || 0, width: a.width, height: a.height }));
       panels = Array.isArray(nextPanels) && nextPanels.length === areas.length
@@ -458,7 +524,8 @@ export function createPlushPhysics(initial = {}) {
 
   function setSize(nextSize) {
     if (!Number.isFinite(nextSize) || nextSize <= 0) return;
-    edgeExitAnim = null;
+    clearEdgeExitState();
+    softClampAnim = null;
     const footY = y + size;
     const centerX = x + size / 2;
     size = nextSize;
@@ -472,9 +539,10 @@ export function createPlushPhysics(initial = {}) {
     y = c.y;
   }
 
-  function setPosition(nx, ny, { clampToScreen = true } = {}) {
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+  function setPosition(nx, ny, { clampToScreen = true, vx: nextVx = 0, vy: nextVy = 0 } = {}) {
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
     if (mode === 'edge_peek') {
       clearEdgePeekState({ resetTilt: true });
       mode = 'idle';
@@ -489,9 +557,15 @@ export function createPlushPhysics(initial = {}) {
       x = nx;
       y = ny;
     }
-    vx = 0;
-    vy = 0;
-    if (mode === 'throw' || mode === 'walk' || mode === 'chase') mode = 'idle';
+    vx = Number.isFinite(nextVx) ? nextVx : 0;
+    vy = Number.isFinite(nextVy) ? nextVy : 0;
+    if (mode === 'throw' || mode === 'walk') mode = 'idle';
+  }
+
+  function setKinematicVelocity(nvx, nvy = 0) {
+    if (mode === 'drag' || mode === 'throw') return;
+    vx = Number.isFinite(nvx) ? nvx : 0;
+    vy = Number.isFinite(nvy) ? nvy : 0;
   }
 
   function setFacing(dir) {
@@ -522,15 +596,21 @@ export function createPlushPhysics(initial = {}) {
     fixedEnabled = Boolean(val);
   }
 
-  function beginDrag(cursorX, cursorY, now = Date.now()) {
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+  function setDragSleeping(val) {
+    dragSleeping = Boolean(val);
+  }
+
+  function beginDrag(cursorX, cursorY, now = Date.now(), opts = {}) {
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
     if (mode === 'edge_peek') {
       clearEdgePeekState({ resetTilt: true });
     } else {
       pendingEdgePeekFromX = null;
     }
     mode = 'drag';
+    dragSleeping = Boolean(opts?.sleeping);
     dragLockScreen = confineToScreen ? screenOfBox() : -1;
     dragOffsetX = cursorX - x;
     dragOffsetY = cursorY - y;
@@ -544,20 +624,30 @@ export function createPlushPhysics(initial = {}) {
   function updateDrag(cursorX, cursorY, now = Date.now()) {
     if (mode !== 'drag') return;
     const rawTargetX = cursorX - dragOffsetX;
+    const rawTargetY = cursorY - dragOffsetY;
     const overhang = maxDragOverhangPx();
     let minAllX;
     let maxAllX;
+    let minAllY;
+    let maxAllY;
     if (confineToScreen) {
       const idx = dragLockScreen >= 0 && dragLockScreen < areas.length ? dragLockScreen : screenOfBox();
       const area = boundsOf(idx).area;
       minAllX = area.x - overhang;
       maxAllX = area.x + area.width - size + overhang;
+      minAllY = area.y;
+      maxAllY = area.y + Math.max(0, area.height - size);
     } else {
       minAllX = Math.min(...areas.map((a) => a.x)) - overhang;
       maxAllX = Math.max(...areas.map((a) => a.x + a.width)) - size + overhang;
+      const clampedPreviewX = clamp(rawTargetX, minAllX, maxAllX);
+      const targetIdx = screenOfBox(clampedPreviewX, rawTargetY);
+      const targetArea = boundsOf(targetIdx).area;
+      minAllY = targetArea.y;
+      maxAllY = targetArea.y + Math.max(0, targetArea.height - size);
     }
     dragTargetX = clamp(rawTargetX, minAllX, maxAllX);
-    dragTargetY = cursorY - dragOffsetY;
+    dragTargetY = clamp(rawTargetY, minAllY, maxAllY);
     dragSamples.push({ x: cursorX, y: cursorY, t: now });
     const cutoff = now - TRAIL_KEEP_MS;
     while (dragSamples.length > 2 && dragSamples[0].t < cutoff) {
@@ -566,8 +656,10 @@ export function createPlushPhysics(initial = {}) {
   }
 
   function launch(nvx, nvy, { uncapped = false } = {}) {
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
+    dragSleeping = false;
     if (mode === 'edge_peek') {
       clearEdgePeekState({ resetTilt: false });
     } else {
@@ -635,8 +727,9 @@ export function createPlushPhysics(initial = {}) {
       vx = nvx;
       vy = nvy;
     }
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
     if (mode === 'edge_peek') {
       clearEdgePeekState({ resetTilt: false });
     } else {
@@ -657,8 +750,18 @@ export function createPlushPhysics(initial = {}) {
     return applyCollisionImpulse(nvx, nvy, dx, dy, opts);
   }
 
-  function endDrag(now = Date.now()) {
+  function endDrag(nowOrOpts = Date.now(), maybeOpts = null) {
     if (mode !== 'drag') return { thrown: false, speed: 0, shouldEdgePeek: null };
+    const opts = (nowOrOpts && typeof nowOrOpts === 'object')
+      ? nowOrOpts
+      : (maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {});
+    const now = (typeof nowOrOpts === 'number' && Number.isFinite(nowOrOpts))
+      ? nowOrOpts
+      : (Number.isFinite(opts.now) ? opts.now : Date.now());
+    const deferDropSettle = Boolean(opts.deferDropSettle);
+    const isSleeping = opts.sleeping !== undefined ? Boolean(opts.sleeping) : dragSleeping;
+    dragSleeping = false;
+
     const rel = estimateReleaseVelocity(dragSamples, now, params);
     dragSamples = [];
     const lockIdx = confineToScreen && dragLockScreen >= 0 && dragLockScreen < areas.length
@@ -666,8 +769,9 @@ export function createPlushPhysics(initial = {}) {
       : -1;
     dragLockScreen = -1;
 
-    if (rel) {
+    if (rel && !isSleeping) {
       pendingEdgePeekFromX = null;
+      softClampAnim = null;
       mode = 'throw';
       prevGroundedThrow = false;
       prevWallContact = false;
@@ -680,49 +784,75 @@ export function createPlushPhysics(initial = {}) {
     }
 
     // Detect intentional gentle tuck past outer left/right screen edge for VPet/edge_probe SideHide
+    // (sleeping Kotone never enters edge_peek; gently pulls back inside bounds instead!)
     const idx = lockIdx >= 0 ? lockIdx : screenOfBox(x, y);
     const area = boundsOf(idx).area;
     const pa = panels[idx] || area;
     const cy = clamp(y + size / 2, area.y, area.y + Math.max(1, area.height) - 1);
     const triggerPx = size * EDGE_PEEK_OVERHANG_TRIGGER_RATIO;
     let shouldEdgePeek = null;
-    if (x < area.x - triggerPx && (confineToScreen || indexOfPanelAt(pa.x - 1, cy) < 0)) {
-      shouldEdgePeek = 'left';
-    } else if (x + size > area.x + area.width + triggerPx && (confineToScreen || indexOfPanelAt(pa.x + pa.width + 1, cy) < 0)) {
-      shouldEdgePeek = 'right';
+    if (!isSleeping) {
+      if (x < area.x - triggerPx && (confineToScreen || indexOfPanelAt(pa.x - 1, cy) < 0)) {
+        shouldEdgePeek = 'left';
+      } else if (x + size > area.x + area.width + triggerPx && (confineToScreen || indexOfPanelAt(pa.x + pa.width + 1, cy) < 0)) {
+        shouldEdgePeek = 'right';
+      }
     }
     pendingEdgePeekFromX = shouldEdgePeek ? x : null;
 
     // Gentle drop ("拖到哪就放到哪"): settle cleanly in the nearest reachable display workArea (dsh-pet parity)
     const releaseVx = vx;
     const c = clampToNearestScreen(x, y, lockIdx);
-    x = c.x;
-    y = c.y;
     mode = 'idle';
     vx = 0;
     vy = 0;
-    if (!shouldEdgePeek) {
-      // Preserve existing tilt (never snap to 0) or seed a subtle plush follow-through sway from release motion,
-      // then ease smoothly back to 0 deg (~420ms) alongside a soft downward hopY micro-cushion (0 -> +7px -> 0px).
-      if (Math.abs(tiltDeg) < 0.5 && Math.abs(releaseVx) > 25) {
-        tiltDeg = clamp((releaseVx / 500) * 6, -6, 6);
-      }
-      dropSettleAnim = {
-        elapsedSec: 0,
-        downSec: DROP_SETTLE_DOWN_MS / 1000,
-        upSec: DROP_SETTLE_UP_MS / 1000,
-        depthPx: DROP_SETTLE_DEPTH_PX
-      };
+    if (shouldEdgePeek) {
+      x = c.x;
+      y = c.y;
+      softClampAnim = null;
+      clearDropSettleState();
     } else {
-      dropSettleAnim = null;
+      // Smooth 220ms elastic pull-back if released slightly overhanging the screen edge (replaces 1-frame hard clamp!)
+      if (Math.abs(c.x - x) > 0.5 || Math.abs(c.y - y) > 0.5) {
+        softClampAnim = {
+          elapsedSec: 0,
+          durationSec: SOFT_CLAMP_DURATION_MS / 1000,
+          fromX: x,
+          fromY: y,
+          toX: c.x,
+          toY: c.y
+        };
+      } else {
+        x = c.x;
+        y = c.y;
+        softClampAnim = null;
+      }
+      // Preserve existing tilt (never snap to 0) or seed a subtle plush follow-through sway from release motion,
+      // then ease smoothly back to 0 deg (~420ms) alongside a soft downward hopY micro-cushion (or deferred to video touchdown).
+      const maxSway = isSleeping ? SLEEP_DRAG_MAX_TILT_DEG : 6;
+      if (Math.abs(tiltDeg) < 0.5 && Math.abs(releaseVx) > 25) {
+        tiltDeg = clamp((releaseVx / 500) * maxSway, -maxSway, maxSway);
+      } else if (isSleeping) {
+        tiltDeg = clamp(tiltDeg, -SLEEP_DRAG_MAX_TILT_DEG, SLEEP_DRAG_MAX_TILT_DEG);
+      }
+      if (deferDropSettle) {
+        dropSettleAnim = null;
+        pendingDropSettle = true;
+        pendingDropSettleElapsedSec = 0;
+      } else {
+        triggerDropSettle({
+          depthPx: isSleeping ? DROP_SETTLE_SLEEP_DEPTH_PX : DROP_SETTLE_DEPTH_PX
+        });
+      }
     }
     return { thrown: false, speed: 0, shouldEdgePeek };
   }
 
   function enterEdgePeek(side, { exposure = EDGE_PEEK_DEFAULT_EXPOSURE } = {}) {
     if (side !== 'left' && side !== 'right') return null;
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
     const startX = pendingEdgePeekFromX !== null ? pendingEdgePeekFromX : x;
     pendingEdgePeekFromX = null;
     edgePeekAreaIdx = screenOfBox(startX, y);
@@ -783,8 +913,9 @@ export function createPlushPhysics(initial = {}) {
     const prevIdx = edgePeekAreaIdx >= 0 && edgePeekAreaIdx < areas.length ? edgePeekAreaIdx : screenOfBox();
     const prevTilt = tiltDeg;
     clearEdgePeekState({ resetTilt: !(pullToDesktop && prevSide) });
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
     vx = 0;
     vy = 0;
     if (mode === 'edge_peek') mode = 'idle';
@@ -796,6 +927,7 @@ export function createPlushPhysics(initial = {}) {
       const desiredX = prevSide === 'left' ? area.x + 48 : maxInnerX - 48;
       targetX = clamp(desiredX, area.x, maxInnerX);
       y = clamp(y, b.minY, b.maxY);
+      edgeExitSide = prevSide;
       edgeExitAnim = {
         elapsedSec: 0,
         durationSec: EDGE_PEEK_EXIT_MS / 1000,
@@ -806,13 +938,14 @@ export function createPlushPhysics(initial = {}) {
         hopPx: EDGE_PEEK_EXIT_HOP_PX
       };
     }
-    return { exited: Boolean(prevSide), side: prevSide, x, y, targetX, mode };
+    return { exited: Boolean(prevSide), side: prevSide, edgeExitSide, x, y, targetX, mode };
   }
 
   function startWalk(targetX, speed = 120) {
     if (mode === 'drag' || mode === 'throw' || mode === 'edge_peek') return;
-    dropSettleAnim = null;
-    edgeExitAnim = null;
+    clearDropSettleState();
+    clearEdgeExitState();
+    softClampAnim = null;
     const b = boundsOf();
     const sa = resolveSideAllow();
     const minAllX = confineToScreen ? b.minX : Math.min(...areas.map((a) => a.x - sa));
@@ -827,30 +960,11 @@ export function createPlushPhysics(initial = {}) {
     mode = 'walk';
   }
 
-  function chaseTargetX(targetX, speed = 220) {
-    if (mode === 'drag' || mode === 'throw' || mode === 'edge_peek') return false;
-    dropSettleAnim = null;
-    edgeExitAnim = null;
-    const b = boundsOf();
-    const sa = resolveSideAllow();
-    const minAllX = confineToScreen ? b.minX : Math.min(...areas.map((a) => a.x - sa));
-    const maxAllX = confineToScreen ? b.maxX : Math.max(...areas.map((a) => a.x + Math.max(0, a.width - size) + sa));
-    const clampedTarget = clamp(targetX - size / 2, minAllX, maxAllX);
-    const dx = clampedTarget - x;
-    if (Math.abs(dx) < 18) {
-      if (mode === 'chase') mode = 'idle';
-      return true;
-    }
-    facing = dx >= 0 ? 1 : -1;
-    walkTargetX = clampedTarget;
-    walkSpeed = speed;
-    mode = 'chase';
-    return false;
-  }
-
   function stopWalk() {
-    if (mode === 'walk' || mode === 'chase') {
+    if (mode === 'walk') {
       mode = 'idle';
+      vx = 0;
+      vy = 0;
       hopPhase = 0;
     }
   }
@@ -876,12 +990,12 @@ export function createPlushPhysics(initial = {}) {
 
     if (mode === 'drag') {
       if (params.dragSpring !== false) {
-        // Dynamically substepped overdamped spring: strictly stable even at 30fps with throwPower = 3.0+
+        // Dynamically substepped spring with power-invariant damping ratio (cEff = c * sqrt(power))
         const k = params.springStiffness || 200;
         const c = params.springDamping || 30;
         const dragDt = Math.min(dt, 1 / 20);
         const kEff = k * power;
-        const cEff = c * power;
+        const cEff = c * Math.sqrt(power);
         const maxRate = Math.max(cEff, Math.sqrt(Math.max(1, kEff)));
         const springSubSteps = Math.max(1, Math.min(16, Math.ceil((maxRate * dragDt) / 0.45)));
         const subDt = dragDt / springSubSteps;
@@ -899,13 +1013,28 @@ export function createPlushPhysics(initial = {}) {
         x = dragTargetX;
         y = dragTargetY;
       }
-      // dsh-pet parity: dragging keeps Kotone upright (no wobbly tilting while carrying!)
-      tiltDeg = easeTiltDeg(tiltDeg, 0, dt);
+      // Plush pendulum inertia tilt while dangling/dragging, smoothly settling to upright 0 deg when still
+      // (capped gently <= 5 deg when moving sleeping Kotone so she never swings wildly!)
+      const rawMaxDragTilt = clamp(
+        Number.isFinite(params.maxTiltDeg) ? params.maxTiltDeg : DEFAULT_MAX_TILT_DEG,
+        0,
+        35
+      );
+      const maxDragTilt = dragSleeping ? Math.min(rawMaxDragTilt, SLEEP_DRAG_MAX_TILT_DEG) : rawMaxDragTilt;
+      const tiltFactor = Number.isFinite(params.tiltVelocityFactor)
+        ? params.tiltVelocityFactor
+        : DEFAULT_TILT_VELOCITY_FACTOR;
+      const targetDragTilt = clamp(-vx * tiltFactor, -maxDragTilt, maxDragTilt);
+      tiltDeg = easeTiltDeg(tiltDeg, targetDragTilt, dt, 12);
     } else if (mode === 'throw') {
       const g = Number.isFinite(params.gravity) ? params.gravity : 1400;
-      const e = clamp(Number.isFinite(params.bounceRestitution) ? params.bounceRestitution : 0, 0, 1);
+      const e = clamp(
+        Number.isFinite(params.bounceRestitution) ? params.bounceRestitution : DEFAULT_BOUNCE_RESTITUTION,
+        0,
+        1
+      );
       const fric = Math.max(0, Number.isFinite(params.groundFriction) ? params.groundFriction : 2.5);
-      const ceilBounce = Boolean(params.ceilingBounce);
+      const ceilBounce = params.ceilingBounce !== undefined ? Boolean(params.ceilingBounce) : DEFAULT_CEILING_BOUNCE;
       const locked = Number.isInteger(throwLockScreen) && throwLockScreen >= 0 && throwLockScreen < areas.length;
       const pickScreen = (i) => (locked ? throwLockScreen : i);
 
@@ -981,7 +1110,12 @@ export function createPlushPhysics(initial = {}) {
             }
           }
         } else if (y >= b.maxY) {
-          if (locked || indexOfPanelAt(cx, pa.y + pa.height + 1) < 0) {
+          // Vertical stacked monitors: when gravity is active, each monitor's taskbar floor is solid ground
+          // (unless the pet was already released/crossing below the upper panel seam), while zero-G drifts across seams freely.
+          const panelBelow = !locked && indexOfPanelAt(cx, pa.y + pa.height + 1) >= 0;
+          const alreadyCrossingSeam = y > pa.y + pa.height - size * 0.35;
+          const passThroughFloor = panelBelow && (g <= 0 || alreadyCrossingSeam);
+          if (!passThroughFloor) {
             const hitVy = Math.abs(vy);
             y = b.maxY;
             addContact('floor', hitVy);
@@ -1066,18 +1200,23 @@ export function createPlushPhysics(initial = {}) {
           edgePeekAnim = null;
         }
       }
-    } else if (mode === 'walk' || mode === 'chase') {
+    } else if (mode === 'walk') {
       const dx = walkTargetX - x;
       const stepDist = walkSpeed * dt;
       if (Math.abs(dx) <= stepDist) {
         x = walkTargetX;
+        vx = 0;
+        vy = 0;
         mode = 'idle';
         hopPhase = 0;
         events.arrivedWalk = true;
       } else {
-        x += Math.sign(dx) * stepDist;
+        const dir = Math.sign(dx);
+        x += dir * stepDist;
+        vx = dir * walkSpeed;
+        vy = 0;
         facing = dx >= 0 ? 1 : -1;
-        hopPhase += dt * (mode === 'chase' ? 14 : 9.5);
+        hopPhase += dt * 9.5;
       }
       tiltDeg = easeTiltDeg(tiltDeg, 0, dt);
     } else if (edgeExitAnim) {
@@ -1088,14 +1227,42 @@ export function createPlushPhysics(initial = {}) {
       tiltDeg = edgeExitAnim.fromTilt + (edgeExitAnim.toTilt - edgeExitAnim.fromTilt) * e;
       if (t >= 1) {
         x = edgeExitAnim.toX;
-        tiltDeg = 0;
+        tiltDeg = edgeExitAnim.toTilt;
         edgeExitHopY = 0;
         edgeExitAnim = null;
+        if (Math.abs(tiltDeg) < 0.5) {
+          edgeExitSide = null;
+        }
       } else {
         edgeExitHopY = -Math.sin(t * Math.PI) * edgeExitAnim.hopPx;
       }
+    } else if (softClampAnim) {
+      softClampAnim.elapsedSec += dt;
+      const t = clamp(softClampAnim.elapsedSec / Math.max(0.001, softClampAnim.durationSec), 0, 1);
+      const e = easeOutCubic(t);
+      x = softClampAnim.fromX + (softClampAnim.toX - softClampAnim.fromX) * e;
+      y = softClampAnim.fromY + (softClampAnim.toY - softClampAnim.fromY) * e;
+      if (t >= 1) {
+        x = softClampAnim.toX;
+        y = softClampAnim.toY;
+        softClampAnim = null;
+      }
+      tiltDeg = easeTiltDeg(tiltDeg, 0, dt, (dropSettleAnim || pendingDropSettle) ? DROP_TILT_RECOVER_HZ : TILT_RECOVER_HZ);
+      if (edgeExitSide && Math.abs(tiltDeg) < 0.5) {
+        edgeExitSide = null;
+      }
     } else {
-      tiltDeg = easeTiltDeg(tiltDeg, 0, dt, dropSettleAnim ? DROP_TILT_RECOVER_HZ : TILT_RECOVER_HZ);
+      if (pendingDropSettle) {
+        pendingDropSettleElapsedSec += dt;
+        if (pendingDropSettleElapsedSec >= 1.8) {
+          pendingDropSettle = false;
+          pendingDropSettleElapsedSec = 0;
+        }
+      }
+      tiltDeg = easeTiltDeg(tiltDeg, 0, dt, (dropSettleAnim || pendingDropSettle) ? DROP_TILT_RECOVER_HZ : TILT_RECOVER_HZ);
+      if (edgeExitSide && Math.abs(tiltDeg) < 0.5) {
+        edgeExitSide = null;
+      }
     }
 
     let scaleY = 1;
@@ -1105,14 +1272,20 @@ export function createPlushPhysics(initial = {}) {
       if (u >= 1) {
         squashAnim = null;
         scaleY = 1;
+      } else if (squashAnim.startScaleY !== 1 && u < 0.45) {
+        // Continuous re-triggered squash: smoothly bridge from currentScaleY to target depth with zero 1-frame snap to 1.0!
+        const p = u / 0.45;
+        const smooth = p * p * (3 - 2 * p);
+        scaleY = squashAnim.startScaleY + (squashAnim.depth - squashAnim.startScaleY) * smooth;
       } else {
         scaleY = squashScale(u, squashAnim.depth);
       }
     }
+    currentScaleY = scaleY;
     // Soft plushie volume-preserving horizontal bulge during vertical squash/rebound
     const scaleX = 1 + (1 - scaleY) * 0.42;
-    if (mode === 'walk' || mode === 'chase') {
-      hopY = -Math.abs(Math.sin(hopPhase)) * (mode === 'chase' ? 12 : 7);
+    if (mode === 'walk') {
+      hopY = -Math.abs(Math.sin(hopPhase)) * 7;
     } else if (edgeExitHopY !== null) {
       hopY = edgeExitHopY;
     } else if (mode === 'idle' && dropSettleAnim) {
@@ -1135,6 +1308,8 @@ export function createPlushPhysics(initial = {}) {
       hopY = 0;
     }
 
+    const subX = x - Math.floor(x);
+    const subY = y - Math.floor(y);
     const changed =
       Math.abs(x - prevX) > 1e-4 ||
       Math.abs(y - prevY) > 1e-4 ||
@@ -1142,11 +1317,14 @@ export function createPlushPhysics(initial = {}) {
       Math.abs(hopY - prevHopY) > 1e-4 ||
       Boolean(squashAnim) ||
       Boolean(dropSettleAnim) ||
-      Boolean(edgeExitAnim);
+      Boolean(edgeExitAnim) ||
+      Boolean(softClampAnim);
 
     return {
       x,
       y,
+      subX,
+      subY,
       vx,
       vy,
       mode,
@@ -1155,6 +1333,7 @@ export function createPlushPhysics(initial = {}) {
       tilt: tiltDeg,
       edgePeekSide,
       edgePeekHover,
+      edgeExitSide,
       changed,
       scaleX,
       scaleY,
@@ -1169,16 +1348,21 @@ export function createPlushPhysics(initial = {}) {
     get mode() { return mode; },
     get x() { return x; },
     get y() { return y; },
+    get subX() { return x - Math.floor(x); },
+    get subY() { return y - Math.floor(y); },
     get facing() { return facing; },
     get tilt() { return tiltDeg; },
     get tiltDeg() { return tiltDeg; },
     get hopY() { return hopY; },
     get edgePeekSide() { return edgePeekSide; },
     get edgePeekHover() { return edgePeekHover; },
+    get edgeExitSide() { return edgeExitSide; },
     step,
     beginDrag,
+    setDragSleeping,
     updateDrag,
     endDrag,
+    triggerDropSettle,
     enterEdgePeek,
     setEdgePeekHover,
     exitEdgePeek,
@@ -1187,7 +1371,6 @@ export function createPlushPhysics(initial = {}) {
     applyCollision,
     applyCollisionImpulse,
     startWalk,
-    chaseTargetX,
     stopWalk,
     triggerSquash,
     impulseSquash,
@@ -1196,6 +1379,7 @@ export function createPlushPhysics(initial = {}) {
     setDesktopGeometry,
     setSize,
     setPosition,
+    setKinematicVelocity,
     setFacing,
     flipFacing,
     setPhysicsParams,
@@ -1205,6 +1389,8 @@ export function createPlushPhysics(initial = {}) {
     getState: () => ({
       x,
       y,
+      subX: x - Math.floor(x),
+      subY: y - Math.floor(y),
       vx,
       vy,
       mode,
@@ -1212,9 +1398,12 @@ export function createPlushPhysics(initial = {}) {
       tiltDeg,
       tilt: tiltDeg,
       hopY,
+      scaleX: 1 + (1 - currentScaleY) * 0.42,
+      scaleY: currentScaleY,
       size,
       edgePeekSide,
       edgePeekHover,
+      edgeExitSide,
       grounded: isGrounded(),
       edge: nearHorizontalEdge()
     })

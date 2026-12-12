@@ -3,30 +3,55 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ktn-skin:; img-src 'self' ktn-skin: data: blob:; media-src 'self' ktn-skin: data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ktn-skin:; img-src 'self' ktn-skin: data: blob:; media-src 'self' ktn-skin: data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self';" />
   <title>藤田ことね Desktop Pet</title>
+  <link rel="stylesheet" href="./gakumas-theme.css" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Opt-in VP9-Alpha 1/255 alpha-fix filter (activated only when html.pet-alpha-fix is set) -->
-  <svg width="0" height="0" aria-hidden="true" style="position:fixed;width:0;height:0;pointer-events:none;overflow:hidden;">
+  <!-- Opt-in VP9-Alpha 1/255 alpha-fix filter (activated when html.pet-alpha-fix is set) -->
+  <svg class="ktn-svg-defs" width="0" height="0" aria-hidden="true">
     <defs>
       <filter id="ktn-alpha-fix">
         <feComponentTransfer>
-          <feFuncA type="linear" slope="1" intercept="-0.0039215686" />
+          <feFuncA type="linear" slope="1.003937" intercept="-0.003937" />
         </feComponentTransfer>
       </filter>
     </defs>
   </svg>
   <canvas id="fx-canvas" aria-hidden="true"></canvas>
 
-  <!-- Single-pet local window stage (each pet owns its own compact transparent BrowserWindow) -->
+  <!-- Kotone desktop companion stage -->
   <div id="pets-stage"></div>
 
-  <!-- Overhead Todo bubble panel (local to this pet window) -->
-  <div id="todo-panel" hidden></div>
+  <!-- Commu Speech Bubble Blueprint (cloned by app.mjs onto the pet actor) -->
+  <template id="speech-bubble-template">
+    <div id="speech-bubble" class="speech-bubble" hidden role="status" aria-live="polite">
+      <div class="bubble-nameplate" aria-hidden="true">
+        <span class="bubble-nameplate-star">✦</span>
+        <span class="bubble-nameplate-name">ことね</span>
+      </div>
+      <div class="speech-body">
+        <div class="speech-text"></div>
+        <div class="speech-inner-divider gk-sparkle-divider" hidden aria-hidden="true">
+          <span class="gk-star">✦</span>
+        </div>
+        <div class="speech-inner" hidden>
+          <span class="speech-inner-tag">小声</span>
+          <span class="speech-inner-text"></span>
+        </div>
+        <img class="speech-meme" alt="" hidden />
+        <div class="bubble-actions" hidden></div>
+      </div>
+      <button type="button" class="voice-badge" hidden aria-label="语音状态"></button>
+      <div class="bubble-tail"></div>
+    </div>
+  </template>
 
-  <!-- Inline Floating Quick-Chat popup (dsh-pet parity) -->
+  <!-- Hatsuboshi 6-Node Smart Star-Ring Quick Dock -->
+  <div id="star-ring-root" class="star-ring-root" hidden aria-hidden="true"></div>
+
+  <!-- Inline Floating Quick-Chat popup -->
   <div id="quick-chat-host" hidden></div>
 
   <script type="module" src="./app.mjs"></script>

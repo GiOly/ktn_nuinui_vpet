@@ -1,16 +1,15 @@
 /**
- * Electron main process entry point (full dsh-pet standalone feature parity).
+ * Electron main process entry point — Pure Fujita Kotone Companion Core (single-pet casual skin).
  * Integrates:
- *   - Multi-pet skins & custom ktn-skin:// protocol
- *   - Overlay, Chat, and Settings windows
- *   - Edge-TTS voice synthesis, OpenAI-compatible AI chat/whisper/sleep-talk
- *   - Todo list + tiered due reminders
- *   - Zero-key Open-Meteo Weather & IP geolocation
- *   - 6-tier Balance polling & 6-tier Work Status + OS Notifications
- *   - Full localhost HTTP & Hook API (long-polling /api/state + lock + CRUD)
+ *   - True portable `data/` detection & hardened config persistence
+ *   - Casual Kotone skin & custom `ktn-skin://` streaming protocol
+ *   - 3 sandboxed windows (Main Pet, Chat, Settings) with DPI linearization & multi-monitor recovery
+ *   - Layer 0 offline `voice-pack` + local 12-style Irodori-TTS + bilingual Edge-TTS + opt-in SAPI
+ *   - OpenAI-compatible SSE streaming AI chat, 4-layer World-Info persona, whisper & local sleep-talk
+ *   - 3-tier Presence Mode (`active` / `focus` / `quiet`), Windows auto-fullscreen sensing & proactive arbitrator
  */
 
-import { app, globalShortcut, ipcMain, protocol, screen } from 'electron';
+import { app, globalShortcut, ipcMain, powerMonitor, protocol, screen } from 'electron';
 import { createReadStream, existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -19,41 +18,43 @@ import { fileURLToPath } from 'node:url';
 import {
   BASE_PET_SIZE,
   DEFAULT_CONFIG,
-  DEFAULT_HTTP_HOST,
   DEFAULT_SHORTCUT,
-  DEFAULT_WORK_STATUS_TEXTS,
-  SKIN_PROTOCOL,
-  WORK_STATUS_LEVELS
+  SKIN_PROTOCOL
 } from '../core/constants.mjs';
 import {
-  BALANCE_TIER_QUOTES_JA,
-  DEFAULT_WORK_STATUS_JA,
   getPrecacheQuoteEntries,
+  pickLocalWhisper,
   pickQuotePair
 } from '../core/quotes.mjs';
 import {
-  listSkins,
-  loadSkinPack,
+  loadCasualSkinPack,
   mimeTypeForPath,
   serializeSkinForRenderer
 } from '../core/skin-loader.mjs';
-import { createConfigStore } from './config-store.mjs';
+import { pickActionForSpeakingStyle } from '../core/state-machine.mjs';
+import {
+  createConfigStore,
+  resolvePortableDataDir,
+  stripMaskedSecrets
+} from './config-store.mjs';
 import { DPI_PROBE_MARK, initDpiLinearization } from './dpi.mjs';
-import { createHttpApiServer } from './http-api.mjs';
 import { createAiService } from './services/ai-service.mjs';
-import { createBalanceService } from './services/balance-service.mjs';
 import { createIrodoriManager } from './services/irodori-manager.mjs';
 import { createNotifyService } from './services/notify-service.mjs';
-import { createQuietMode } from './services/quiet-mode.mjs';
-import { createTodoService, formatTodoReminderText } from './services/todo-service.mjs';
+import {
+  createQuietMode,
+  createWindowsEnvProbe,
+  QUIET_REPORT_VOICE_JA
+} from './services/quiet-mode.mjs';
 import {
   cleanTextForTts,
   createVoiceService,
   hasJapaneseKana
 } from './services/voice-service.mjs';
-import { createWeatherService } from './services/weather-service.mjs';
 import { createAppTray } from './tray.mjs';
 import { createWindowManager } from './window-manager.mjs';
+
+const MAIN_PET_ID = 'main';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -72,7 +73,7 @@ for (const stream of [process.stdout, process.stderr]) {
   stream?.on?.('error', () => {});
 }
 
-// Windows DWM black-screen & virtual-display GPU sandbox guard (exact dsh-pet main.js parity)
+// Windows DWM black-screen & virtual-display GPU sandbox guard
 if (process.platform === 'win32') {
   app.disableHardwareAcceleration();
   if (process.env.KTN_GPU_SANDBOX !== '1') {
@@ -82,6 +83,24 @@ if (process.platform === 'win32') {
 }
 
 const dpi = initDpiLinearization({ app, mainPath: __filename });
+
+// True portable mode detection: sibling writable `data/` (or `KTN_DATA_DIR`) overrides userData
+// BEFORE single-instance lock & Chromium cache initialization.
+if (!dpi.dpiProbe) {
+  try {
+    const portableRes = resolvePortableDataDir({
+      defaultUserDataDir: app.getPath('userData'),
+      execPath: process.execPath,
+      isPackaged: app.isPackaged,
+      appDir: app.isPackaged ? dirname(process.execPath) : projectRoot
+    });
+    if (portableRes?.portable && portableRes.dir) {
+      app.setPath('userData', portableRes.dir);
+    }
+  } catch (err) {
+    console.warn('[main] portable dataDir detection failed, falling back to default userData:', err?.message || err);
+  }
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -110,36 +129,36 @@ if (dpi.dpiProbe) {
   app.quit();
 } else {
   let configStore;
-  const loadedSkins = new Map(); // skinId -> loadedSkinPack
+  let casualSkinPack;
   let windowManager;
   let appTray;
-  let httpServer;
   let irodoriManager;
   let voiceService;
-  let weatherService;
-  let todoService;
-  let balanceService;
   let notifyService;
   let aiService;
   let quietMode;
 
   let whisperTimer = null;
   let sleepTalkTimer = null;
-  let todoTimer = null;
-  let balanceTimer = null;
+  let proactiveRetryTimer = null;
   let isPowerPaused = false;
   let isExiting = false;
   let bubbleSeq = 0;
-  let workStatusSeq = 0;
   let precacheAbortController = null;
   let quietReportInFlight = false;
   let hideRecoveryHintShown = false;
   let hotkeysSuspended = false;
   let hotkeyStatus = {};
   let quoteVoiceSeq = 0;
-  const quoteVoiceTokenByPet = new Map(); // petId -> { token: number, controller: AbortController }
+  let activeQuoteVoice = null; // { token: number, controller: AbortController }
+  const activeChatStreams = new Map(); // requestId -> AbortController
+  const activeChatThinkingReleasers = new Map(); // requestId -> ({ handedOffToSay, reason }) => void
+  let activeChatThinkingCount = 0;
+  let lastProactiveBubbleAt = 0;
 
   const PASSIVE_TTS_TIMEOUT_MS = 12_000;
+  const PROACTIVE_MIN_INTERVAL_MS = 45_000;
+  const SHUTDOWN_TIMEOUT_MS = 3_500;
   const QUIET_ACTION_DURATIONS = Object.freeze({
     'quiet-off': 0,
     'quiet-15m': 15 * 60_000,
@@ -158,72 +177,25 @@ if (dpi.dpiProbe) {
     action: 'idle',
     sleeping: false,
     dragging: false,
-    activeToy: 'none',
     bubbleText: '',
-    todoOpen: false,
-    petCount: 1,
     petsState: {},
     x: 0,
     y: 0
   };
-
-  function getDefaultPetId() {
-    return configStore?.get?.()?.pets?.[0]?.id || 'main';
-  }
 
   function nextBubbleId() {
     bubbleSeq += 1;
     return `b_${Date.now()}_${bubbleSeq}`;
   }
 
-  function isPetSleeping(petId = getDefaultPetId()) {
-    const targetId = petId || getDefaultPetId();
-    const per = runtimeState.petsState?.[targetId];
+  function isPetSleeping() {
+    const per = runtimeState.petsState?.[MAIN_PET_ID];
     if (per && typeof per.sleeping === 'boolean') return per.sleeping;
-    return targetId === getDefaultPetId() ? Boolean(runtimeState.sleeping) : false;
+    return Boolean(runtimeState.sleeping);
   }
 
   function isBackgroundPaused() {
     return isPowerPaused || Boolean(windowManager?.isPaused?.()) || !windowManager?.isVisible?.();
-  }
-
-  function ensureSkinLoaded(skinId) {
-    const id = skinId || 'casual';
-    if (!loadedSkins.has(id)) {
-      const pack = loadSkinPack(skinsDir, id);
-      loadedSkins.set(pack.id, pack);
-      return pack;
-    }
-    return loadedSkins.get(id);
-  }
-
-  function loadAllAvailableSkins() {
-    loadedSkins.clear();
-    const skins = listSkins(skinsDir);
-    if (skins.length === 0) {
-      const fallback = loadSkinPack(skinsDir, 'casual');
-      loadedSkins.set(fallback.id, fallback);
-    } else {
-      for (const s of skins) {
-        const pack = loadSkinPack(skinsDir, s.id);
-        loadedSkins.set(pack.id, pack);
-      }
-    }
-  }
-
-  function getSkinForPet(petId = getDefaultPetId()) {
-    const targetId = petId || getDefaultPetId();
-    const cfg = configStore.get();
-    const pet = (cfg.pets || []).find(p => p.id === targetId) || cfg.pets?.[0];
-    return ensureSkinLoaded(pet?.skin || cfg.skin || 'casual');
-  }
-
-  function serializeAllSkins() {
-    const map = {};
-    for (const [id, pack] of loadedSkins.entries()) {
-      map[id] = serializeSkinForRenderer(pack);
-    }
-    return map;
   }
 
   function syncAutoStart(enabled) {
@@ -289,20 +261,6 @@ if (dpi.dpiProbe) {
       });
   }
 
-  function pickJaEntry(entry) {
-    if (!entry) return null;
-    if (Array.isArray(entry)) {
-      if (entry.length === 0) return null;
-      return pickJaEntry(entry[Math.floor(Math.random() * entry.length)]);
-    }
-    if (typeof entry === 'string') return { ja: entry, style: undefined };
-    if (typeof entry === 'object') {
-      const ja = String(entry.ja || entry.voiceText || entry.text || '').trim();
-      return ja ? { ja, style: entry.style || undefined } : null;
-    }
-    return null;
-  }
-
   function isBilingualIrodoriMode(cfg = configStore?.get?.(), voiceOverride = null) {
     const voice = {
       ...(cfg?.voice || {}),
@@ -336,7 +294,16 @@ if (dpi.dpiProbe) {
       if (cleanedPrimary && hasKanaFn(cleanedPrimary)) {
         return { text: cleanedPrimary, style: style || undefined, mood: mood || undefined };
       }
-      // Never feed pure Chinese text to the Japanese Irodori model
+      // Never feed pure Chinese text to the Japanese Irodori model;
+      // if Edge fallback is enabled, route the Chinese line cleanly to Edge-TTS instead of dropping silent.
+      const offlineMode = String(voice.offlineFallbackMode || '').trim().toLowerCase();
+      const allowEdgeFallback = offlineMode === 'edge' || (offlineMode === '' && Boolean(voice.irodoriFallbackToEdge));
+      if (allowEdgeFallback) {
+        const cleanedZh = cleanFn(text, { language: 'zh' });
+        if (cleanedZh) {
+          return { text: cleanedZh, style: style || undefined, mood: mood || undefined, providerOverride: 'edge' };
+        }
+      }
       return null;
     }
 
@@ -367,12 +334,16 @@ if (dpi.dpiProbe) {
       .join('+');
   }
 
-  function handleNotificationClick({ petId = getDefaultPetId(), preferChat = false } = {}) {
+  function handleNotificationClick({ category = null, preferChat = false } = {}) {
     const wasHidden = Boolean(windowManager && !windowManager.isVisible());
-    windowManager?.focusFromNotification?.({ petId: petId || getDefaultPetId(), preferChat });
+    windowManager?.focusFromNotification?.({
+      category,
+      petId: MAIN_PET_ID,
+      preferChat: Boolean(preferChat)
+    });
     if (wasHidden) {
       appTray?.refresh();
-      flushQuietReport().catch(() => {});
+      emitDeferredBadgeOrFlush();
     }
   }
 
@@ -392,20 +363,21 @@ if (dpi.dpiProbe) {
     const lang = cfg?.language === 'ja' ? 'ja' : 'zh';
     const text = lang === 'ja'
       ? (accDisplay
-        ? `マウス透過をオンにしたっす！トレイを右クリックか ${accDisplay} で解除できますよ♪`
-        : 'マウス透過をオンにしたっす！トレイアイコンを右クリックで解除できますよ♪')
+        ? `マウス透過をオンにしましたよぉ！トレイを右クリックか ${accDisplay} で解除できますからね♪`
+        : 'マウス透過をオンにしましたよぉ！トレイアイコンを右クリックで解除できますからね♪')
       : (accDisplay
-        ? `已开启鼠标穿透，右键托盘或按 ${accDisplay} 可取消穿透`
-        : '已开启鼠标穿透，右键系统托盘图标可取消穿透');
+        ? `已开启鼠标穿透，右键托盘或按 ${accDisplay} 可随时取消穿透♪`
+        : '已开启鼠标穿透，右键系统托盘图标可随时取消穿透♪');
     windowManager?.sendCommand({
       type: 'recovery-hint',
-      petId: getDefaultPetId(),
+      petId: MAIN_PET_ID,
       text,
-      durationMs: 6500
+      durationMs: 4800
     });
     notifyService?.notify({
-      title: lang === 'ja' ? '藤田ことね · マウス透過オン' : '藤田ことね · 已开启鼠标穿透',
+      title: lang === 'ja' ? 'ことね · マウス透過オン' : 'ことね · 已开启鼠标穿透',
       body: text,
+      category: 'recovery',
       onClick: () => handleNotificationClick()
     }, { force: true });
   }
@@ -418,14 +390,15 @@ if (dpi.dpiProbe) {
     const lang = cfg?.language === 'ja' ? 'ja' : 'zh';
     const body = lang === 'ja'
       ? (accDisplay
-        ? `ことねはトレイに隠れてるっす！ダブルクリックか ${accDisplay} でいつでも再表示できますよ♪`
-        : 'ことねはトレイに隠れてるっす！トレイアイコンをダブルクリックで再表示できますよ♪')
+        ? `ことねはトレイで待機してますよぉ！クリックか ${accDisplay} でいつでも戻ってきまーす♪`
+        : 'ことねはトレイで待機してますよぉ！トレイアイコンをクリックでいつでも戻ってきまーす♪')
       : (accDisplay
-        ? `桌宠已隐藏至系统托盘，双击托盘图标或按 ${accDisplay} 可随时恢复显示♪`
-        : '桌宠已隐藏至系统托盘，双击托盘图标可随时恢复显示♪');
+        ? `ことね躲进系统托盘啦～点击托盘图标或按 ${accDisplay} 就能随时叫我出来♪`
+        : 'ことね躲进系统托盘啦～点击托盘图标就能随时叫我出来♪');
     const shown = Boolean(notifyService?.notify({
-      title: lang === 'ja' ? '藤田ことね · トレイに最小化しました' : '藤田ことね · 已隐藏到系统托盘',
+      title: lang === 'ja' ? 'ことね · トレイに最小化しました' : 'ことね · 已最小化到托盘',
       body,
+      category: 'recovery',
       onClick: () => handleNotificationClick()
     }, { force: true }));
     if (shown) {
@@ -434,11 +407,32 @@ if (dpi.dpiProbe) {
     return shown;
   }
 
+  function emitQuietDeferredBadge() {
+    if (!quietMode || quietMode.isQuiet()) return false;
+    if (!windowManager?.isVisible?.() || isPowerPaused) return false;
+    const items = quietMode.getDeferred?.() || [];
+    if (items.length === 0) return false;
+    windowManager?.sendCommand({
+      type: 'quiet-deferred-badge',
+      petId: MAIN_PET_ID,
+      count: items.length,
+      items,
+      voiceText: QUIET_REPORT_VOICE_JA,
+      style: 'Warm'
+    });
+    return true;
+  }
+
+  function emitDeferredBadgeOrFlush() {
+    if (!emitQuietDeferredBadge()) {
+      flushQuietReport().catch(() => {});
+    }
+  }
+
   async function flushQuietReport() {
     if (!quietMode || quietMode.isQuiet() || quietReportInFlight) return false;
     if (!windowManager?.isVisible?.() || isPowerPaused) return false;
-    const targetId = getDefaultPetId();
-    if (isPetSleeping(targetId)) return false;
+    if (isPetSleeping()) return false;
     const cfg = configStore.get();
     const report = quietMode.takeReport({ language: cfg.language });
     if (!report) return false;
@@ -451,7 +445,7 @@ if (dpi.dpiProbe) {
       let audioDataUrl = null;
       let voiceFailed = false;
 
-      if (cfg.voice?.enabled && !isPetSleeping(targetId)) {
+      if (cfg.voice?.enabled && !isPetSleeping()) {
         const voiceRes = await synthesizePreBufferedVoice({
           text,
           jaText,
@@ -464,13 +458,13 @@ if (dpi.dpiProbe) {
         voiceFailed = voiceRes.voiceFailed;
       }
 
-      if (quietMode.isQuiet() || !windowManager?.isVisible?.() || isPowerPaused || isPetSleeping(targetId)) {
+      if (quietMode.isQuiet() || !windowManager?.isVisible?.() || isPowerPaused || isPetSleeping()) {
         return false;
       }
 
       windowManager?.sendCommand({
         type: 'quiet-report',
-        petId: targetId,
+        petId: MAIN_PET_ID,
         bubbleId: nextBubbleId(),
         reportId: report.reportId,
         text,
@@ -511,13 +505,26 @@ if (dpi.dpiProbe) {
     return applyQuietDuration(action);
   }
 
+  function applyPresenceMode(rawMode) {
+    if (!quietMode) return null;
+    const mode = String(rawMode || 'active').trim().toLowerCase();
+    const state = quietMode.setPresenceMode(mode);
+    if (mode === 'active' || mode === 'focus') {
+      const cur = configStore.get();
+      if (cur?.quiet?.presenceMode !== mode) {
+        configStore.update({ quiet: { ...(cur.quiet || {}), presenceMode: mode } }, { background: true });
+      }
+    }
+    return state;
+  }
+
   function handleToggleVisibility() {
     const nowVisible = windowManager?.toggleVisibility();
     appTray?.refresh();
     if (nowVisible === false) {
       emitFirstHideRecoveryHint(configStore.get());
     } else if (nowVisible === true) {
-      flushQuietReport().catch(() => {});
+      emitDeferredBadgeOrFlush();
     }
     return nowVisible;
   }
@@ -539,38 +546,39 @@ if (dpi.dpiProbe) {
         handleToggleVisibility();
       },
       quickChat: () => {
-        const targetId = getDefaultPetId();
         if (windowManager && !windowManager.isVisible()) {
           windowManager.setVisible(true);
           appTray?.refresh();
-          flushQuietReport().catch(() => {});
+          emitDeferredBadgeOrFlush();
         }
-        if (isPetSleeping(targetId)) {
-          refuseWhileSleeping(targetId);
+        if (isPetSleeping()) {
+          refuseWhileSleeping();
           return;
         }
-        windowManager?.setPetFocusable(targetId, true, { focus: true });
-        windowManager?.sendCommand({ type: 'open-quick-chat', petId: targetId });
+        windowManager?.setPetFocusable(MAIN_PET_ID, true, { focus: true });
+        windowManager?.sendCommand({ type: 'open-quick-chat', petId: MAIN_PET_ID });
       },
       toggleQuiet: () => {
         if (!quietMode) return;
-        const targetId = getDefaultPetId();
         const lang = configStore.get()?.language === 'ja' ? 'ja' : 'zh';
         if (quietMode.isQuiet()) {
-          windowManager?.sendCommand({
-            type: 'recovery-hint',
-            petId: targetId,
-            text: lang === 'ja' ? '通知オフを解除しました ♪' : '免打扰已关闭 ♪',
-            durationMs: 2800
-          });
+          const hasDeferred = (quietMode.getDeferred?.() || []).length > 0;
           quietMode.setQuiet(0);
+          if (!hasDeferred) {
+            windowManager?.sendCommand({
+              type: 'recovery-hint',
+              petId: MAIN_PET_ID,
+              text: lang === 'ja' ? '通知オフを解除しましたよぉ♪' : '免打扰已关闭啦♪',
+              durationMs: 2600
+            });
+          }
         } else {
           quietMode.setQuiet(Infinity);
           windowManager?.sendCommand({
             type: 'recovery-hint',
-            petId: targetId,
-            text: lang === 'ja' ? '通知オフにしました 🔕' : '已开启免打扰 🔕',
-            durationMs: 2800
+            petId: MAIN_PET_ID,
+            text: lang === 'ja' ? '静かにしてますね 🔕' : '已开启免打扰，ことね先乖乖安静着 🔕',
+            durationMs: 2600
           });
         }
       },
@@ -633,8 +641,44 @@ if (dpi.dpiProbe) {
       mimeType: res.mimeType || res.mime || 'audio/wav',
       provider: res.provider || voiceCfg.provider || 'irodori',
       cached: Boolean(res.cached),
+      bundled: Boolean(res.bundled),
       buffer: res.buffer || null
     };
+  }
+
+  function getSystemIdleSeconds() {
+    try {
+      const sec = powerMonitor?.getSystemIdleTime?.();
+      return Number.isFinite(sec) ? sec : 999;
+    } catch {
+      return 999;
+    }
+  }
+
+  function noteProactiveBubble() {
+    lastProactiveBubbleAt = Date.now();
+  }
+
+  /**
+   * Unified main-process proactive interruption arbitrator.
+   * Coordinates quiet/focus modes, 45s minimum proactive cooldown, and user continuous typing guard (idle < 2s).
+   */
+  function evaluateProactiveGate({ kind = 'whisper', manual = false } = {}) {
+    if (manual) return { allow: true, reason: 'manual' };
+    if (isExiting || isPowerPaused) return { allow: false, reason: 'paused' };
+    if (quietMode?.isQuiet?.()) return { allow: false, reason: 'quiet' };
+    if (quietMode?.isFocusMode?.()) return { allow: false, reason: 'focus' };
+
+    if (kind === 'whisper') {
+      if (Date.now() - lastProactiveBubbleAt < PROACTIVE_MIN_INTERVAL_MS) {
+        return { allow: false, reason: 'cooldown' };
+      }
+      if (getSystemIdleSeconds() < 2) {
+        return { allow: false, reason: 'user-busy', retryAfterMs: 15_000 };
+      }
+    }
+
+    return { allow: true, reason: 'ok' };
   }
 
   async function synthesizePreBufferedVoice({
@@ -652,10 +696,15 @@ if (dpi.dpiProbe) {
       return { audioDataUrl: null, voiceFailed: false, skipped: true };
     }
 
+    const effectiveOverride = ttsInput.providerOverride
+      ? { ...(voiceCfgOverride && typeof voiceCfgOverride === 'object' ? voiceCfgOverride : {}), provider: ttsInput.providerOverride }
+      : voiceCfgOverride;
+
     let timer = null;
     try {
       const res = await Promise.race([
-        synthesizeVoiceUnified(ttsInput.text, voiceCfgOverride, {
+        synthesizeVoiceUnified(ttsInput.text, effectiveOverride, {
+          jaText,
           style: ttsInput.style,
           mood: ttsInput.mood,
           priority,
@@ -678,7 +727,7 @@ if (dpi.dpiProbe) {
   }
 
   function dispatchAsyncVoice({
-    petId = null,
+    petId = MAIN_PET_ID,
     bubbleId,
     text = '',
     jaText = '',
@@ -686,7 +735,8 @@ if (dpi.dpiProbe) {
     mood = null,
     priority = 'high',
     maxQueueWaitMs = 15_000,
-    voiceCfgOverride = null
+    voiceCfgOverride = null,
+    shouldDeliver = null
   }) {
     if (!bubbleId) return;
     const cfg = configStore.get();
@@ -699,14 +749,19 @@ if (dpi.dpiProbe) {
       });
       return;
     }
+    const effectiveOverride = ttsInput.providerOverride
+      ? { ...(voiceCfgOverride && typeof voiceCfgOverride === 'object' ? voiceCfgOverride : {}), provider: ttsInput.providerOverride }
+      : voiceCfgOverride;
     Promise.resolve()
-      .then(() => synthesizeVoiceUnified(ttsInput.text, voiceCfgOverride, {
+      .then(() => synthesizeVoiceUnified(ttsInput.text, effectiveOverride, {
+        jaText,
         style: ttsInput.style,
         mood: ttsInput.mood,
         priority,
         maxQueueWaitMs
       }))
       .then((res) => {
+        if (typeof shouldDeliver === 'function' && !shouldDeliver()) return;
         if (res?.audioDataUrl) {
           windowManager?.sendBubbleAudio(petId, {
             bubbleId,
@@ -722,6 +777,7 @@ if (dpi.dpiProbe) {
         }
       })
       .catch(() => {
+        if (typeof shouldDeliver === 'function' && !shouldDeliver()) return;
         windowManager?.sendBubbleAudio(petId, {
           bubbleId,
           audioDataUrl: null,
@@ -730,68 +786,116 @@ if (dpi.dpiProbe) {
       });
   }
 
-  function refuseWhileSleeping(petId = getDefaultPetId()) {
-    const targetId = petId || getDefaultPetId();
-    const lang = configStore.get().language === 'ja' ? 'ja' : 'zh';
-    const lines = lang === 'ja'
-      ? ['むにゃ……あと5分だけ寝かせてくださいよぉ……', 'すやぁ……今はオフモードっす……']
-      : ['唔……让我再睡五分钟嘛制作人……', '呼啊……现在是偶像充电时间，别吵我啦……'];
-    const text = lines[Math.floor(Math.random() * lines.length)];
+  function refuseWhileSleeping() {
+    const cfg = configStore.get();
+    const lang = cfg.language === 'ja' ? 'ja' : 'zh';
+    const pair = pickQuotePair('sleep_refuse', lang) || {
+      text: lang === 'ja' ? 'むにゃ……あと5分だけ寝かせてくださいよぉ……' : '唔……让我再睡五分钟嘛制作人……',
+      voiceText: 'むにゃ……あと5分だけ寝かせてくださいよぉ……',
+      style: 'Whisper'
+    };
+    const bubbleId = nextBubbleId();
+    const wantVoice = Boolean(cfg.voice?.enabled && !quietMode?.isQuiet?.());
+    const ttsInput = wantVoice
+      ? resolveTtsInput({ text: pair.text, jaText: pair.voiceText, style: pair.style, mood: 'sleep_refuse', config: cfg })
+      : null;
+    const baseVol = Number.isFinite(cfg.voice?.volume) ? cfg.voice.volume : 0.85;
     windowManager?.sendCommand({
       type: 'say',
-      petId: targetId,
-      bubbleId: nextBubbleId(),
-      text,
+      petId: MAIN_PET_ID,
+      bubbleId,
+      text: pair.text,
+      style: pair.style,
       allowWhileSleeping: true,
-      durationMs: 3600
+      hasAnimation: true,
+      voicePending: Boolean(ttsInput),
+      audioVolume: Math.max(0, Math.min(1, baseVol * 0.55)),
+      durationMs: 3800
     });
-    return { refused: 'sleeping', text };
+    if (ttsInput) {
+      dispatchAsyncVoice({
+        petId: MAIN_PET_ID,
+        bubbleId,
+        text: pair.text,
+        jaText: pair.voiceText,
+        style: pair.style,
+        mood: 'sleep_refuse',
+        priority: 'high'
+      });
+    }
+    return { refused: 'sleeping', text: pair.text };
   }
 
-  function pickLocalWhisperPair(lang, sleeping = false) {
-    if (sleeping) {
-      if (typeof pickQuotePair === 'function') {
-        const pair = pickQuotePair('sleep_mumble', lang);
-        if (pair?.text) {
-          return { text: pair.text, jaText: pair.voiceText || '', style: pair.style || 'Whisper' };
-        }
+  function pickLocalWhisperPair(lang, sleeping = false, userBirthday = '') {
+    if (typeof pickLocalWhisper === 'function') {
+      const pair = pickLocalWhisper(lang, { sleeping, userBirthday });
+      if (pair?.text) {
+        return {
+          text: pair.text,
+          jaText: pair.voiceText || '',
+          style: pair.style || (sleeping ? 'Whisper' : 'Warm')
+        };
       }
-      const sleepPairs = [
-        { zh: '唔嗯……姐姐会努力的啦……小不点们要乖乖的哦……', ja: 'むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……', style: 'Whisper' },
-        { zh: '呼呼……存折后面又多了一个零……', ja: 'すやぁ……通帳のゼロが増えたっす……', style: 'Whisper' }
-      ];
-      const item = sleepPairs[Math.floor(Math.random() * sleepPairs.length)];
-      return { text: lang === 'ja' ? item.ja : item.zh, jaText: item.ja, style: item.style };
     }
-    const localPairs = [
-      { zh: '欸欸制作人，忙完记得稍微歇口气哦～♪', ja: 'ねえねえプロデューサー、ちょっと休憩しません？♪', style: 'Warm' },
-      { zh: '今天的世界第一可爱的我也在桌面上努力营业哦！', ja: '今日も世界一可愛いあたし、ちゃーんと見ててくださいねっ！', style: 'Happy' },
-      { zh: '呼呼呼，下一个工作也要努力多赚点钱哦～♪', ja: 'くふふ、次のお仕事もガンバって稼ぐっすよぉ～♪', style: 'Playful' }
-    ];
-    const item = localPairs[Math.floor(Math.random() * localPairs.length)];
-    return { text: lang === 'ja' ? item.ja : item.zh, jaText: item.ja, style: item.style };
+    if (sleeping && typeof pickQuotePair === 'function') {
+      const pair = pickQuotePair('sleep_mumble', lang);
+      if (pair?.text) {
+        return { text: pair.text, jaText: pair.voiceText || '', style: pair.style || 'Whisper' };
+      }
+    }
+    const fallbackJa = sleeping
+      ? 'むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……'
+      : 'ねえねえプロデューサー、ちょっと休憩しません？♪';
+    const fallbackZh = sleeping
+      ? '唔嗯……姐姐会努力的啦……小不点们要乖乖的哦……'
+      : '欸欸制作人，忙完记得稍微歇口气哦～♪';
+    return {
+      text: lang === 'ja' ? fallbackJa : fallbackZh,
+      jaText: fallbackJa,
+      style: sleeping ? 'Whisper' : 'Warm'
+    };
   }
 
-  async function runWhisper(petId = getDefaultPetId(), { manual = false } = {}) {
-    const targetId = petId || getDefaultPetId();
+  function scheduleProactiveRetry(delayMs, fn) {
+    if (proactiveRetryTimer || isExiting) return;
+    proactiveRetryTimer = setTimeout(() => {
+      proactiveRetryTimer = null;
+      if (isExiting || isBackgroundPaused()) return;
+      Promise.resolve().then(fn).catch(() => {});
+    }, Math.max(3000, delayMs));
+    proactiveRetryTimer.unref?.();
+  }
+
+  async function runWhisper({ manual = false, localOnly = false } = {}) {
     const cfg = configStore.get();
-    const sleeping = isPetSleeping(targetId);
+    const sleeping = isPetSleeping();
     if (sleeping && manual) {
-      return refuseWhileSleeping(targetId);
+      return refuseWhileSleeping();
     }
-    if (!manual && quietMode?.isQuiet?.()) {
-      return { skipped: 'quiet' };
+    if (!manual) {
+      const gate = evaluateProactiveGate({ kind: sleeping ? 'sleep-talk' : 'whisper', manual: false });
+      if (!gate.allow) {
+        if (gate.reason === 'user-busy' && gate.retryAfterMs && !sleeping) {
+          scheduleProactiveRetry(gate.retryAfterMs, () => runWhisper({ manual: false, localOnly }));
+        }
+        return { skipped: gate.reason };
+      }
     }
-    const skin = getSkinForPet(targetId);
+
     const bilingualVoice = isBilingualIrodoriMode(cfg);
+    const userBirthday = cfg.ai?.userBirthday || '';
     let text = '';
     let jaText = '';
     let style = null;
     let memeUrl = null;
-    if (cfg.ai?.enabled && cfg.ai?.apiKey) {
+    let llmAction = null;
+
+    // Sleep-talk always uses local quotes so sleeping NEVER burns LLM API quota
+    const useLlm = !localOnly && !sleeping && Boolean(cfg.ai?.enabled && cfg.ai?.apiKey);
+    if (useLlm) {
       try {
         const res = await aiService.whisper({
-          petId: targetId,
+          petId: MAIN_PET_ID,
           sleeping,
           bilingualVoice,
           context: { bilingualVoice }
@@ -800,20 +904,21 @@ if (dpi.dpiProbe) {
         jaText = res?.jaText || '';
         style = res?.style || null;
         memeUrl = res?.memeUrl || null;
+        llmAction = res?.action || null;
       } catch {
-        const fallback = pickLocalWhisperPair(cfg.language, sleeping);
+        const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
         text = fallback.text;
         jaText = fallback.jaText;
         style = fallback.style;
       }
     } else {
-      const fallback = pickLocalWhisperPair(cfg.language, sleeping);
+      const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
       text = fallback.text;
       jaText = fallback.jaText;
       style = fallback.style;
     }
     if (!text) {
-      const fallback = pickLocalWhisperPair(cfg.language, sleeping);
+      const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
       text = fallback.text;
       jaText = fallback.jaText;
       style = fallback.style;
@@ -822,18 +927,23 @@ if (dpi.dpiProbe) {
     const wantVoice = manual
       ? Boolean(cfg.voice?.enabled && !sleeping)
       : Boolean(cfg.voice?.enabled && cfg.voice?.voiceWhisperEnabled && !sleeping);
-    const whisperPool = skin.pools?.events?.whisper || ['idle_wave'];
-    const action = sleeping ? undefined : whisperPool[Math.floor(Math.random() * whisperPool.length)];
-    const mood = sleeping ? 'sleep' : (action || 'playful');
+    const action = sleeping
+      ? undefined
+      : (llmAction || pickActionForSpeakingStyle(style, {
+          actions: casualSkinPack?.actions,
+          pools: casualSkinPack?.pools
+        }));
+    const mood = sleeping ? 'sleep' : (style || action || 'playful');
     const bubbleId = nextBubbleId();
 
     if (manual) {
       const ttsInput = wantVoice ? resolveTtsInput({ text, jaText, style, mood, config: cfg }) : null;
       windowManager?.sendCommand({
         type: 'say',
-        petId: targetId,
+        petId: MAIN_PET_ID,
         bubbleId,
         text,
+        style,
         action,
         memeUrl,
         voicePending: Boolean(ttsInput),
@@ -841,7 +951,7 @@ if (dpi.dpiProbe) {
       });
       if (ttsInput) {
         dispatchAsyncVoice({
-          petId: targetId,
+          petId: MAIN_PET_ID,
           bubbleId,
           text,
           jaText,
@@ -869,488 +979,296 @@ if (dpi.dpiProbe) {
       voiceFailed = voiceRes.voiceFailed;
     }
 
-    if (isBackgroundPaused() || quietMode?.isQuiet?.()) {
+    if (isBackgroundPaused() || quietMode?.isQuiet?.() || (!sleeping && quietMode?.isFocusMode?.())) {
       return { text, jaText, style, memeUrl, skipped: 'paused-or-quiet' };
     }
 
+    noteProactiveBubble();
     windowManager?.sendCommand({
       type: 'say',
-      petId: targetId,
+      petId: MAIN_PET_ID,
       bubbleId,
       text,
+      style,
       action,
       memeUrl,
       audioDataUrl,
       voicePending: false,
       voiceFailed,
       allowWhileSleeping: sleeping,
+      isAutoWhisper: true,
       durationMs: 5200
     });
     return { text, jaText, style, memeUrl };
   }
 
-  async function runWeather(petId = getDefaultPetId(), cityOverride = null) {
-    const targetId = petId || getDefaultPetId();
-    if (isPetSleeping(targetId)) return refuseWhileSleeping(targetId);
-    const cfg = configStore.get();
-    try {
-      const env = await weatherService.refresh(cityOverride);
-      const bubble = weatherService.formatBubble(env, cfg.language);
-      windowManager?.sendCommand({
-        type: 'say',
-        petId: targetId,
-        bubbleId: nextBubbleId(),
-        text: bubble,
-        weather: env,
-        action: 'idle_wave',
-        durationMs: 7500
-      });
-      return { ok: true, env, bubble };
-    } catch (err) {
-      const msg = `天气查询失败：${err?.message || err}`;
-      windowManager?.sendCommand({ type: 'say', petId: targetId, bubbleId: nextBubbleId(), text: msg, durationMs: 4800 });
-      return { ok: false, bubble: msg };
-    }
-  }
-
-  async function runBalanceForPets(petIds, overrideProvider = null, { manual = false } = {}) {
-    const cfg = configStore.get();
-    const res = await balanceService.query(overrideProvider);
-    const bubble = balanceService.formatBubble(res, cfg.language);
-    const awakeIds = petIds.filter((id) => !isPetSleeping(id));
-    if (awakeIds.length === 0) return { ...res, bubble };
-
-    const tierIdx = Math.max(0, Math.min(5, Number.isFinite(res?.tier) ? res.tier : 2));
-    const jaEntry = pickJaEntry(BALANCE_TIER_QUOTES_JA?.[tierIdx]);
-    const wantVoice = Boolean(
-      cfg.voice?.enabled &&
-      res?.available !== false &&
-      (manual || cfg.voice?.voiceNotifyEnabled || cfg.voice?.voiceBalanceEnabled)
-    );
-
-    let audioDataUrl = null;
-    let voiceFailed = false;
-    if (wantVoice) {
-      const voiceRes = await synthesizePreBufferedVoice({
-        text: bubble,
-        jaText: jaEntry?.ja || '',
-        style: jaEntry?.style || null,
-        mood: `balance_${tierIdx}`,
-        timeoutMs: PASSIVE_TTS_TIMEOUT_MS,
-        priority: manual ? 'high' : 'normal'
-      });
-      audioDataUrl = voiceRes.audioDataUrl;
-      voiceFailed = voiceRes.voiceFailed;
-    }
-
-    if (!manual && (isBackgroundPaused() || quietMode?.isQuiet?.())) {
-      return { ...res, bubble, skipped: 'paused-or-quiet' };
-    }
-
-    awakeIds.forEach((targetId, index) => {
-      const skin = getSkinForPet(targetId);
-      const tierAnims = skin.pools?.events?.balance || ['coin_sparkle', 'idol_cheer', 'idle', 'work_focus', 'pout', 'bounce_dizzy'];
-      const action = tierAnims[Math.max(0, Math.min(tierAnims.length - 1, tierIdx))];
-      windowManager?.sendCommand({
-        type: 'say',
-        petId: targetId,
-        bubbleId: nextBubbleId(),
-        text: bubble,
-        balance: res,
-        slot: 'balance',
-        action,
-        audioDataUrl: index === 0 ? audioDataUrl : null,
-        voicePending: false,
-        voiceFailed: index === 0 ? voiceFailed : false,
-        durationMs: 10_000
-      });
+  function beginChatThinking(source = 'chat', durationMs = 30_000) {
+    if (isExiting || isPetSleeping()) return () => {};
+    activeChatThinkingCount += 1;
+    windowManager?.sendCommand({
+      type: 'thinking-start',
+      petId: MAIN_PET_ID,
+      durationMs,
+      source
     });
-    return { ...res, bubble };
+    let released = false;
+    return ({ handedOffToSay = false, reason = 'done' } = {}) => {
+      if (released) return;
+      released = true;
+      activeChatThinkingCount = Math.max(0, activeChatThinkingCount - 1);
+      if (!handedOffToSay && activeChatThinkingCount === 0 && !isExiting) {
+        windowManager?.sendCommand({
+          type: 'thinking-end',
+          petId: MAIN_PET_ID,
+          reason
+        });
+      }
+    };
   }
 
-  async function runBalance(petId = getDefaultPetId(), overrideProvider = null) {
-    const targetId = petId || getDefaultPetId();
-    if (isPetSleeping(targetId)) return refuseWhileSleeping(targetId);
-    return runBalanceForPets([targetId], overrideProvider, { manual: true });
+  function emitChatReplyToPet(cfg, res) {
+    if (isPetSleeping()) return false;
+    const replyText = res?.reply?.text || '';
+    const replyJaText = res?.reply?.jaText || res?.jaText || '';
+    const replyStyle = res?.reply?.style || res?.style || null;
+    const replyMeme = res?.reply?.memeUrl || null;
+    const replyAction = res?.reply?.action || pickActionForSpeakingStyle(replyStyle, {
+      actions: casualSkinPack?.actions,
+      pools: casualSkinPack?.pools
+    });
+    if (!replyText && !replyMeme && !replyAction) return false;
+
+    const wantVoice = Boolean(cfg.voice?.enabled && (replyText || replyJaText));
+    const mood = replyStyle || replyAction || 'happy';
+    const ttsInput = wantVoice
+      ? resolveTtsInput({ text: replyText, jaText: replyJaText, style: replyStyle, mood, config: cfg })
+      : null;
+    const bubbleId = nextBubbleId();
+    windowManager?.sendCommand({
+      type: 'say',
+      petId: MAIN_PET_ID,
+      bubbleId,
+      text: replyText,
+      style: replyStyle,
+      action: replyAction,
+      memeUrl: replyMeme,
+      voicePending: Boolean(ttsInput),
+      durationMs: 5600
+    });
+    if (ttsInput) {
+      dispatchAsyncVoice({
+        petId: MAIN_PET_ID,
+        bubbleId,
+        text: replyText,
+        jaText: replyJaText,
+        style: replyStyle,
+        mood,
+        priority: 'high'
+      });
+    }
+    return true;
   }
 
-  async function handleChatSend({ petId = getDefaultPetId(), text, imageDataUrl } = {}) {
-    const targetId = petId || getDefaultPetId();
+  function formatChatErrorResult(err) {
+    if (err?.name === 'AbortError' || err?.code === 'ABORTED') {
+      return { error: '已停止生成', aborted: true, code: 'ABORTED' };
+    }
+    if (err?.code === 'provider-missing') {
+      return {
+        error: '尚未配置 AI API Key / 模型，请在「设置 → 对话与人设」中填写。',
+        code: 'NO_API_KEY'
+      };
+    }
+    return {
+      error: err?.message || '请求失败',
+      code: err?.code || 'CHAT_ERROR'
+    };
+  }
+
+  async function handleChatSend({ text, imageDataUrl } = {}) {
     const cfg = configStore.get();
     if (!cfg.ai?.enabled) {
-      return { error: '尚未开启 AI 对话开关，请在「设置 → AI 与余额」中启用 AI 功能。' };
+      return {
+        error: '尚未开启 AI 对话开关，请在「设置 → 对话与人设」中启用 AI 功能。',
+        code: 'AI_DISABLED'
+      };
     }
+    if (!String(cfg.ai?.apiKey || '').trim()) {
+      return {
+        error: '尚未配置 AI API Key / 模型，请在「设置 → 对话与人设」中填写。',
+        code: 'NO_API_KEY'
+      };
+    }
+    const releaseThinking = beginChatThinking('chat');
     try {
       const bilingualVoice = isBilingualIrodoriMode(cfg);
       const res = await aiService.chat({
-        petId: targetId,
+        petId: MAIN_PET_ID,
         text,
         imageDataUrl,
         bilingualVoice,
         context: { bilingualVoice }
       });
-      if (!isPetSleeping(targetId)) {
-        const replyText = res?.reply?.text || '';
-        const replyJaText = res?.reply?.jaText || res?.jaText || '';
-        const replyStyle = res?.reply?.style || res?.style || null;
-        const replyMeme = res?.reply?.memeUrl || null;
-        const replyAction = res?.reply?.action || 'idle_wave';
-        if (replyText || replyMeme || replyAction) {
-          const wantVoice = Boolean(cfg.voice?.enabled && (replyText || replyJaText));
-          const mood = replyAction || 'happy';
-          const ttsInput = wantVoice
-            ? resolveTtsInput({ text: replyText, jaText: replyJaText, style: replyStyle, mood, config: cfg })
-            : null;
-          const bubbleId = nextBubbleId();
-          windowManager?.sendCommand({
-            type: 'say',
-            petId: targetId,
-            bubbleId,
-            text: replyText,
-            action: replyAction,
-            memeUrl: replyMeme,
-            voicePending: Boolean(ttsInput),
-            durationMs: 5600
-          });
-          if (ttsInput) {
-            dispatchAsyncVoice({
-              petId: targetId,
-              bubbleId,
-              text: replyText,
-              jaText: replyJaText,
-              style: replyStyle,
-              mood,
-              priority: 'high'
-            });
-          }
-        }
-      }
+      const emitted = emitChatReplyToPet(cfg, res);
+      releaseThinking({ handedOffToSay: emitted, reason: emitted ? 'say' : 'empty' });
+      windowManager?.broadcastChatHistoryUpdated?.({ petId: MAIN_PET_ID, history: res?.history });
       return res;
     } catch (err) {
+      const isAborted = err?.name === 'AbortError' || err?.code === 'ABORTED';
+      releaseThinking({ handedOffToSay: false, reason: isAborted ? 'aborted' : 'error' });
+      return formatChatErrorResult(err);
+    }
+  }
+
+  async function handleChatSendStream({ text, imageDataUrl, requestId = null } = {}) {
+    const cfg = configStore.get();
+    if (!cfg.ai?.enabled) {
       return {
-        error: err?.code === 'provider-missing'
-          ? '尚未配置 AI API Key / 模型，请在「设置 → AI 与余额」中填写。'
-          : (err?.message || '请求失败')
+        error: '尚未开启 AI 对话开关，请在「设置 → 对话与人设」中启用 AI 功能。',
+        code: 'AI_DISABLED'
       };
     }
-  }
-
-  async function handleWorkStatus({ petId = null, level, text, notify = true } = {}) {
-    const mySeq = ++workStatusSeq;
-    const cfg = configStore.get();
-    const idx = WORK_STATUS_LEVELS.indexOf(level);
-    if (level === 'idle' || idx === -1) {
-      windowManager?.sendCommand({ type: 'work-status', petId, level: 'idle', action: null, text: null });
-      return;
-    }
-    const skin = getSkinForPet(petId || getDefaultPetId());
-    const animPool = skin.pools?.events?.workStatus || ['work_focus', 'work_focus', 'idle_wave', 'edge_peek', 'idol_cheer', 'pout'];
-    const action = animPool[idx] || 'work_focus';
-    const lang = cfg.language === 'ja' ? 'ja' : 'zh';
-    const defaults = DEFAULT_WORK_STATUS_TEXTS[lang][idx] || [];
-    const bubbleText = text || defaults[Math.floor(Math.random() * defaults.length)] || '';
-    const jaEntry = pickJaEntry(DEFAULT_WORK_STATUS_JA?.[idx]);
-
-    const isAlertLevel = ['waiting', 'success', 'error'].includes(level);
-    const title = level === 'waiting'
-      ? '藤田ことね · 等待确认'
-      : level === 'error'
-        ? '藤田ことね · 任务遇到问题'
-        : '藤田ことね · 任务完成';
-
-    if (quietMode?.isQuiet?.()) {
-      if (isAlertLevel && bubbleText) {
-        quietMode.defer({
-          key: `work:${petId || 'all'}:${level}`,
-          category: 'work-status',
-          title: level === 'waiting' ? '等待确认' : level === 'error' ? '任务遇到问题' : '任务完成',
-          text: bubbleText,
-          petId: petId || getDefaultPetId(),
-          createdAt: Date.now()
-        });
-      }
-      return;
+    if (!String(cfg.ai?.apiKey || '').trim()) {
+      return {
+        error: '尚未配置 AI API Key / 模型，请在「设置 → 对话与人设」中填写。',
+        code: 'NO_API_KEY'
+      };
     }
 
-    const wantVoice = Boolean(isAlertLevel && cfg.voice?.enabled && cfg.voice?.voiceNotifyEnabled && (bubbleText || jaEntry?.ja));
-    const bubbleId = nextBubbleId();
-    let audioDataUrl = null;
-    let voiceFailed = false;
-
-    if (wantVoice) {
-      const moodMap = { waiting: 'work_waiting', success: 'excited', error: 'work_error' };
-      const voiceRes = await synthesizePreBufferedVoice({
-        text: bubbleText,
-        jaText: jaEntry?.ja || '',
-        style: jaEntry?.style || null,
-        mood: moodMap[level] || level,
-        timeoutMs: PASSIVE_TTS_TIMEOUT_MS,
-        priority: 'normal'
-      });
-      if (mySeq !== workStatusSeq) return;
-      if (quietMode?.isQuiet?.()) {
-        if (isAlertLevel && bubbleText) {
-          quietMode.defer({
-            key: `work:${petId || 'all'}:${level}`,
-            category: 'work-status',
-            title: level === 'waiting' ? '等待确认' : level === 'error' ? '任务遇到问题' : '任务完成',
-            text: bubbleText,
-            petId: petId || getDefaultPetId(),
-            createdAt: Date.now()
+    const reqId = String(requestId || `cs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+    const controller = new AbortController();
+    activeChatStreams.set(reqId, controller);
+    const releaseThinking = beginChatThinking('chat-stream');
+    activeChatThinkingReleasers.set(reqId, releaseThinking);
+    try {
+      const bilingualVoice = isBilingualIrodoriMode(cfg);
+      const res = typeof aiService.chatStream === 'function'
+        ? await aiService.chatStream({
+            petId: MAIN_PET_ID,
+            text,
+            imageDataUrl,
+            bilingualVoice,
+            context: { bilingualVoice },
+            signal: controller.signal,
+            onDelta: ({ delta, fullText } = {}) => {
+              if (controller.signal.aborted) return;
+              windowManager?.sendChatStreamChunk?.({
+                requestId: reqId,
+                petId: MAIN_PET_ID,
+                delta: delta || '',
+                fullText: fullText || '',
+                text: fullText || ''
+              });
+            }
+          })
+        : await aiService.chat({
+            petId: MAIN_PET_ID,
+            text,
+            imageDataUrl,
+            bilingualVoice,
+            context: { bilingualVoice },
+            signal: controller.signal
           });
-        }
-        return;
+      if (controller.signal.aborted) {
+        releaseThinking({ handedOffToSay: false, reason: 'aborted' });
+        return { error: '已停止生成', aborted: true, code: 'ABORTED' };
       }
-      audioDataUrl = voiceRes.audioDataUrl;
-      voiceFailed = voiceRes.voiceFailed;
+      const emitted = emitChatReplyToPet(cfg, res);
+      releaseThinking({ handedOffToSay: emitted, reason: emitted ? 'say' : 'empty' });
+      windowManager?.broadcastChatHistoryUpdated?.({ petId: MAIN_PET_ID, history: res?.history });
+      return res;
+    } catch (err) {
+      if (controller.signal.aborted) {
+        releaseThinking({ handedOffToSay: false, reason: 'aborted' });
+        return { error: '已停止生成', aborted: true, code: 'ABORTED' };
+      }
+      const isAborted = err?.name === 'AbortError' || err?.code === 'ABORTED';
+      releaseThinking({ handedOffToSay: false, reason: isAborted ? 'aborted' : 'error' });
+      return formatChatErrorResult(err);
+    } finally {
+      if (activeChatStreams.get(reqId) === controller) {
+        activeChatStreams.delete(reqId);
+      }
+      if (activeChatThinkingReleasers.get(reqId) === releaseThinking) {
+        activeChatThinkingReleasers.delete(reqId);
+      }
     }
-
-    windowManager?.sendCommand({
-      type: 'work-status',
-      petId,
-      bubbleId,
-      level,
-      action,
-      text: bubbleText,
-      audioDataUrl,
-      voicePending: false,
-      voiceFailed,
-      durationMs: isAlertLevel ? 5000 : 12000
-    });
-
-    if (notify && isAlertLevel) {
-      notifyService?.notify({
-        title,
-        body: bubbleText,
-        onClick: () => handleNotificationClick({ petId: petId || getDefaultPetId() })
-      });
-    }
-  }
-
-  function formatTodoVoiceJa(todo, evalRes) {
-    const title = String(todo?.text || '').trim();
-    const hasKanaFn = typeof hasJapaneseKana === 'function'
-      ? hasJapaneseKana
-      : (raw) => /[\u3040-\u309F\u30A0-\u30FF]/.test(String(raw || ''));
-    const hasHanziOnly = /[\u4E00-\u9FFF]/.test(title) && !hasKanaFn(title);
-    if (hasHanziOnly) {
-      return evalRes?.overdue
-        ? 'プロデューサー！予定の時間すぎちゃってますよぉ、確認してくださーい！'
-        : 'プロデューサー！そろそろ予定の時間っすよぉ、忘れないでくださいねっ♪';
-    }
-    return formatTodoReminderText(todo, evalRes, 'ja');
   }
 
   function scheduleBackgroundTimers() {
     clearInterval(whisperTimer);
     clearInterval(sleepTalkTimer);
-    clearInterval(todoTimer);
-    clearInterval(balanceTimer);
+    whisperTimer = null;
+    sleepTalkTimer = null;
 
     const cfg = configStore.get();
     const whisperSec = Math.max(30, Number(cfg.eventsRefreshSec?.whisper) || 300);
-    const sleepTalkSec = Math.max(20, Number(cfg.eventsRefreshSec?.sleepTalk) || 60);
-    const balanceSec = Math.max(120, Number(cfg.eventsRefreshSec?.balance) || 1800);
+    const sleepTalkSec = Math.max(60, Number(cfg.eventsRefreshSec?.sleepTalk) || 900);
 
     whisperTimer = setInterval(() => {
-      if (isBackgroundPaused() || quietMode?.isQuiet?.()) return;
+      if (isBackgroundPaused() || quietMode?.isQuiet?.() || quietMode?.isFocusMode?.()) return;
       const cur = configStore.get();
       if (!cur.ai?.enabled || !cur.ai?.apiKey) return;
-      for (const pet of cur.pets || []) {
-        if (pet.whisperEnabled === false) continue;
-        if (isPetSleeping(pet.id)) continue;
-        runWhisper(pet.id, { manual: false }).catch(() => {});
-      }
+      if (cur.pets?.[0]?.whisperEnabled === false || isPetSleeping()) return;
+      runWhisper({ manual: false }).catch(() => {});
     }, whisperSec * 1000);
     whisperTimer.unref?.();
 
-    sleepTalkTimer = setInterval(() => {
-      if (isBackgroundPaused() || quietMode?.isQuiet?.()) return;
-      const cur = configStore.get();
-      if (!cur.ai?.enabled || !cur.ai?.apiKey) return;
-      for (const pet of cur.pets || []) {
-        if (pet.whisperEnabled === false) continue;
-        if (!isPetSleeping(pet.id)) continue;
-        runWhisper(pet.id, { manual: false }).catch(() => {});
-      }
-    }, sleepTalkSec * 1000);
-    sleepTalkTimer.unref?.();
-
-    todoTimer = setInterval(() => {
-      if (isPowerPaused) return;
-      const inQuiet = Boolean(quietMode?.isQuiet?.());
-      if (!inQuiet && isBackgroundPaused()) return;
-      const cur = configStore.get();
-      const awakePet = (cur.pets || []).find((p) => !isPetSleeping(p.id));
-      if (!inQuiet && !awakePet) return;
-      const nextDue = typeof todoService.pickNextDueReminder === 'function'
-        ? todoService.pickNextDueReminder(Date.now(), true)
-        : (todoService.checkDueReminders(Date.now(), true)[0] || null);
-      if (!nextDue) return;
-
-      const msg = formatTodoReminderText(nextDue.todo, nextDue.eval, cur.language);
-      const targetPetId = awakePet?.id || getDefaultPetId();
-      if (inQuiet) {
-        quietMode.defer({
-          key: `todo:${nextDue.todo.id}`,
-          category: 'todo',
-          title: '待办提醒',
-          text: msg,
-          petId: targetPetId,
-          createdAt: Date.now()
-        });
-        return;
-      }
-
-      const wantVoice = Boolean(cur.voice?.enabled && cur.voice?.voiceTodoEnabled);
-      const bubbleId = nextBubbleId();
-      const jaText = formatTodoVoiceJa(nextDue.todo, nextDue.eval);
-      const style = nextDue.eval?.overdue ? 'Troubled' : 'Warm';
-      const mood = nextDue.eval?.overdue ? 'todo_overdue' : 'todo';
-
-      (async () => {
-        let audioDataUrl = null;
-        let voiceFailed = false;
-        if (wantVoice) {
-          const voiceRes = await synthesizePreBufferedVoice({
-            text: msg,
-            jaText,
-            style,
-            mood,
-            timeoutMs: PASSIVE_TTS_TIMEOUT_MS,
-            priority: 'normal'
-          });
-          audioDataUrl = voiceRes.audioDataUrl;
-          voiceFailed = voiceRes.voiceFailed;
-        }
-        if (quietMode?.isQuiet?.()) {
-          quietMode.defer({
-            key: `todo:${nextDue.todo.id}`,
-            category: 'todo',
-            title: '待办提醒',
-            text: msg,
-            petId: targetPetId,
-            createdAt: Date.now()
-          });
-          return;
-        }
-        windowManager?.sendCommand({
-          type: 'say',
-          petId: targetPetId,
-          bubbleId,
-          text: msg,
-          action: 'edge_peek',
-          audioDataUrl,
-          voicePending: false,
-          voiceFailed,
-          durationMs: 12_000
-        });
-        notifyService?.notify({
-          title: '藤田ことね · 待办提醒',
-          body: msg,
-          onClick: () => handleNotificationClick({ petId: targetPetId })
-        });
-      })().catch(() => {});
-    }, 30_000);
-    todoTimer.unref?.();
-
-    balanceTimer = setInterval(() => {
-      if (isBackgroundPaused() || quietMode?.isQuiet?.()) return;
-      const cur = configStore.get();
-      if (cur.balance?.provider === 'none') return;
-      if (!cur.balance?.apiKey && !cur.ai?.apiKey && cur.balance?.provider === 'deepseek') return;
-      const eligibleIds = (cur.pets || [])
-        .filter((p) => p.balanceEnabled !== false && !isPetSleeping(p.id))
-        .map((p) => p.id);
-      if (eligibleIds.length === 0) return;
-      runBalanceForPets(eligibleIds, null, { manual: false }).catch(() => {});
-    }, balanceSec * 1000);
-    balanceTimer.unref?.();
-  }
-
-  function selectSkinForPet(skinId, petId = getDefaultPetId()) {
-    const targetId = petId || getDefaultPetId();
-    const pack = ensureSkinLoaded(skinId);
-    const cfg = configStore.get();
-    const pets = (cfg.pets || []).map(p => (p.id === targetId ? { ...p, skin: pack.id } : p));
-    const nextCfg = configStore.update({ pets, skin: targetId === getDefaultPetId() ? pack.id : cfg.skin });
-    windowManager?.sendSkin({ petId: targetId, skin: serializeSkinForRenderer(pack) });
-    windowManager?.sendConfig(nextCfg);
-    appTray?.refresh();
-    return pack;
+    // Sleep-talk is opt-in (default OFF) and uses local offline quotes (never burns LLM API quota)
+    if (cfg.ai?.sleepTalkEnabled === true) {
+      sleepTalkTimer = setInterval(() => {
+        if (isBackgroundPaused() || quietMode?.isQuiet?.() || quietMode?.isFocusMode?.()) return;
+        const cur = configStore.get();
+        if (cur.ai?.sleepTalkEnabled !== true) return;
+        if (!isPetSleeping()) return;
+        runWhisper({ manual: false, localOnly: true }).catch(() => {});
+      }, sleepTalkSec * 1000);
+      sleepTalkTimer.unref?.();
+    }
   }
 
   function buildMenuHandlers() {
     return {
-      openQuickChat(petId = getDefaultPetId()) {
-        const targetId = petId || getDefaultPetId();
-        if (isPetSleeping(targetId)) {
-          refuseWhileSleeping(targetId);
+      openQuickChat() {
+        if (isPetSleeping()) {
+          refuseWhileSleeping();
           return;
         }
-        windowManager?.setPetFocusable(targetId, true, { focus: true });
-        windowManager?.sendCommand({ type: 'open-quick-chat', petId: targetId });
+        windowManager?.setPetFocusable(MAIN_PET_ID, true, { focus: true });
+        windowManager?.sendCommand({ type: 'open-quick-chat', petId: MAIN_PET_ID });
       },
-      openChat(petId = getDefaultPetId(), imageDataUrl = null) {
-        const targetId = petId || getDefaultPetId();
-        if (isPetSleeping(targetId)) {
-          refuseWhileSleeping(targetId);
+      openChat(_petId = MAIN_PET_ID, imageDataUrl = null) {
+        if (isPetSleeping()) {
+          refuseWhileSleeping();
           return;
         }
-        windowManager?.openChatWindow(targetId, imageDataUrl);
+        windowManager?.openChatWindow(MAIN_PET_ID, imageDataUrl);
       },
-      openSettings() {
-        windowManager?.openSettingsWindow();
+      openSettings(tabName = null) {
+        windowManager?.openSettingsWindow(tabName || null);
       },
-      triggerWhisper(petId = getDefaultPetId()) {
-        runWhisper(petId || getDefaultPetId(), { manual: true }).catch(() => {});
+      triggerWhisper() {
+        runWhisper({ manual: true }).catch(() => {});
       },
-      toggleTodo(petId = getDefaultPetId()) {
-        const targetId = petId || getDefaultPetId();
-        if (isPetSleeping(targetId)) {
-          refuseWhileSleeping(targetId);
-          return;
-        }
-        const wasOpen = Boolean(
-          runtimeState.petsState?.[targetId]?.todoOpen ??
-          (targetId === getDefaultPetId() ? runtimeState.todoOpen : false)
-        );
-        if (!wasOpen) {
-          windowManager?.setPetFocusable(targetId, true, { focus: true });
-        }
-        windowManager?.sendCommand({ type: 'toggle-todo', petId: targetId });
-      },
-      queryWeather(petId = getDefaultPetId()) {
-        runWeather(petId || getDefaultPetId()).catch(() => {});
-      },
-      queryBalance(petId = getDefaultPetId()) {
-        runBalance(petId || getDefaultPetId()).catch(() => {});
-      },
-      triggerAction(actionId, petId = getDefaultPetId()) {
+      triggerAction(actionId) {
         windowManager?.sendCommand({
           type: 'action',
-          petId: petId || getDefaultPetId(),
+          petId: MAIN_PET_ID,
           action: actionId,
-          oneShot: !['idle', 'work_focus'].includes(actionId)
+          oneShot: actionId !== 'idle'
         });
       },
-      toggleSleep(petId = getDefaultPetId()) {
-        windowManager?.sendCommand({ type: 'toggle-sleep', petId: petId || getDefaultPetId() });
+      toggleSleep() {
+        windowManager?.sendCommand({ type: 'toggle-sleep', petId: MAIN_PET_ID });
       },
-      setToy(toy) {
-        runtimeState.activeToy = toy;
-        windowManager?.sendCommand({ type: 'set-toy', toy });
-        appTray?.refresh();
-      },
-      selectSkin(skinId, petId = getDefaultPetId()) {
-        return selectSkinForPet(skinId, petId || getDefaultPetId());
-      },
-      setScale(value, petId = getDefaultPetId()) {
-        const targetId = petId || getDefaultPetId();
+      setScale(value) {
         const cfg = configStore.get();
         const newSize = Math.round(BASE_PET_SIZE * value);
-        const pets = (cfg.pets || []).map(p => (p.id === targetId ? { ...p, size: newSize } : p));
-        const next = configStore.update({ pets, scale: value });
+        const basePet = cfg.pets?.[0] || { id: MAIN_PET_ID, name: 'ことね', skin: 'casual' };
+        const next = configStore.update({
+          scale: value,
+          pets: [{ ...basePet, id: MAIN_PET_ID, skin: 'casual', size: newSize }]
+        }, { preservePositions: true });
         windowManager?.sendConfig(next);
         appTray?.refresh();
       },
@@ -1375,6 +1293,9 @@ if (dpi.dpiProbe) {
       handleQuietAction(action) {
         return handleQuietAction(action);
       },
+      setPresenceMode(mode) {
+        return applyPresenceMode(mode);
+      },
       setQuietMode(durationMsOrAction) {
         return applyQuietDuration(durationMsOrAction);
       },
@@ -1387,16 +1308,9 @@ if (dpi.dpiProbe) {
       quietAction(action) {
         return handleQuietAction(action);
       },
-      onAction(action) {
-        if (typeof action === 'string' && action in QUIET_ACTION_DURATIONS) {
-          return handleQuietAction(action);
-        }
-        return null;
-      },
-      resetPosition(petId = getDefaultPetId()) {
-        const targetId = petId || getDefaultPetId();
-        const pet = (configStore.get().pets || []).find(p => p.id === targetId);
-        windowManager?.resetPosition(pet?.size || BASE_PET_SIZE, targetId);
+      resetPosition() {
+        const pet = configStore.get().pets?.[0];
+        windowManager?.resetPosition(pet?.size || BASE_PET_SIZE);
       },
       quit() {
         app.quit();
@@ -1405,17 +1319,32 @@ if (dpi.dpiProbe) {
   }
 
   app.on('second-instance', () => {
+    const lang = configStore?.get?.()?.language === 'ja' ? 'ja' : 'zh';
     if (windowManager && !windowManager.isVisible()) {
       windowManager.setVisible(true);
       appTray?.refresh();
-      flushQuietReport().catch(() => {});
+      emitDeferredBadgeOrFlush();
+      return;
+    }
+    if (windowManager) {
+      windowManager.focusFromNotification?.({ petId: MAIN_PET_ID, preferChat: false });
+      const win = windowManager.getWindow?.();
+      if (win && !win.isDestroyed()) {
+        try { win.moveTop?.(); } catch { /* ignore */ }
+      }
+      windowManager.sendCommand({
+        type: 'recovery-hint',
+        petId: MAIN_PET_ID,
+        text: lang === 'ja' ? 'ことね、ここにいますよー♪' : 'ことね在这里哦～♪',
+        durationMs: 2400
+      });
     }
   });
 
   app.whenReady().then(async () => {
     const userData = app.getPath('userData');
     configStore = createConfigStore(userData);
-    loadAllAvailableSkins();
+    casualSkinPack = loadCasualSkinPack(skinsDir);
 
     voiceService = createVoiceService({ cacheDir: join(userData, 'tts-cache'), bundledVoiceDir, projectRoot });
     irodoriManager = createIrodoriManager({
@@ -1426,27 +1355,32 @@ if (dpi.dpiProbe) {
       }
     });
     quietMode = createQuietMode({
+      dataDir: userData,
+      autoConfig: configStore.get().quiet,
+      envProbe: process.platform === 'win32' ? createWindowsEnvProbe() : null,
       onChange: (state, meta = {}) => {
         appTray?.refresh();
+        windowManager?.setAutoQuietSuppressed?.(Boolean(state?.autoActive));
         windowManager?.broadcastQuietState?.(state);
+        windowManager?.broadcastPresenceMode?.({
+          mode: state?.presenceMode || 'active',
+          ...state
+        });
         if (meta?.exited && !state?.active) {
-          flushQuietReport().catch(() => {});
+          emitQuietDeferredBadge();
         }
       }
     });
-    weatherService = createWeatherService({ getConfig: () => configStore.get() });
-    todoService = createTodoService({ dataDir: userData });
-    balanceService = createBalanceService({ getConfig: () => configStore.get() });
     notifyService = createNotifyService({
       getConfig: () => configStore.get(),
       isHostFocused: () => windowManager?.isAnyAppWindowFocused(),
-      onClick: () => handleNotificationClick()
+      isPetVisible: () => Boolean(windowManager?.isVisible?.()),
+      onClick: (meta) => handleNotificationClick(meta || {})
     });
     aiService = createAiService({
       dataDir: userData,
       getConfig: () => configStore.get(),
-      getWeatherSummary: () => weatherService.getAiContextLine(),
-      getSkin: (petId) => getSkinForPet(petId)
+      getSkin: () => casualSkinPack
     });
 
     // Fire-and-forget local Irodori-TTS background startup before window render
@@ -1456,11 +1390,7 @@ if (dpi.dpiProbe) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return new Response(null, { status: 405 });
       }
-      let absPath = null;
-      for (const pack of loadedSkins.values()) {
-        const hit = pack.staticRoutes?.get(request.url);
-        if (hit) { absPath = hit; break; }
-      }
+      const absPath = casualSkinPack?.staticRoutes?.get(request.url) || null;
       if (!absPath) return new Response(null, { status: 404 });
 
       try {
@@ -1519,48 +1449,33 @@ if (dpi.dpiProbe) {
 
     windowManager = createWindowManager({
       configStore,
-      getSkin: (petId) => getSkinForPet(petId),
-      listSkins: () => listSkins(skinsDir),
+      getSkin: () => casualSkinPack,
       getRuntimeState: () => runtimeState,
       getQuietState: () => quietMode?.getState?.() || null,
       menuHandlers,
       dpi,
-      onPowerPauseChange: ({ paused }) => {
+      onPowerPauseChange: ({ paused, reason }) => {
         isPowerPaused = Boolean(paused);
-        if (!isPowerPaused) {
-          flushQuietReport().catch(() => {});
+        if (isPowerPaused && (reason === 'suspend' || reason === 'lock-screen')) {
+          quietMode?.stopEnvMonitor?.();
+        } else if (!isPowerPaused) {
+          quietMode?.startEnvMonitor?.();
+          emitDeferredBadgeOrFlush();
         }
       },
       onSettingsClosed: () => {
-        if (hotkeysSuspended) {
+        if (!isExiting && hotkeysSuspended) {
           syncGlobalHotkeys(configStore.get());
         }
       }
     });
 
-    function stripMaskedSecrets(patch) {
-      if (!patch || typeof patch !== 'object') return patch;
-      const copy = structuredClone(patch);
-      if (copy.ai && typeof copy.ai.apiKey === 'string' && copy.ai.apiKey.includes('***')) {
-        delete copy.ai.apiKey;
-      }
-      if (copy.balance) {
-        if (typeof copy.balance.apiKey === 'string' && copy.balance.apiKey.includes('***')) {
-          delete copy.balance.apiKey;
-        }
-        if (typeof copy.balance.customToken === 'string' && copy.balance.customToken.includes('***')) {
-          delete copy.balance.customToken;
-        }
-      }
-      return copy;
-    }
-
     async function applyConfigChange(prevCfg, nextCfg) {
       syncAutoStart(nextCfg.autoStart);
-      for (const pet of nextCfg.pets || []) {
-        const pack = ensureSkinLoaded(pet.skin);
-        windowManager.sendSkin({ petId: pet.id, skin: serializeSkinForRenderer(pack) });
+      if (nextCfg?.quiet) {
+        quietMode?.updateAutoConfig?.(nextCfg.quiet);
       }
+
       windowManager.sendConfig(nextCfg);
       syncGlobalHotkeys(nextCfg);
       appTray?.refresh();
@@ -1568,15 +1483,6 @@ if (dpi.dpiProbe) {
 
       if (!prevCfg?.clickThrough && nextCfg?.clickThrough) {
         emitClickThroughRecoveryHint(nextCfg);
-      }
-
-      if (!nextCfg.httpApiEnabled && httpServer) {
-        try { await httpServer.stop(); } catch { /* ignore */ }
-        httpServer = null;
-      } else if (nextCfg.httpApiEnabled && !httpServer) {
-        await startHttpApi(nextCfg.httpPort);
-      } else if (nextCfg.httpApiEnabled && httpServer && nextCfg.httpPort !== prevCfg.httpPort) {
-        await restartHttpApi(nextCfg.httpPort);
       }
 
       const prevVoice = prevCfg?.voice || {};
@@ -1604,23 +1510,23 @@ if (dpi.dpiProbe) {
       }
     }
 
-    // Core per-pet window IPC
-    ipcMain.handle('pet:bootstrap', (_evt, petId) => {
+    // Core single-pet window IPC
+    ipcMain.handle('pet:bootstrap', () => {
       const currentCfg = configStore.get();
-      const targetId = petId || getDefaultPetId();
-      const petSkin = getSkinForPet(targetId);
       const desktop = windowManager.getDesktopGeometry();
-      const petCfg = (currentCfg.pets || []).find((p) => p.id === targetId) || currentCfg.pets?.[0];
+      const petCfg = currentCfg.pets?.[0] || { id: MAIN_PET_ID, name: 'ことね', skin: 'casual', size: BASE_PET_SIZE };
+      const serializedSkin = serializeSkinForRenderer(casualSkinPack);
       return {
-        petId: targetId,
+        petId: MAIN_PET_ID,
         petConfig: petCfg,
         config: currentCfg,
-        skin: serializeSkinForRenderer(petSkin),
-        skinsById: serializeAllSkins(),
-        availableSkins: listSkins(skinsDir).map(({ id, name, outfitCode }) => ({ id, name, outfitCode })),
+        skin: serializedSkin,
+        skinsById: { [casualSkinPack.id]: serializedSkin },
         display: windowManager.getActiveDisplayInfo(),
         desktop,
-        initialPosition: windowManager.getInitialPosition(petCfg?.size || BASE_PET_SIZE, targetId)
+        initialPosition: windowManager.getInitialPosition(),
+        quietState: quietMode?.getState?.() || null,
+        deferred: quietMode?.getDeferred?.() || []
       };
     });
 
@@ -1629,7 +1535,7 @@ if (dpi.dpiProbe) {
     ipcMain.on('pet:hit-regions', (_evt, payload) => {
       if (payload && !Array.isArray(payload) && typeof payload === 'object') {
         windowManager.setHitRegions({
-          petId: payload.petId,
+          petId: MAIN_PET_ID,
           rects: payload.rects,
           dragging: payload.dragging,
           busyUi: payload.busyUi,
@@ -1639,21 +1545,19 @@ if (dpi.dpiProbe) {
         windowManager.setHitRegions(payload);
       }
     });
-    ipcMain.on('pet:collide-result', (_evt, payload) => windowManager.relayCollision(payload));
-    ipcMain.on('pet:request-focus', (_evt, petId) => windowManager.requestKeyboardFocus(petId || getDefaultPetId()));
+    ipcMain.on('pet:request-focus', () => windowManager.requestKeyboardFocus(MAIN_PET_ID));
     ipcMain.handle('pet:set-focusable', (_evt, payload) => {
       if (typeof payload === 'boolean') {
-        return windowManager.setPetFocusable(getDefaultPetId(), payload, {
+        return windowManager.setPetFocusable(MAIN_PET_ID, payload, {
           focus: payload,
           ...(payload ? {} : { keepFocusable: false })
         });
       }
-      const petId = payload?.petId || getDefaultPetId();
       const opts = { focus: Boolean(payload?.focus) };
       if (typeof payload?.keepFocusable === 'boolean') {
         opts.keepFocusable = payload.keepFocusable;
       }
-      return windowManager.setPetFocusable(petId, Boolean(payload?.focusable), opts);
+      return windowManager.setPetFocusable(MAIN_PET_ID, Boolean(payload?.focusable), opts);
     });
     ipcMain.on('audio:claim', (_evt, payload) => {
       const channelId = typeof payload === 'string' ? payload : (payload?.channelId ?? null);
@@ -1662,116 +1566,112 @@ if (dpi.dpiProbe) {
 
     ipcMain.on('pet:position', (_evt, pos) => {
       if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return;
-      const defaultId = getDefaultPetId();
-      const petId = pos.petId || defaultId;
       const rx = Math.round(pos.x);
       const ry = Math.round(pos.y);
-      if (petId === defaultId) {
-        runtimeState.x = rx;
-        runtimeState.y = ry;
-      }
+      runtimeState.x = rx;
+      runtimeState.y = ry;
       const cfg = configStore.get();
-      const targetPet = (cfg.pets || []).find(p => p.id === petId);
+      const targetPet = cfg.pets?.[0];
+      const petSize = targetPet?.size || BASE_PET_SIZE;
+      const nextPos = typeof windowManager.serializePetPosition === 'function'
+        ? windowManager.serializePetPosition(rx, ry, petSize)
+        : { space: 'hull', x: rx, y: ry };
       const prev = targetPet?.position;
-      // Skip disk write when position hasn't actually moved (prevents idle disk thrashing!)
-      if (prev && prev.space === 'hull' && prev.x === rx && prev.y === ry) return;
-      const nextPos = { space: 'hull', x: rx, y: ry };
-      const pets = (cfg.pets || []).map(p => (p.id === petId ? { ...p, position: nextPos } : p));
-      configStore.update({ pets, position: petId === defaultId ? nextPos : cfg.position }, { background: true });
+      if (
+        prev &&
+        prev.space === nextPos.space &&
+        prev.x === nextPos.x &&
+        prev.y === nextPos.y &&
+        prev.displayId === nextPos.displayId
+      ) {
+        return;
+      }
+      configStore.updatePet(MAIN_PET_ID, { position: nextPos }, { background: true });
     });
 
     ipcMain.on('pet:runtime-state', (_evt, snapshot) => {
       if (!snapshot || typeof snapshot !== 'object') return;
-      const defaultId = getDefaultPetId();
-      const petId = snapshot.petId || defaultId;
-      const prevMainSleep = isPetSleeping(defaultId);
-      const prevSleep = runtimeState.sleeping;
-      const prevToy = runtimeState.activeToy;
+      const prevSleep = isPetSleeping();
       runtimeState.petsState = {
-        ...(runtimeState.petsState || {}),
-        [petId]: {
+        [MAIN_PET_ID]: {
           sleeping: Boolean(snapshot.sleeping),
           action: snapshot.action || 'idle',
-          dragging: Boolean(snapshot.dragging),
-          todoOpen: Boolean(snapshot.todoOpen)
+          dragging: Boolean(snapshot.dragging)
         }
       };
-      if (petId === defaultId) {
-        runtimeState = {
-          ...runtimeState,
-          ...snapshot,
-          petCount: windowManager.getPetCount(),
-          petsState: runtimeState.petsState
-        };
-      } else {
-        runtimeState.petCount = windowManager.getPetCount();
+      runtimeState = {
+        ...runtimeState,
+        ...snapshot,
+        petsState: runtimeState.petsState
+      };
+      if (prevSleep !== runtimeState.sleeping) appTray?.refresh();
+      if (prevSleep && !isPetSleeping()) {
+        emitDeferredBadgeOrFlush();
       }
-      if (snapshot.dragging) httpServer?.releaseLock(petId, 'user-takeover');
-      if (prevSleep !== runtimeState.sleeping || prevToy !== runtimeState.activeToy) appTray?.refresh();
-      if (prevMainSleep && !isPetSleeping(defaultId)) {
-        flushQuietReport().catch(() => {});
-      }
-      httpServer?.bumpState();
     });
 
-    ipcMain.on('pet:context-menu', (_evt, payload) => windowManager.popupContextMenu(payload?.petId || getDefaultPetId()));
-    ipcMain.on('pet:set-toy', (_evt, toy) => {
-      runtimeState.activeToy = toy;
-      windowManager.sendCommand({ type: 'set-toy', toy });
-      appTray?.refresh();
-    });
+    ipcMain.on('pet:context-menu', () => windowManager.popupContextMenu());
     ipcMain.on('pet:open-chat', (_evt, payload) => {
-      const petId = typeof payload === 'string' ? payload : (payload?.petId || getDefaultPetId());
       const imageDataUrl = typeof payload === 'object' ? (payload?.imageDataUrl || null) : null;
-      if (isPetSleeping(petId)) {
-        refuseWhileSleeping(petId);
+      if (isPetSleeping()) {
+        refuseWhileSleeping();
         return;
       }
-      windowManager.openChatWindow(petId, imageDataUrl);
+      windowManager.openChatWindow(MAIN_PET_ID, imageDataUrl);
     });
-    ipcMain.on('pet:open-settings', () => windowManager.openSettingsWindow());
+    ipcMain.on('pet:open-settings', (_evt, payload) => {
+      const tab = typeof payload === 'string' ? payload : (payload?.tab || null);
+      windowManager.openSettingsWindow(tab);
+    });
+    ipcMain.on('settings:open-tab', (_evt, payload) => {
+      const tab = typeof payload === 'string' ? payload : (payload?.tab || null);
+      windowManager.openSettingsWindow(tab);
+    });
     ipcMain.on('chat:ready', () => windowManager.handleChatReady());
 
-    // Todo IPC
-    ipcMain.handle('todo:list', () => todoService.list());
-    ipcMain.handle('todo:add', (_evt, payload) => {
-      const item = todoService.add(payload);
-      windowManager.sendTodos(todoService.list());
-      return item;
-    });
-    ipcMain.handle('todo:update', (_evt, { id, patch }) => {
-      const item = todoService.update(id, patch);
-      windowManager.sendTodos(todoService.list());
-      return item;
-    });
-    ipcMain.handle('todo:delete', (_evt, id) => {
-      todoService.remove(id);
-      windowManager.sendTodos(todoService.list());
-      return true;
-    });
-
     // Chat & Whisper IPC
-    ipcMain.handle('chat:history', (_evt, petId) => aiService.getHistory(petId || getDefaultPetId()));
-    ipcMain.handle('chat:clear', (_evt, { petId, ids }) => aiService.clearHistory(petId || getDefaultPetId(), ids));
-    ipcMain.handle('chat:delete-round', (_evt, { petId, roundIndex } = {}) => {
-      const targetId = petId || getDefaultPetId();
-      if (typeof aiService.deleteRound === 'function') {
-        return aiService.deleteRound(targetId, roundIndex);
-      }
-      return aiService.getHistory(targetId);
+    ipcMain.handle('chat:history', () => aiService.getHistory(MAIN_PET_ID));
+    ipcMain.handle('chat:clear', (_evt, { ids } = {}) => {
+      const hist = aiService.clearHistory(MAIN_PET_ID, ids);
+      windowManager.broadcastChatHistoryUpdated?.({ petId: MAIN_PET_ID, history: hist });
+      return hist;
     });
-    ipcMain.handle('chat:whisper', (_evt, petId) => runWhisper(petId || getDefaultPetId(), { manual: true }));
+    ipcMain.handle('chat:delete-round', (_evt, { roundIndex } = {}) => {
+      const hist = typeof aiService.deleteRound === 'function'
+        ? aiService.deleteRound(MAIN_PET_ID, roundIndex)
+        : aiService.getHistory(MAIN_PET_ID);
+      windowManager.broadcastChatHistoryUpdated?.({ petId: MAIN_PET_ID, history: hist });
+      return hist;
+    });
+    ipcMain.handle('chat:whisper', () => runWhisper({ manual: true }));
     ipcMain.handle('chat:send', (_evt, payload) => handleChatSend(payload));
+    ipcMain.handle('chat:send-stream', (_evt, payload) => handleChatSendStream(payload));
+    ipcMain.handle('chat:cancel', (_evt, payload) => {
+      const reqId = typeof payload === 'string' ? payload : payload?.requestId;
+      const ctrl = reqId ? activeChatStreams.get(reqId) : null;
+      const releaseThinking = reqId ? activeChatThinkingReleasers.get(reqId) : null;
+      if (releaseThinking) {
+        activeChatThinkingReleasers.delete(reqId);
+        releaseThinking({ handedOffToSay: false, reason: 'aborted' });
+      }
+      if (ctrl) {
+        try { ctrl.abort(); } catch { /* ignore */ }
+        activeChatStreams.delete(reqId);
+        return { ok: true, aborted: true };
+      }
+      return { ok: true, aborted: false };
+    });
 
-    // Voice, Weather, Balance & Settings IPC
+    // Voice & Local Irodori-TTS IPC
     ipcMain.handle('voice:list', () => voiceService.listVoices());
-    ipcMain.handle('voice:speak', async (_evt, payload = {}) => {
+    const handleVoiceSpeak = async (_evt, payload = {}) => {
       const cfg = configStore.get();
-      const { text, jaText, voiceText, style, mood, voiceCfg, ...overrides } = payload || {};
+      const { text, jaText, voiceText, style, mood, bypassBundled, voiceCfg, ...overrides } = payload || {};
       const mergedOverride = voiceCfg ? { ...voiceCfg, ...overrides } : overrides;
+      const resolvedJa = jaText || voiceText || '';
       const ttsInput = resolveTtsInput({
         text: text || '',
-        jaText: jaText || voiceText || '',
+        jaText: resolvedJa,
         style,
         mood,
         config: cfg,
@@ -1781,8 +1681,10 @@ if (dpi.dpiProbe) {
         throw new Error('当前使用日语 Irodori 语音引擎，该条文本缺少日语配音轨');
       }
       const res = await synthesizeVoiceUnified(ttsInput.text, mergedOverride, {
+        jaText: resolvedJa,
         style: ttsInput.style,
         mood: ttsInput.mood,
+        bypassBundled: bypassBundled === true,
         priority: 'high'
       });
       if (!res) {
@@ -1790,23 +1692,29 @@ if (dpi.dpiProbe) {
       }
       return {
         cached: res.cached,
+        bundled: Boolean(res.bundled),
         dataUrl: res.audioDataUrl,
         audioDataUrl: res.audioDataUrl,
         mimeType: res.mimeType,
         provider: res.provider,
         volume: cfg.voice?.volume ?? 0.85
       };
-    });
+    };
+    ipcMain.handle('voice:speak', handleVoiceSpeak);
+    ipcMain.handle('voice:test', handleVoiceSpeak);
     ipcMain.handle('voice:speak-quote', async (_evt, payload = {}) => {
       const cfg = configStore.get();
       if (!cfg.voice?.enabled || cfg.voice?.quoteVoiceEnabled === false) {
         return { audioDataUrl: null, voiceFailed: false, disabled: true };
       }
-      const { petId = getDefaultPetId(), text = '', voiceText = '', jaText = '', style = null, mood = null } = payload || {};
-      const targetPetId = petId || getDefaultPetId();
+      if (quietMode?.isQuiet?.() && !payload?.allowInQuiet) {
+        return { audioDataUrl: null, voiceFailed: false, quiet: true };
+      }
+      const { text = '', voiceText = '', jaText = '', style = null, mood = null } = payload || {};
+      const resolvedJa = jaText || voiceText || '';
       const ttsInput = resolveTtsInput({
         text,
-        jaText: jaText || voiceText,
+        jaText: resolvedJa,
         style,
         mood,
         config: cfg
@@ -1815,80 +1723,51 @@ if (dpi.dpiProbe) {
         return { audioDataUrl: null, voiceFailed: false, skipped: true };
       }
 
-      // Per-pet latest-token deduplication: drop superseded clicks immediately from the GPU queue
-      const prevEntry = quoteVoiceTokenByPet.get(targetPetId);
-      if (prevEntry?.controller) {
-        try { prevEntry.controller.abort(); } catch { /* ignore */ }
+      // Latest-token deduplication: drop superseded clicks immediately from the GPU queue
+      if (activeQuoteVoice?.controller) {
+        try { activeQuoteVoice.controller.abort(); } catch { /* ignore */ }
       }
       const quoteVoiceToken = ++quoteVoiceSeq;
       const controller = new AbortController();
-      quoteVoiceTokenByPet.set(targetPetId, { token: quoteVoiceToken, controller });
+      activeQuoteVoice = { token: quoteVoiceToken, controller };
 
       try {
         const res = await synthesizeVoiceUnified(ttsInput.text, null, {
+          jaText: resolvedJa,
           style: ttsInput.style,
           mood: ttsInput.mood,
           priority: 'high',
           maxQueueWaitMs: 8_000,
           signal: controller.signal
         });
-        if (quoteVoiceTokenByPet.get(targetPetId)?.token !== quoteVoiceToken || controller.signal.aborted) {
+        if (activeQuoteVoice?.token !== quoteVoiceToken || controller.signal.aborted) {
           return { audioDataUrl: null, voiceFailed: false, superseded: true };
+        }
+        if (quietMode?.isQuiet?.() && !payload?.allowInQuiet) {
+          return { audioDataUrl: null, voiceFailed: false, quiet: true };
         }
         if (res?.audioDataUrl) {
           return {
             audioDataUrl: res.audioDataUrl,
             voiceFailed: false,
             cached: Boolean(res.cached),
+            bundled: Boolean(res.bundled),
             volume: cfg.voice?.volume ?? 0.85
           };
         }
         return { audioDataUrl: null, voiceFailed: true };
       } catch {
-        if (quoteVoiceTokenByPet.get(targetPetId)?.token !== quoteVoiceToken || controller.signal.aborted) {
+        if (activeQuoteVoice?.token !== quoteVoiceToken || controller.signal.aborted) {
           return { audioDataUrl: null, voiceFailed: false, superseded: true };
         }
         return { audioDataUrl: null, voiceFailed: true };
       } finally {
-        if (quoteVoiceTokenByPet.get(targetPetId)?.token === quoteVoiceToken) {
-          quoteVoiceTokenByPet.delete(targetPetId);
+        if (activeQuoteVoice?.token === quoteVoiceToken) {
+          activeQuoteVoice = null;
         }
       }
     });
 
-    // Quiet mode & global hotkeys IPC
-    ipcMain.handle('quiet:set', (_evt, payload) => {
-      const durationMs = payload && typeof payload === 'object' ? payload.durationMs : payload;
-      return applyQuietDuration(durationMs);
-    });
-    ipcMain.handle('quiet:get', () => (
-      quietMode?.getState?.() || {
-        active: false,
-        until: null,
-        remainingMs: 0,
-        deferredCount: 0,
-        indefinite: false
-      }
-    ));
-    ipcMain.on('quiet:ack', (_evt, payload) => {
-      const reportId = typeof payload === 'string' ? payload : payload?.reportId;
-      if (reportId) quietMode?.ackReport?.(reportId);
-    });
-    ipcMain.handle('hotkeys:get-status', () => structuredClone(hotkeyStatus));
-    ipcMain.handle('hotkeys:suspend', (_evt, suspended) => {
-      const next = Boolean(suspended);
-      hotkeysSuspended = next;
-      if (next) {
-        try {
-          globalShortcut.unregisterAll();
-        } catch {
-          // Ignore unregister errors
-        }
-        return { suspended: true };
-      }
-      const status = syncGlobalHotkeys(configStore.get());
-      return { suspended: false, status: structuredClone(status) };
-    });
     ipcMain.handle('voice:irodori-health', async (_evt, url) => {
       const targetUrl = url || configStore.get().voice?.irodoriUrl;
       try {
@@ -1936,29 +1815,71 @@ if (dpi.dpiProbe) {
       }
     });
 
-    ipcMain.handle('env:weather', (_evt, city) => runWeather(getDefaultPetId(), city));
-    ipcMain.handle('balance:query', (_evt, provider) => runBalance(getDefaultPetId(), provider));
+    // Quiet Mode, Presence Mode & Global Hotkeys IPC
+    ipcMain.handle('quiet:set', (_evt, payload) => {
+      const durationMs = payload && typeof payload === 'object' ? payload.durationMs : payload;
+      return applyQuietDuration(durationMs);
+    });
+    ipcMain.handle('quiet:get', () => (
+      quietMode?.getState?.() || {
+        active: false,
+        manualActive: false,
+        autoActive: false,
+        presenceMode: 'active',
+        until: null,
+        remainingMs: 0,
+        deferredCount: 0,
+        indefinite: false
+      }
+    ));
+    ipcMain.on('quiet:ack', (_evt, payload) => {
+      const reportId = typeof payload === 'string' ? payload : payload?.reportId;
+      if (reportId) quietMode?.ackReport?.(reportId);
+    });
+    ipcMain.handle('quiet:set-presence', (_evt, payload) => {
+      const mode = typeof payload === 'string' ? payload : payload?.mode;
+      return applyPresenceMode(mode);
+    });
+    ipcMain.handle('quiet:get-deferred', () => quietMode?.getDeferred?.() || []);
+    ipcMain.handle('quiet:ack-deferred', (_evt, payload) => {
+      const ids = Array.isArray(payload) ? payload : payload?.ids;
+      return quietMode?.ackDeferred?.(ids) || [];
+    });
+    ipcMain.handle('quiet:flush-report', () => flushQuietReport());
+    ipcMain.handle('hotkeys:get-status', () => structuredClone(hotkeyStatus));
+    ipcMain.handle('hotkeys:suspend', (_evt, suspended) => {
+      const next = Boolean(suspended);
+      hotkeysSuspended = next;
+      if (next) {
+        try {
+          globalShortcut.unregisterAll();
+        } catch {
+          // Ignore unregister errors
+        }
+        return { suspended: true };
+      }
+      const status = syncGlobalHotkeys(configStore.get());
+      return { suspended: false, status: structuredClone(status) };
+    });
 
+    // Settings & AI connection test IPC
     ipcMain.handle('settings:get', () => ({
       config: configStore.get(),
-      skins: listSkins(skinsDir),
       voices: voiceService.listVoices()
     }));
-
     ipcMain.handle('settings:save', async (_evt, patch) => {
       const prevCfg = configStore.get();
-      const next = configStore.update(patch);
+      const sanitized = stripMaskedSecrets(patch, prevCfg);
+      const next = configStore.update(sanitized, { preservePositions: true });
       await applyConfigChange(prevCfg, next);
       return next;
     });
-
     ipcMain.handle('settings:reset', async () => {
       const prevCfg = configStore.get();
       const next = configStore.reset({ preserveSecrets: true });
       await applyConfigChange(prevCfg, next);
       return next;
     });
-
     ipcMain.handle('ai:test', async (_evt, payload) => {
       try {
         return await aiService.testConnection(payload);
@@ -1973,129 +1894,71 @@ if (dpi.dpiProbe) {
       config: configStore.get(),
       runtime: runtimeState,
       quietState: quietMode?.getState?.() || null,
-      skins: listSkins(skinsDir),
-      activeSkin: getSkinForPet(getDefaultPetId()),
-      petId: getDefaultPetId(),
+      activeSkin: casualSkinPack,
+      petId: MAIN_PET_ID,
       visible: windowManager.isVisible(),
       handlers: menuHandlers
     }));
 
-    syncGlobalHotkeys(configStore.get());
-
-    scheduleBackgroundTimers();
-
     const cfg = configStore.get();
+    syncGlobalHotkeys(cfg);
     syncAutoStart(cfg.autoStart);
-    async function startHttpApi(port) {
-      httpServer = createHttpApiServer({
-        host: DEFAULT_HTTP_HOST,
-        port,
-        handlers: {
-          getDefaultPetId: () => getDefaultPetId(),
-          getState: () => ({
-            ...runtimeState,
-            petCount: windowManager.getPetCount(),
-            skin: getSkinForPet(getDefaultPetId()).id,
-            language: configStore.get().language,
-            visible: windowManager.isVisible(),
-            display: windowManager.getActiveDisplayInfo(),
-            environment: weatherService.getCached(),
-            balance: balanceService.getLast(),
-            quietState: quietMode?.getState?.() || null,
-            todoCount: todoService.list().filter(t => !t.done).length
-          }),
-          setLock: (petId, lockId) => windowManager.sendCommand({ type: 'set-lock', petId, lockId }),
-          triggerAction: ({ petId, action, oneShot, durationMs }) =>
-            windowManager.sendCommand({ type: 'action', petId, action, oneShot, durationMs }),
-          setPosition: ({ petId, x, y }) => windowManager.sendCommand({ type: 'set-position', petId, x, y }),
-          throwPet: ({ petId, vx, vy }) => windowManager.sendCommand({ type: 'throw', petId, vx, vy }),
-          setSleep: ({ petId, sleeping }) => windowManager.sendCommand({ type: 'set-sleep', petId, sleeping }),
-          say: async ({ petId, text, jaText, durationMs, action, speak, style, mood }) => {
-            const cfg = configStore.get();
-            const wantVoice = Boolean(speak && (text || jaText));
-            const ttsInput = wantVoice
-              ? resolveTtsInput({ text, jaText, style, mood: mood || action || undefined, config: cfg })
-              : null;
-            const bubbleId = nextBubbleId();
-            windowManager.sendCommand({
-              type: 'say',
-              petId,
-              bubbleId,
-              text,
-              durationMs,
-              action,
-              voicePending: Boolean(ttsInput)
-            });
-            if (ttsInput) {
-              dispatchAsyncVoice({
-                petId,
-                bubbleId,
-                text,
-                jaText,
-                style,
-                mood: mood || action || undefined,
-                priority: 'high'
-              });
-            }
-          },
-          whisper: ({ petId }) => runWhisper(petId, { manual: true }),
-          chat: ({ petId, text, imageDataUrl }) => handleChatSend({ petId, text, imageDataUrl }),
-          getChatHistory: (petId) => aiService.getHistory(petId),
-          clearChatHistory: (petId) => aiService.clearHistory(petId),
-          setToy: (toy) => menuHandlers.setToy(toy),
-          selectSkin: (skinId, petId) => selectSkinForPet(skinId, petId),
-          handleWorkStatus,
-          handleHook: (mapped) => {
-            const targetPetId = mapped.petId || null;
-            if (mapped.level === 'idle' || mapped.clearWorkStatus) {
-              handleWorkStatus({ petId: targetPetId, level: 'idle', text: null, notify: false });
-            } else if (mapped.levelIdx >= 0) {
-              handleWorkStatus({ petId: targetPetId, level: mapped.level, text: mapped.text, notify: true });
-            } else {
-              windowManager.sendCommand({ type: 'hook', ...mapped, petId: targetPetId });
-            }
-          },
-          queryWeather: (city, petId) => runWeather(petId || getDefaultPetId(), city),
-          queryBalance: (provider, petId) => runBalance(petId || getDefaultPetId(), provider),
-          todos: todoService,
-          onTodosChanged: () => windowManager.sendTodos(todoService.list()),
-          listVoices: () => voiceService.listVoices(),
-          speakVoice: ({ text, voiceName, provider, style, mood }) => {
-            const override = {};
-            if (voiceName) override.voiceName = voiceName;
-            if (provider) override.provider = provider;
-            return synthesizeVoiceUnified(text, override, { style, mood });
-          },
-          getConfig: () => configStore.get(),
-          updateConfig: async (patch) => {
-            const prevCfg = configStore.get();
-            const sanitized = stripMaskedSecrets(patch);
-            const next = configStore.update(sanitized);
-            await applyConfigChange(prevCfg, next);
-            return next;
-          }
-        }
-      });
-      try {
-        await httpServer.start();
-      } catch (err) {
-        console.warn('[http-api] failed to bind local API port:', err?.message);
-      }
-    }
-
-    async function restartHttpApi(port) {
-      try {
-        await httpServer?.stop();
-      } catch {
-        // Ignore stop errors
-      }
-      await startHttpApi(port);
-    }
-
-    if (cfg.httpApiEnabled) {
-      await startHttpApi(cfg.httpPort);
-    }
+    quietMode.startEnvMonitor();
+    scheduleBackgroundTimers();
+  }).catch((err) => {
+    console.error('[main] fatal startup error:', err);
   });
+
+  function cleanupAndExit() {
+    if (isExiting) return;
+    isExiting = true;
+    clearInterval(whisperTimer);
+    clearInterval(sleepTalkTimer);
+    clearTimeout(proactiveRetryTimer);
+    stopBackgroundPrecache();
+    if (activeQuoteVoice?.controller) {
+      try { activeQuoteVoice.controller.abort(); } catch { /* ignore */ }
+      activeQuoteVoice = null;
+    }
+    for (const ctrl of activeChatStreams.values()) {
+      try { ctrl?.abort(); } catch { /* ignore */ }
+    }
+    activeChatStreams.clear();
+    activeChatThinkingReleasers.clear();
+    activeChatThinkingCount = 0;
+    try { quietMode?.stopEnvMonitor?.(); } catch { /* ignore */ }
+    try { quietMode?.dispose?.(); } catch { /* ignore */ }
+    try { voiceService?.dispose?.(); } catch { /* ignore */ }
+    try { configStore?.dispose?.(); } catch { /* ignore */ }
+    try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
+    try { windowManager?.destroy(); } catch { /* ignore */ }
+    try { appTray?.destroy(); } catch { /* ignore */ }
+    appTray = null;
+
+    let finished = false;
+    const finishExit = () => {
+      if (finished) return;
+      finished = true;
+      app.exit(0);
+    };
+    const guardTimer = setTimeout(finishExit, SHUTDOWN_TIMEOUT_MS);
+    guardTimer.unref?.();
+
+    Promise.allSettled([
+      Promise.resolve(irodoriManager?.stop())
+    ]).finally(() => {
+      clearTimeout(guardTimer);
+      finishExit();
+    });
+  }
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      if (!isExiting) {
+        try { app.quit(); } catch { cleanupAndExit(); }
+      }
+    });
+  }
 
   app.on('before-quit', () => {
     appTray?.destroy();
@@ -2104,28 +1967,8 @@ if (dpi.dpiProbe) {
 
   app.on('will-quit', (event) => {
     if (isExiting) return;
-    isExiting = true;
     event.preventDefault();
-    clearInterval(whisperTimer);
-    clearInterval(sleepTalkTimer);
-    clearInterval(todoTimer);
-    clearInterval(balanceTimer);
-    stopBackgroundPrecache();
-    for (const entry of quoteVoiceTokenByPet.values()) {
-      try { entry?.controller?.abort(); } catch { /* ignore */ }
-    }
-    quoteVoiceTokenByPet.clear();
-    quietMode?.dispose?.();
-    globalShortcut.unregisterAll();
-    windowManager?.destroy();
-    appTray?.destroy();
-    appTray = null;
-    Promise.allSettled([
-      Promise.resolve(irodoriManager?.stop()),
-      Promise.resolve(httpServer?.stop())
-    ]).finally(() => {
-      app.exit(0);
-    });
+    cleanupAndExit();
   });
 
   app.on('window-all-closed', () => {

@@ -1,5 +1,9 @@
 /**
- * System tray controller and re-export of the bilingual pet menu builder.
+ * System tray controller and re-export of the bilingual Kotone menu builder.
+ * Features:
+ *   - Uses `unpackAsarPath` for packaged `.asar` icon loading reliability
+ *   - Windows native UX: left-click toggles visibility cleanly; right-click pops context menu
+ *   - Live tooltip syncing for Presence Mode (Active / Focus / Quiet / Auto-Quiet) & Click-Through
  */
 
 import { Menu, Tray, nativeImage } from 'electron';
@@ -13,6 +17,14 @@ export { buildPetMenuTemplate };
 const trayIconPath = fileURLToPath(new URL('../renderer/assets/tray-icon.png', import.meta.url));
 const trayIcon2xPath = fileURLToPath(new URL('../renderer/assets/tray-icon@2x.png', import.meta.url));
 const appIconPngPath = fileURLToPath(new URL('../renderer/assets/icon.png', import.meta.url));
+
+function unpackAsarPath(p) {
+  if (typeof p === 'string' && p.includes('app.asar') && !p.includes('app.asar.unpacked')) {
+    const unpacked = p.replace('app.asar', 'app.asar.unpacked');
+    if (existsSync(unpacked)) return unpacked;
+  }
+  return p;
+}
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -79,15 +91,19 @@ function createProceduralTrayIcon() {
 }
 
 function createKotoneTrayIcon() {
-  if (existsSync(trayIconPath)) {
+  const path1x = unpackAsarPath(trayIconPath);
+  const path2x = unpackAsarPath(trayIcon2xPath);
+  const pathApp = unpackAsarPath(appIconPngPath);
+
+  if (existsSync(path1x)) {
     try {
-      const base = nativeImage.createFromPath(trayIconPath);
+      const base = nativeImage.createFromPath(path1x);
       if (base && !base.isEmpty()) {
-        if (existsSync(trayIcon2xPath)) {
+        if (existsSync(path2x)) {
           try {
             const existingScales = typeof base.getScaleFactors === 'function' ? base.getScaleFactors() : [];
             if (!existingScales.includes(2) && typeof base.addRepresentation === 'function') {
-              const buf2x = readFileSync(trayIcon2xPath);
+              const buf2x = readFileSync(path2x);
               const img2x = nativeImage.createFromBuffer(buf2x);
               if (img2x && !img2x.isEmpty()) {
                 const sz = img2x.getSize();
@@ -110,18 +126,18 @@ function createKotoneTrayIcon() {
     }
   }
 
-  if (existsSync(trayIcon2xPath)) {
+  if (existsSync(path2x)) {
     try {
-      const img2x = nativeImage.createFromPath(trayIcon2xPath);
+      const img2x = nativeImage.createFromPath(path2x);
       if (img2x && !img2x.isEmpty()) return img2x;
     } catch {
       // Ignore
     }
   }
 
-  if (existsSync(appIconPngPath)) {
+  if (existsSync(pathApp)) {
     try {
-      const appImg = nativeImage.createFromPath(appIconPngPath);
+      const appImg = nativeImage.createFromPath(pathApp);
       if (appImg && !appImg.isEmpty()) {
         return appImg.resize({ width: 32, height: 32, quality: 'best' });
       }
@@ -137,19 +153,26 @@ function formatTrayTooltip(deps) {
   const cfg = deps?.config || {};
   const lang = cfg.language === 'ja' ? 'ja' : 'zh';
   const quiet = deps?.quietState || deps?.state?.quietState || deps?.runtime?.quietState || null;
-  const parts = ['藤田ことね Desktop Pet'];
+  const presenceMode = quiet?.active
+    ? 'quiet'
+    : (quiet?.presenceMode || cfg.quiet?.presenceMode || 'active');
+  const parts = ['ことね Desktop Pet'];
 
   if (quiet?.active) {
     if (quiet.indefinite) {
       parts.push(lang === 'ja' ? '通知オフ中' : '免打扰中');
+    } else if (quiet.autoActive && !quiet.manualActive) {
+      parts.push(lang === 'ja' ? '自動通知オフ中' : '自动免打扰中');
     } else {
       const mins = Math.max(1, Math.ceil((Number(quiet.remainingMs) || 0) / 60_000));
       parts.push(lang === 'ja' ? `通知オフ 残り${mins}分` : `免打扰 剩余${mins}分钟`);
     }
+  } else if (presenceMode === 'focus') {
+    parts.push(lang === 'ja' ? '集中サポート中' : '专注伴读中');
   }
 
   if (cfg.clickThrough) {
-    parts.push(lang === 'ja' ? 'マウス透過ON（トレイから解除）' : '鼠标穿透已开启（右键托盘取消）');
+    parts.push(lang === 'ja' ? 'マウス透過ON（右クリックで解除）' : '鼠标穿透已开启（右键托盘取消）');
   }
 
   return parts.join(' · ');
@@ -158,13 +181,13 @@ function formatTrayTooltip(deps) {
 export function createAppTray(getMenuDeps) {
   const icon = createKotoneTrayIcon();
   const tray = new Tray(icon);
-  tray.setToolTip('藤田ことね Desktop Pet');
+  tray.setToolTip('ことね Desktop Pet');
 
   let quietRefreshTimer = null;
 
   function syncQuietCountdownTimer(deps) {
     const quiet = deps?.quietState || deps?.state?.quietState || deps?.runtime?.quietState || null;
-    const needTick = Boolean(quiet?.active && !quiet?.indefinite);
+    const needTick = Boolean(quiet?.active && !quiet?.indefinite && Number(quiet?.remainingMs) > 0);
     if (needTick && !quietRefreshTimer) {
       quietRefreshTimer = setInterval(() => {
         if (!tray.isDestroyed()) refresh();
@@ -185,15 +208,15 @@ export function createAppTray(getMenuDeps) {
     syncQuietCountdownTimer(deps);
   }
 
-  if (process.platform === 'win32') {
-    tray.on('click', () => {
-      refresh();
-      tray.popUpContextMenu();
-    });
-  }
+  // Windows native tray convention: left-click toggles visibility cleanly; right-click opens context menu
+  tray.on('click', () => {
+    const deps = getMenuDeps();
+    deps?.handlers?.toggleVisibility?.();
+  });
 
-  tray.on('double-click', () => {
-    getMenuDeps().handlers.toggleVisibility();
+  tray.on('right-click', () => {
+    refresh();
+    tray.popUpContextMenu();
   });
 
   function destroy() {

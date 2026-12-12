@@ -1,7 +1,7 @@
 {
   "name": "ktn-nuinui-vpet",
   "productName": "Kotone Chibigurumi Desktop Pet",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Gakuen Idolmaster Fujita Kotone Electron Desktop Pet (full dsh-pet feature & animation parity)",
@@ -36,11 +36,18 @@
     ],
     "extraResources": [
       {
-        "from": "skins",
-        "to": "skins",
+        "from": "skins/casual",
+        "to": "skins/casual",
         "filter": [
           "**/*",
           "!**/_video_pipeline_report.json"
+        ]
+      },
+      {
+        "from": "voice-pack",
+        "to": "voice-pack",
+        "filter": [
+          "**/*"
         ]
       }
     ],

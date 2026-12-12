@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "model": "fktn",
   "format": "audio/mpeg",
   "entries": [
@@ -8,118 +8,133 @@
       "model": "fktn",
       "style": "Excited",
       "text": "あ、プロデューサー！ ねえねえ、今日も世界一可愛いあたし、ちゃーんと見ててくださいよぉ～",
+      "synthesizedText": "あ、プロデューサー！ ねえねえ、今日も世界一可愛いあたし、ちゃーんと見ててくださいよぉ～",
       "file": "fktn/01_welcome_04155cb7e284924a.mp3",
-      "bytes": 98786
+      "bytes": 111788
     },
     {
       "tag": "welcome",
       "model": "fktn",
       "style": "Happy",
-      "text": "お疲れさまでーす、プロデューサー！ 今日のお仕事、何からですぅ？ 稼げるヤツならやる気マックスっすよぉ",
-      "file": "fktn/02_welcome_3ac19f0729de77c5.mp3",
-      "bytes": 107250
+      "text": "お疲れ様でーす、プロデューサー！ 今日のお仕事、何からですぅ？ 稼げるヤツならやる気マックスですよぉ",
+      "synthesizedText": "お疲れ様でーす、プロデューサー！ 今日のお仕事、何からですぅ？ 稼げるヤツならやる気マックスですよぉ",
+      "file": "fktn/02_welcome_ef1559c682beeb19.mp3",
+      "bytes": 114092
     },
     {
       "tag": "welcome",
       "model": "fktn",
       "style": "Happy",
-      "text": "はぁ～い！ 藤田ことね、いつでも準備オッケーっす",
-      "file": "fktn/03_welcome_365c410893f65513.mp3",
-      "bytes": 55214
+      "text": "はぁ～い！ 藤田ことね、いつでも準備オッケーでーす",
+      "synthesizedText": "はぁ～い！ 藤田ことね、いつでも準備オッケーでーす",
+      "file": "fktn/03_welcome_3719f49cf55243ed.mp3",
+      "bytes": 66476
     },
     {
-      "tag": "pat",
+      "tag": "shy_blush",
       "model": "fktn",
       "style": "Shy",
       "text": "えへへ～、もっと褒めてもいーですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけどぉ……",
-      "file": "fktn/04_pat_ad8909516a2362e2.mp3",
-      "bytes": 142045
+      "synthesizedText": "えへへ～、もっと褒めてもいーですよぉ？ ……って、そんな真顔で撫でられると、あたしも照れるんですけどぉ……",
+      "file": "fktn/04_shy_blush_ad8909516a2362e2.mp3",
+      "bytes": 139820
     },
     {
       "tag": "pat",
       "model": "fktn",
       "style": "Playful",
       "text": "もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？ えへへ、あたしチョロいんで嬉しくなっちゃいますよぉ",
+      "synthesizedText": "もぉ……ほーんとプロデューサーは、あたしのコト好きですよね～？ えへへ、あたしチョロいんで嬉しくなっちゃいますよぉ",
       "file": "fktn/05_pat_bcfa658d538b5e95.mp3",
-      "bytes": 124177
+      "bytes": 131756
     },
     {
       "tag": "pat",
       "model": "fktn",
       "style": "Happy",
       "text": "にひー 撫でられてもギャラは出ないケドぉ……自己肯定感、チャージされちゃいますっ！",
+      "synthesizedText": "にひー 撫でられてもギャラは出ないケドぉ……自己肯定感、チャージされちゃいますっ！",
       "file": "fktn/06_pat_21357375208409eb.mp3",
-      "bytes": 91577
+      "bytes": 103340
     },
     {
-      "tag": "pat",
+      "tag": "shy_blush",
       "model": "fktn",
       "style": "Shy",
       "text": "ちょ、編み込み崩れちゃいますってばぁ……まぁ、プロデューサーならいっか",
-      "file": "fktn/07_pat_fad8761dc4bb5983.mp3",
-      "bytes": 100667
+      "synthesizedText": "ちょ、編み込み崩れちゃいますってばぁ……まぁ、プロデューサーならいっか",
+      "file": "fktn/07_shy_blush_fad8761dc4bb5983.mp3",
+      "bytes": 108716
     },
     {
       "tag": "pout",
       "model": "fktn",
       "style": "Angry",
       "text": "おいっ！ つつきすぎじゃん！ さすがのあたしでも怒りますよぉー！？",
+      "synthesizedText": "おいっ！ つつきすぎじゃん！ さすがのあたしでも怒りますよぉー！？",
       "file": "fktn/08_pout_b00c51bf8307d0a4.mp3",
-      "bytes": 64618
+      "bytes": 79532
     },
     {
       "tag": "pout",
       "model": "fktn",
       "style": "Angry",
       "text": "ったく、プロデューサー暇なんですかぁ？ 触るならちゃんとギャラ発生しますからねっ！",
+      "synthesizedText": "ったく、プロデューサー暇なんですかぁ？ 触るならちゃんとギャラ発生しますからねっ！",
       "file": "fktn/09_pout_29879d16e860b33b.mp3",
-      "bytes": 85934
+      "bytes": 91436
     },
     {
       "tag": "pout",
       "model": "fktn",
       "style": "Angry",
-      "text": "むぅ……もう知らないっすからね！ ったく、しょうがねーなぁ……",
-      "file": "fktn/10_pout_b2b9ba18f2fd9948.mp3",
-      "bytes": 68380
+      "text": "むぅ……もう知らないですからね！ ったく、しょうがねーなぁ……",
+      "synthesizedText": "むぅ……もう知らないですからね！ ったく、しょうがねーなぁ……",
+      "file": "fktn/10_pout_4f8442b291091dce.mp3",
+      "bytes": 83756
     },
     {
       "tag": "coin",
       "model": "fktn",
       "style": "Excited",
       "text": "わっ！？ キラキラしてるっ！ おカネだいしゅきぃ～ 待ってくださーい！",
+      "synthesizedText": "わっ！？ キラキラしてるっ！ おカネだいしゅきぃ～ 待ってくださーい！",
       "file": "fktn/11_coin_22d46df3a1e796fc.mp3",
-      "bytes": 77157
+      "bytes": 86828
     },
     {
       "tag": "coin",
       "model": "fktn",
       "style": "Excited",
       "text": "えっ、それあたしの臨時ボーナスです！？ ありがたくいただいて、お仕事で倍返ししますからねっ",
+      "synthesizedText": "えっ、それあたしの臨時ボーナスです！？ ありがたくいただいて、お仕事で倍返ししますからねっ",
       "file": "fktn/12_coin_9bb5183e80187408.mp3",
-      "bytes": 95338
+      "bytes": 106412
     },
     {
       "tag": "coin",
       "model": "fktn",
       "style": "Happy",
       "text": "くふふふ……これがあれば、ちびどもにも美味しいもの買ってあげられるかもぉ～",
+      "synthesizedText": "くふふふ……これがあれば、ちびどもにも美味しいもの買ってあげられるかもぉ～",
       "file": "fktn/13_coin_c225f03d220d3d4a.mp3",
-      "bytes": 84367
+      "bytes": 93356
     },
     {
       "tag": "coin",
       "model": "fktn",
       "style": "Excited",
       "text": "おカネぱわー、チャーーーージッ ことねちゃん、全力ダッシュでーす！",
+      "synthesizedText": "おカネぱわー、チャーーーージッ ことねちゃん、全力ダッシュでーす！",
       "file": "fktn/14_coin_fd8ee804295014de.mp3",
-      "bytes": 73709
+      "bytes": 84140
     },
     {
       "tag": "glowstick",
       "model": "fktn",
       "style": "Excited",
       "text": "黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねちゃん、ファンサ飛ばしちゃいまーす",
+      "synthesizedText": "黄色のペンライトっ！ 見えてますよぉプロデューサー！ 世界一可愛いことねちゃん、ファンサ飛ばしちゃいまーす",
       "file": "fktn/15_glowstick_c6c89679016d6458.mp3",
       "bytes": 112579
     },
@@ -128,6 +143,7 @@
       "model": "fktn",
       "style": "Playful",
       "text": "えへへっ そんなに振ってくれて、もうあたしにメロメロですね～？ 全員メロメロにしちゃいますからっ！",
+      "synthesizedText": "えへへっ そんなに振ってくれて、もうあたしにメロメロですね～？ 全員メロメロにしちゃいますからっ！",
       "file": "fktn/16_glowstick_fc64c85344e1afe4.mp3",
       "bytes": 100667
     },
@@ -135,7 +151,8 @@
       "tag": "glowstick",
       "model": "fktn",
       "style": "Excited",
-      "text": "アイドル藤田ことね、全力アピールっす！ 応援ありがとーございますっ",
+      "text": "アイドル藤田ことね、全力アピールでーす！ 応援ありがとーございますっ",
+      "synthesizedText": "アイドル藤田ことね、全力アピールっす！ 応援ありがとーございますっ",
       "file": "fktn/17_glowstick_c0c4f7533f6b1397.mp3",
       "bytes": 78097
     },
@@ -144,94 +161,106 @@
       "model": "fktn",
       "style": "Warm",
       "text": "ふぁ～よく寝たぁ！ プロデューサー、ことねちゃん復活でーす",
+      "synthesizedText": "ふぁ～よく寝たぁ！ プロデューサー、ことねちゃん復活でーす",
       "file": "fktn/18_wake_0eabf7f84aca248b.mp3",
-      "bytes": 88755
+      "bytes": 106796
     },
     {
       "tag": "wake",
       "model": "fktn",
       "style": "Warm",
-      "text": "おっけ～！ 充電完了っす！ 次のお仕事、なんでも来いですよぉ～",
-      "file": "fktn/19_wake_59a961b090154453.mp3",
-      "bytes": 87188
+      "text": "おっけ～！ 充電完了ですよぉ！ 次のお仕事、なんでも来いでーす",
+      "synthesizedText": "おっけ～！ 充電完了ですよぉ！ 次のお仕事、なんでも来いでーす",
+      "file": "fktn/19_wake_92274f7639e1bb9a.mp3",
+      "bytes": 107948
     },
     {
       "tag": "sleep",
       "model": "fktn",
       "style": "Whisper",
       "text": "はぁ～い。ちょっとだけお休みしますねぇ……おやすみなさい、プロデューサー。",
+      "synthesizedText": "はぁ～い。ちょっとだけお休みしますねぇ……おやすみなさい、プロデューサー。",
       "file": "fktn/20_sleep_bb13db8829b436bb.mp3",
-      "bytes": 93457
+      "bytes": 85292
     },
     {
       "tag": "sleep",
       "model": "fktn",
       "style": "Whisper",
-      "text": "ふぁぁ……少しだけ寝ますねぇ……起きたらまたガンバるっす……",
-      "file": "fktn/21_sleep_9fef3e02cfe9d673.mp3",
-      "bytes": 99100
+      "text": "ふぁぁ……少しだけ寝ますねぇ……起きたらまたガンバりますから……",
+      "synthesizedText": "ふぁぁ……少しだけ寝ますねぇ……起きたらまたガンバりますから……",
+      "file": "fktn/21_sleep_54d9cc2e373108e0.mp3",
+      "bytes": 105260
     },
     {
       "tag": "dangle",
       "model": "fktn",
       "style": "Surprised",
       "text": "うわわっ！？ プロデューサー、急に持ち上げないでくださいよぉー！",
+      "synthesizedText": "うわわっ！？ プロデューサー、急に持ち上げないでくださいよぉー！",
       "file": "fktn/22_dangle_73dc9aba98b54a50.mp3",
-      "bytes": 63678
+      "bytes": 78380
     },
     {
       "tag": "dangle",
       "model": "fktn",
       "style": "Troubled",
       "text": "ちょっ、アウターずれちゃいますってばぁ！ 降ろしてくださーい！",
+      "synthesizedText": "ちょっ、アウターずれちゃいますってばぁ！ 降ろしてくださーい！",
       "file": "fktn/23_dangle_eeb6f198b4b5be3e.mp3",
-      "bytes": 65245
+      "bytes": 81068
     },
     {
       "tag": "dangle",
       "model": "fktn",
       "style": "Surprised",
-      "text": "はぇぇッ！？ ぶらぶら揺らすの禁止っすからね！？ ジェットコースター並みにムリなんでっ！",
-      "file": "fktn/24_dangle_bd1e45997f55f9d4.mp3",
-      "bytes": 81859
+      "text": "はぇぇッ！？ ぶらぶら揺らすの禁止ですからね！？ ジェットコースター並みにムリなんでっ！",
+      "synthesizedText": "はぇぇッ！？ ぶらぶら揺らすの禁止ですからね！？ ジェットコースター並みにムリなんでっ！",
+      "file": "fktn/24_dangle_1e61f5659c436317.mp3",
+      "bytes": 90668
     },
     {
       "tag": "dizzy",
       "model": "fktn",
       "style": "Troubled",
       "text": "うぅ～目が回るぅ……お星さまが通帳の周りを回ってるぅ……",
+      "synthesizedText": "うぅ～目が回るぅ……お星さまが通帳の周りを回ってるぅ……",
       "file": "fktn/25_dizzy_9dd63b99407d38d8.mp3",
-      "bytes": 89696
+      "bytes": 112940
     },
     {
       "tag": "dizzy",
       "model": "fktn",
       "style": "Troubled",
-      "text": "ちょ、投げすぎですよぉプロデューサー！ これ労災っすからね……",
-      "file": "fktn/26_dizzy_289c35d4b1bdb3dc.mp3",
-      "bytes": 68380
+      "text": "ちょ、投げすぎですよぉプロデューサー！ これ、ちゃんと追加ギャラ請求しますからね……",
+      "synthesizedText": "ちょ、投げすぎですよぉプロデューサー！ これ、ちゃんと追加ギャラ請求しますからね……",
+      "file": "fktn/26_dizzy_99d4331f139fd975.mp3",
+      "bytes": 100652
     },
     {
       "tag": "edge_peek",
       "model": "fktn",
       "style": "Playful",
       "text": "じーっ……プロデューサー、ちゃんと仕事してますぅ？",
+      "synthesizedText": "じーっ……プロデューサー、ちゃんと仕事してますぅ？",
       "file": "fktn/27_edge_peek_fb608a76c5ec1dc7.mp3",
-      "bytes": 59916
+      "bytes": 66092
     },
     {
       "tag": "edge_peek",
       "model": "fktn",
       "style": "Happy",
       "text": "ひょっこり 画面の端っこにも世界一可愛いあたしがいますからね～",
+      "synthesizedText": "ひょっこり 画面の端っこにも世界一可愛いあたしがいますからね～",
       "file": "fktn/28_edge_peek_e8958f73242ea190.mp3",
-      "bytes": 71828
+      "bytes": 88748
     },
     {
       "tag": "hook_done",
       "model": "fktn",
       "style": "Excited",
       "text": "お疲れさまでーす！ さすがプロデューサーっ ちょっと休憩します？",
+      "synthesizedText": "お疲れさまでーす！ さすがプロデューサーっ ちょっと休憩します？",
       "file": "fktn/29_hook_done_9437b129a1d20b44.mp3",
       "bytes": 67126
     },
@@ -239,7 +268,8 @@
       "tag": "hook_done",
       "model": "fktn",
       "style": "Happy",
-      "text": "完了っすね！ ナイスファイトですよぉ、プロデューサー",
+      "text": "ばっちり完了ですね！ ナイスファイトですよぉ、プロデューサー",
+      "synthesizedText": "完了っすね！ ナイスファイトですよぉ、プロデューサー",
       "file": "fktn/30_hook_done_0096ea2094a82952.mp3",
       "bytes": 53020
     },
@@ -248,6 +278,7 @@
       "model": "fktn",
       "style": "Troubled",
       "text": "あれっ、なんかトラブルですかぁ？ 焦らず深呼吸していきましょ！",
+      "synthesizedText": "あれっ、なんかトラブルですかぁ？ 焦らず深呼吸していきましょ！",
       "file": "fktn/31_hook_error_b55d85ca04b4a6e6.mp3",
       "bytes": 69320
     },
@@ -255,7 +286,8 @@
       "tag": "hook_error",
       "model": "fktn",
       "style": "Troubled",
-      "text": "うわっ、エラーっすか？ 大丈夫、プロデューサーならすぐ直せますって！",
+      "text": "うひゃあ、エラーですか！？ 大丈夫、プロデューサーならすぐ直せますって！",
+      "synthesizedText": "うわっ、エラーっすか？ 大丈夫、プロデューサーならすぐ直せますって！",
       "file": "fktn/32_hook_error_4864d3cd3dc5577e.mp3",
       "bytes": 75590
     },
@@ -263,7 +295,8 @@
       "tag": "work_focus",
       "model": "fktn",
       "style": "Warm",
-      "text": "プロデューサーお仕事中っすね……よし、あたしも隣で応援モードでーす！",
+      "text": "プロデューサーお仕事中ですね……よし、あたしも隣で応援モードでーす！",
+      "synthesizedText": "プロデューサーお仕事中っすね……よし、あたしも隣で応援モードでーす！",
       "file": "fktn/33_work_focus_4b3aa19d2ea82184.mp3",
       "bytes": 101608
     },
@@ -272,6 +305,7 @@
       "model": "fktn",
       "style": "Inner",
       "text": "おっけ～、邪魔しないように、家計簿アプリ眺めながら静かに見守ってますねぇ",
+      "synthesizedText": "おっけ～、邪魔しないように、家計簿アプリ眺めながら静かに見守ってますねぇ",
       "file": "fktn/34_work_focus_14c9c4a2b44f5a41.mp3",
       "bytes": 86248
     },
@@ -280,22 +314,25 @@
       "model": "fktn",
       "style": "Whisper",
       "text": "むにゃ……預金通帳のケタが……ふふふ……",
+      "synthesizedText": "むにゃ……預金通帳のケタが……ふふふ……",
       "file": "fktn/35_sleep_mumble_589cd2dd3648e58a.mp3",
-      "bytes": 78097
+      "bytes": 85676
     },
     {
       "tag": "sleep_mumble",
       "model": "fktn",
       "style": "Whisper",
       "text": "むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……",
+      "synthesizedText": "むにゃ……お姉ちゃんガンバるからなぁ……ちびども、いい子にしてろよ～……",
       "file": "fktn/36_sleep_mumble_db5b027ae2d6d603.mp3",
-      "bytes": 108190
+      "bytes": 109484
     },
     {
       "tag": "work_status_0",
       "model": "fktn",
       "style": "Inner",
-      "text": "プロデューサー、次の段取り考え中っす～",
+      "text": "プロデューサー、次の段取り考え中ですかぁ？ あたしも一緒に考えますね",
+      "synthesizedText": "プロデューサー、次の段取り考え中っす～",
       "file": "fktn/37_work_status_0_5281286ed3c2f788.mp3",
       "bytes": 53020
     },
@@ -303,7 +340,8 @@
       "tag": "work_status_1",
       "model": "fktn",
       "style": "Warm",
-      "text": "ただいま全力作業中っす！ 隣で応援してますよぉ",
+      "text": "プロデューサー全力作業中ですね！ あたしも隣で応援してますよぉ",
+      "synthesizedText": "ただいま全力作業中っす！ 隣で応援してますよぉ",
       "file": "fktn/38_work_status_1_3e310b68a2505221.mp3",
       "bytes": 69947
     },
@@ -311,7 +349,8 @@
       "tag": "work_status_2",
       "model": "fktn",
       "style": "Warm",
-      "text": "ひと区切りついたっすね！ 整理完了でーす",
+      "text": "ひと区切りつきましたね 整理完了でーす！",
+      "synthesizedText": "ひと区切りついたっすね！ 整理完了でーす",
       "file": "fktn/39_work_status_2_e44e73390210c6a7.mp3",
       "bytes": 57408
     },
@@ -320,6 +359,7 @@
       "model": "fktn",
       "style": "Troubled",
       "text": "プロデューサー、ここ確認お願いしまーす！",
+      "synthesizedText": "プロデューサー、ここ確認お願いしまーす！",
       "file": "fktn/40_work_status_3_c25b04dfb8dfeec2.mp3",
       "bytes": 46437
     },
@@ -328,6 +368,7 @@
       "model": "fktn",
       "style": "Excited",
       "text": "お疲れさまでーす！ さすがプロデューサーっ",
+      "synthesizedText": "お疲れさまでーす！ さすがプロデューサーっ",
       "file": "fktn/41_work_status_4_43f5dd51d12e4d84.mp3",
       "bytes": 42675
     },
@@ -335,7 +376,8 @@
       "tag": "work_status_5",
       "model": "fktn",
       "style": "Troubled",
-      "text": "うわっ、エラーっすか？ 焦らずいきましょ！",
+      "text": "うひゃあ、エラーですか！？ 焦らずいきましょ！",
+      "synthesizedText": "うわっ、エラーっすか？ 焦らずいきましょ！",
       "file": "fktn/42_work_status_5_2a1c945d3b35b054.mp3",
       "bytes": 46750
     },
@@ -343,7 +385,8 @@
       "tag": "balance_0",
       "model": "fktn",
       "style": "Excited",
-      "text": "わっ、お財布パンパンっす！ 今日はご褒美に、カットフルーツ食べちゃいましょ",
+      "text": "わっ、お財布パンパンじゃないですかぁ！ 通帳の数字見てると幸せ～、今日はカットフルーツ食べちゃいましょ",
+      "synthesizedText": "わっ、お財布パンパンっす！ 今日はご褒美に、カットフルーツ食べちゃいましょ",
       "file": "fktn/43_balance_0_3ce05fa808ad7475.mp3",
       "bytes": 78724
     },
@@ -351,7 +394,8 @@
       "tag": "balance_1",
       "model": "fktn",
       "style": "Happy",
-      "text": "チャリンチャリン 残高ばっちり余裕ありっすよぉ！",
+      "text": "チャリンチャリン 残高ばっちり余裕ありますよぉ！ 家計簿アプリ眺めるの最高ぉ～",
+      "synthesizedText": "チャリンチャリン 残高ばっちり余裕ありっすよぉ！",
       "file": "fktn/44_balance_1_e0c168b9d5101a8d.mp3",
       "bytes": 52079
     },
@@ -359,7 +403,8 @@
       "tag": "balance_2",
       "model": "fktn",
       "style": "Warm",
-      "text": "残高はまずまず順調っすね～、この調子でいきましょ",
+      "text": "残高はまずまず順調ですね～、この調子でやりくりしていきましょ",
+      "synthesizedText": "残高はまずまず順調っすね～、この調子でいきましょ",
       "file": "fktn/45_balance_2_b6f109fec908ca8e.mp3",
       "bytes": 65559
     },
@@ -367,7 +412,8 @@
       "tag": "balance_3",
       "model": "fktn",
       "style": "Troubled",
-      "text": "んー、そろそろ残高気にしたほうがいいかもっす……",
+      "text": "んー、そろそろ残高気にしたほうがいいかもですよぉ……",
+      "synthesizedText": "んー、そろそろ残高気にしたほうがいいかもっす……",
       "file": "fktn/46_balance_3_4c77eb7c4b443f2c.mp3",
       "bytes": 59916
     },
@@ -375,7 +421,8 @@
       "tag": "balance_4",
       "model": "fktn",
       "style": "Troubled",
-      "text": "うわっ、残高ピンチっすよプロデューサー！ 節約モード突入っす！",
+      "text": "うひゃあ、残高ピンチですよプロデューサー！ ここから節約モード突入ですねっ！",
+      "synthesizedText": "うわっ、残高ピンチっすよプロデューサー！ 節約モード突入っす！",
       "file": "fktn/47_balance_4_af81a3ac0919ba61.mp3",
       "bytes": 72455
     },
@@ -383,9 +430,379 @@
       "tag": "balance_5",
       "model": "fktn",
       "style": "Sad",
-      "text": "すっからかんじゃないですかぁ……プロデューサー、おカネないっすぅ……",
+      "text": "すっからかんじゃないですかぁ……プロデューサー、おカネないですよぉ……でもピンチには慣れっこなんで、稼ぎ直しましょ！",
+      "synthesizedText": "すっからかんじゃないですかぁ……プロデューサー、おカネないっすぅ……",
       "file": "fktn/48_balance_5_743e0e0e377f649f.mp3",
       "bytes": 93457
+    },
+    {
+      "tag": "pat",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "えへへ～、プロデューサーの手あったかぁい これならレッスン三本連続でもいけちゃいますよぉ！",
+      "synthesizedText": "えへへ～、プロデューサーの手あったかぁい これならレッスン三本連続でもいけちゃいますよぉ！",
+      "file": "fktn/49_pat_03bd16fa8f23dccd.mp3",
+      "bytes": 114860
+    },
+    {
+      "tag": "shy_blush",
+      "model": "fktn",
+      "style": "Shy",
+      "text": "ちょ、ちょっとぉ！ そんな真っ直ぐ褒められたらホントに信じちゃうじゃないですかぁ……プロデューサーのバカっ",
+      "synthesizedText": "ちょ、ちょっとぉ！ そんな真っ直ぐ褒められたらホントに信じちゃうじゃないですかぁ……プロデューサーのバカっ",
+      "file": "fktn/50_shy_blush_d0c0e69c59b3034b.mp3",
+      "bytes": 135212
+    },
+    {
+      "tag": "shy_blush",
+      "model": "fktn",
+      "style": "Shy",
+      "text": "や～嬉しぃ……って、カンタンに喜ぶとチョロいってバレちゃう！ ……あと一回だけ、いいですよぉ？",
+      "synthesizedText": "や～嬉しぃ……って、カンタンに喜ぶとチョロいってバレちゃう！ ……あと一回だけ、いいですよぉ？",
+      "file": "fktn/51_shy_blush_f3029543e21a0ae3.mp3",
+      "bytes": 133676
+    },
+    {
+      "tag": "shy_blush",
+      "model": "fktn",
+      "style": "Shy",
+      "text": "うぅ……こんなに甘やかされると夢みたいなんですケド。……いつも見ててくれて、ありがとうございますっ",
+      "synthesizedText": "うぅ……こんなに甘やかされると夢みたいなんですケド。……いつも見ててくれて、ありがとうございますっ",
+      "file": "fktn/52_shy_blush_8e6fcfa1cf4bf36d.mp3",
+      "bytes": 122924
+    },
+    {
+      "tag": "idle_wave",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "やっほー、プロデューサー！ 呼んでくれたら世界一可愛いあたし、いつでも駆けつけますよぉ",
+      "synthesizedText": "やっほー、プロデューサー！ 呼んでくれたら世界一可愛いあたし、いつでも駆けつけますよぉ",
+      "file": "fktn/53_idle_wave_2ab0759ada76bd47.mp3",
+      "bytes": 101804
+    },
+    {
+      "tag": "idle_wave",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "褒められるのが好き！ 褒めてくれる人が好きっ！ ……ってワケで、ちょっと構ってくれません？",
+      "synthesizedText": "褒められるのが好き！ 褒めてくれる人が好きっ！ ……ってワケで、ちょっと構ってくれません？",
+      "file": "fktn/54_idle_wave_39bb9f046b53e4bc.mp3",
+      "bytes": 96812
+    },
+    {
+      "tag": "sleep_refuse",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "むにゃ……あと5分だけ寝かせてくださいよぉ……",
+      "synthesizedText": "むにゃ……あと5分だけ寝かせてくださいよぉ……",
+      "file": "fktn/55_sleep_refuse_68a058b1e4c4d197.mp3",
+      "bytes": 92588
+    },
+    {
+      "tag": "sleep_refuse",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "すやぁ……今はアイドル充電タイムなんですよぉ……",
+      "synthesizedText": "すやぁ……今はアイドル充電タイムなんですよぉ……",
+      "file": "fktn/56_sleep_refuse_04c12ea64a0a3bee.mp3",
+      "bytes": 81836
+    },
+    {
+      "tag": "quiet_report",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "プロデューサー、お疲れ様でーす 静かにしてた間のメモ、ちゃーんと取っておきましたよぉ！",
+      "synthesizedText": "プロデューサー、お疲れ様でーす 静かにしてた間のメモ、ちゃーんと取っておきましたよぉ！",
+      "file": "fktn/57_quiet_report_fb7652f71667bc4a.mp3",
+      "bytes": 108332
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "プロデューサー、ひと段落したらちゃんと水分取ってくださいね？ 倒れられたら困りますから！",
+      "synthesizedText": "プロデューサー、ひと段落したらちゃんと水分取ってくださいね？ 倒れられたら困りますから！",
+      "file": "fktn/58_local_whisper_8b56437f227d7f71.mp3",
+      "bytes": 107564
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Inner",
+      "text": "ふぅ……あたし基本弱気なんですケド、プロデューサーに褒められると一瞬で元気出ちゃうんですよねぇ。",
+      "synthesizedText": "ふぅ……あたし基本弱気なんですケド、プロデューサーに褒められると一瞬で元気出ちゃうんですよねぇ。",
+      "file": "fktn/59_local_whisper_18c019d31f487e17.mp3",
+      "bytes": 130988
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "んー、今日ちびどもに電話しよっかなぁ～ ちゃんと頑張ってるぞーって報告しなくちゃ！",
+      "synthesizedText": "んー、今日ちびどもに電話しよっかなぁ～ ちゃんと頑張ってるぞーって報告しなくちゃ！",
+      "file": "fktn/60_local_whisper_ded18b92b6288076.mp3",
+      "bytes": 112556
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "そういえばプロデューサー、咲季にまた体力勝負挑まれてヘトヘトなんですケドぉ……今度助けてくださいね？",
+      "synthesizedText": "そういえばプロデューサー、咲季にまた体力勝負挑まれてヘトヘトなんですケドぉ……今度助けてくださいね？",
+      "file": "fktn/61_local_whisper_c7c857ae9205362b.mp3",
+      "bytes": 113324
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "あ、さっきこっそり家計簿アプリ見ちゃいました いい感じの数字でニヤけちゃうんですよねぇ～",
+      "synthesizedText": "あ、さっきこっそり家計簿アプリ見ちゃいました いい感じの数字でニヤけちゃうんですよねぇ～",
+      "file": "fktn/62_local_whisper_6fadd1f61065d6ec.mp3",
+      "bytes": 110636
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "麻央先輩も莉波先輩もホント優しいんですよねぇ。あたしも倍返しで頑張らなくちゃ！",
+      "synthesizedText": "麻央先輩も莉波先輩もホント優しいんですよねぇ。あたしも倍返しで頑張らなくちゃ！",
+      "file": "fktn/63_local_whisper_3c6939079dcf0ce8.mp3",
+      "bytes": 118316
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "プロデューサー、今ちょっとぼーっとしてませんでした？ ほら、あたし見て元気チャージしてくださいよぉ",
+      "synthesizedText": "プロデューサー、今ちょっとぼーっとしてませんでした？ ほら、あたし見て元気チャージしてくださいよぉ",
+      "file": "fktn/64_local_whisper_4cd7713793525c8d.mp3",
+      "bytes": 105260
+    },
+    {
+      "tag": "local_whisper",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "落ち込むのしゅ～りょ～ こちとらピンチには慣れっこなんで、どーんと行きましょ！",
+      "synthesizedText": "落ち込むのしゅ～りょ～ こちとらピンチには慣れっこなんで、どーんと行きましょ！",
+      "file": "fktn/65_local_whisper_2f61dbeca79708dd.mp3",
+      "bytes": 82220
+    },
+    {
+      "tag": "welcome_morning",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "おはようございまぁーす、プロデューサー 今日も世界一可愛いあたしを褒めるとこから始めましょ！",
+      "synthesizedText": "おはようございまぁーす、プロデューサー 今日も世界一可愛いあたしを褒めるとこから始めましょ！",
+      "file": "fktn/66_welcome_morning_df4589cd56f23eca.mp3",
+      "bytes": 101036
+    },
+    {
+      "tag": "welcome_morning",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "おはようございまーす！ 朝ごはんちゃんと食べました？ お腹すいてたら稼げる仕事も逃しちゃいますよぉ",
+      "synthesizedText": "おはようございまーす！ 朝ごはんちゃんと食べました？ お腹すいてたら稼げる仕事も逃しちゃいますよぉ",
+      "file": "fktn/67_welcome_morning_402cb2f04edb7b02.mp3",
+      "bytes": 118316
+    },
+    {
+      "tag": "welcome_day",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "お疲れ様でーす、プロデューサー！ 今日の予定、順調ですかぁ？ 応援が必要ならいつでも呼んでくださいねっ",
+      "synthesizedText": "お疲れ様でーす、プロデューサー！ 今日の予定、順調ですかぁ？ 応援が必要ならいつでも呼んでくださいねっ",
+      "file": "fktn/68_welcome_day_46a173cd2583fca0.mp3",
+      "bytes": 111404
+    },
+    {
+      "tag": "welcome_evening",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "お疲れ様でーす、プロデューサー！ もう夕方ですねぇ。夜ごはん、あたし得意のオムライスとかどーです？",
+      "synthesizedText": "お疲れ様でーす、プロデューサー！ もう夕方ですねぇ。夜ごはん、あたし得意のオムライスとかどーです？",
+      "file": "fktn/69_welcome_evening_bf32f626ba0c13f8.mp3",
+      "bytes": 124076
+    },
+    {
+      "tag": "welcome_evening",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "あ～～～～っ！！ この時間、スーパー特売タイムじゃんッ！ プロデューサー、特売は戦争ですから！！",
+      "synthesizedText": "あ～～～～っ！！ この時間、スーパー特売タイムじゃんッ！ プロデューサー、特売は戦争ですから！！",
+      "file": "fktn/70_welcome_evening_ce8b07517c03bb08.mp3",
+      "bytes": 109868
+    },
+    {
+      "tag": "welcome_night",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "こんばんは、プロデューサー。今日も一日お疲れ様でしたぁ 無理しすぎないで、ぼちぼち片付けましょ？",
+      "synthesizedText": "こんばんは、プロデューサー。今日も一日お疲れ様でしたぁ 無理しすぎないで、ぼちぼち片付けましょ？",
+      "file": "fktn/71_welcome_night_8c9f9fa17a56f8c0.mp3",
+      "bytes": 123308
+    },
+    {
+      "tag": "welcome_night",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "夜の息抜きタイムでーす 今日あったこと、なんでもあたしに聞かせてくださいよぉ～",
+      "synthesizedText": "夜の息抜きタイムでーす 今日あったこと、なんでもあたしに聞かせてくださいよぉ～",
+      "file": "fktn/72_welcome_night_5cd710e68a06583a.mp3",
+      "bytes": 94892
+    },
+    {
+      "tag": "welcome_late_night",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "プロデューサー、こんな時間まで起きてるんですかぁ……前はあたしを強制休養させたクセに！ ちゃんと寝てくださいね、ホントに！",
+      "synthesizedText": "プロデューサー、こんな時間まで起きてるんですかぁ……前はあたしを強制休養させたクセに！ ちゃんと寝てくださいね、ホントに！",
+      "file": "fktn/73_welcome_late_night_5bd5acfbb4cc196a.mp3",
+      "bytes": 158636
+    },
+    {
+      "tag": "welcome_late_night",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "もぉ、夜更かしは厳禁ですよ？ 残りは明日のプロデューサーに任せて、そろそろ休みましょ。お姉ちゃんとの約束ですからね？",
+      "synthesizedText": "もぉ、夜更かしは厳禁ですよ？ 残りは明日のプロデューサーに任せて、そろそろ休みましょ。お姉ちゃんとの約束ですからね？",
+      "file": "fktn/74_welcome_late_night_608b8e3f22281bb4.mp3",
+      "bytes": 142892
+    },
+    {
+      "tag": "birthday_kotone",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "わぁ～、今日は4月29日、世界一可愛いあたしの誕生日ですよぉ ほんと、あたしって愛されてますね。ふふっ……ありがとうございますっ",
+      "synthesizedText": "わぁ～、今日は4月29日、世界一可愛いあたしの誕生日ですよぉ ほんと、あたしって愛されてますね。ふふっ……ありがとうございますっ",
+      "file": "fktn/75_birthday_kotone_0d174c7a4231d7da.mp3",
+      "bytes": 180140
+    },
+    {
+      "tag": "birthday_kotone",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "今日はあたしの誕生日ですよぉプロデューサー！ 高いプレゼントは逆にビビっちゃうけど、ケーキと褒め言葉ならいくらでも大歓迎でーす",
+      "synthesizedText": "今日はあたしの誕生日ですよぉプロデューサー！ 高いプレゼントは逆にビビっちゃうけど、ケーキと褒め言葉ならいくらでも大歓迎でーす",
+      "file": "fktn/76_birthday_kotone_5bf9740fe92ea8f6.mp3",
+      "bytes": 147500
+    },
+    {
+      "tag": "birthday_user",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "プロデューサぁ～ お誕生日おめでと～ございまぁ～す 金欠で大したことはできないんですケド……今日は特別に手料理を振舞ってあげますっ",
+      "synthesizedText": "プロデューサぁ～ お誕生日おめでと～ございまぁ～す 金欠で大したことはできないんですケド……今日は特別に手料理を振舞ってあげますっ",
+      "file": "fktn/77_birthday_user_717678fe91294615.mp3",
+      "bytes": 157868
+    },
+    {
+      "tag": "birthday_user",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "今日はプロデューサーの誕生日ですよねっ いつものお礼を倍返しする日なんで、ことねちゃんが全力でお祝いしまーす",
+      "synthesizedText": "今日はプロデューサーの誕生日ですよねっ いつものお礼を倍返しする日なんで、ことねちゃんが全力でお祝いしまーす",
+      "file": "fktn/78_birthday_user_1a6594e54c014879.mp3",
+      "bytes": 122540
+    },
+    {
+      "tag": "action_peek_passbook",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "むふふふ……通帳の数字、いい感じですねぇ～ ……って、プロデューサー覗き見禁止ですからねっ！",
+      "synthesizedText": "むふふふ……通帳の数字、いい感じですねぇ～ ……って、プロデューサー覗き見禁止ですからねっ！",
+      "file": "fktn/79_action_peek_passbook_f60ef3919b9489d8.mp3",
+      "bytes": 124460
+    },
+    {
+      "tag": "action_wrap_gift",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "リボンきゅっと結んで……ちびども、開けたら絶対大騒ぎするだろうなぁ。えへへ",
+      "synthesizedText": "リボンきゅっと結んで……ちびども、開けたら絶対大騒ぎするだろうなぁ。えへへ",
+      "file": "fktn/80_action_wrap_gift_bbc9d91f4796d0fb.mp3",
+      "bytes": 123308
+    },
+    {
+      "tag": "action_fix_hairpin",
+      "model": "fktn",
+      "style": "Shy",
+      "text": "んー、サイドのヘアピンずれてないかな？ 今度の握手会どれがいいと思います、プロデューサー？",
+      "synthesizedText": "んー、サイドのヘアピンずれてないかな？ 今度の握手会どれがいいと思います、プロデューサー？",
+      "file": "fktn/81_action_fix_hairpin_1f3c4cec05045ce5.mp3",
+      "bytes": 124460
+    },
+    {
+      "tag": "action_music_groove",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "ふんふん～『世界一可愛い私』のDメロ、もうバッチリなんですよぉ！ 聴いてくれます？",
+      "synthesizedText": "ふんふん～『世界一可愛い私』のDメロ、もうバッチリなんですよぉ！ 聴いてくれます？",
+      "file": "fktn/82_action_music_groove_457e25020509dbe9.mp3",
+      "bytes": 116396
+    },
+    {
+      "tag": "action_music_groove",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "『Yellow Big Bang！』のリズム、ノリノリになっちゃいますねぇ～ 会場のキラキラ思い出しますっ！",
+      "synthesizedText": "『Yellow Big Bang！』のリズム、ノリノリになっちゃいますねぇ～ 会場のキラキラ思い出しますっ！",
+      "file": "fktn/83_action_music_groove_ce8d7688374a04e0.mp3",
+      "bytes": 96812
+    },
+    {
+      "tag": "action_caught_snacking",
+      "model": "fktn",
+      "style": "Surprised",
+      "text": "うひゃあ！？ プ、プロデューサー！？ たまには好きなの食べてもいいじゃないですかぁ……半分こしません？",
+      "synthesizedText": "うひゃあ！？ プ、プロデューサー！？ たまには好きなの食べてもいいじゃないですかぁ……半分こしません？",
+      "file": "fktn/84_action_caught_snacking_668d7fdf4681a660.mp3",
+      "bytes": 112940
+    },
+    {
+      "tag": "action_eat_onigiri",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "特売でゲットしたコンビニおにぎり～ 節約第一ですケド、今度プロデューサーにオムライス作りますからね！",
+      "synthesizedText": "特売でゲットしたコンビニおにぎり～ 節約第一ですケド、今度プロデューサーにオムライス作りますからね！",
+      "file": "fktn/85_action_eat_onigiri_37d6c7edb8d4b558.mp3",
+      "bytes": 129836
+    },
+    {
+      "tag": "action_eat_pudding",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "ふぁ～、疲れたときの甘いもの最高ぉ ……でもホントは、プロデューサーのカットフルーツが一番好きカモ。",
+      "synthesizedText": "ふぁ～、疲れたときの甘いもの最高ぉ ……でもホントは、プロデューサーのカットフルーツが一番好きカモ。",
+      "file": "fktn/86_action_eat_pudding_42fcddcda3afca79.mp3",
+      "bytes": 132524
+    },
+    {
+      "tag": "action_idol_wink_kiss",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "はいっ、我流・世界一可愛いファンサですよぉ～ ……って、ニヤニヤしないでくださいっ！",
+      "synthesizedText": "はいっ、我流・世界一可愛いファンサですよぉ～ ……って、ニヤニヤしないでくださいっ！",
+      "file": "fktn/87_action_idol_wink_kiss_cde162b181f22c59.mp3",
+      "bytes": 110636
+    },
+    {
+      "tag": "action_big_stretch",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "ふぅーーっ！ 落ち込むのしゅ～りょ～ さぁて、やる気マックスでいきますよぉ！",
+      "synthesizedText": "ふぅーーっ！ 落ち込むのしゅ～りょ～ さぁて、やる気マックスでいきますよぉ！",
+      "file": "fktn/88_action_big_stretch_bef41f81ce09d6fe.mp3",
+      "bytes": 111404
+    },
+    {
+      "tag": "action_wave_glowstick",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "黄色のペンライト、めーっちゃ綺麗！ みんなの好き、ステージで倍返ししちゃいますからねっ",
+      "synthesizedText": "黄色のペンライト、めーっちゃ綺麗！ みんなの好き、ステージで倍返ししちゃいますからねっ",
+      "file": "fktn/89_action_wave_glowstick_2aad7db57fbe1dcd.mp3",
+      "bytes": 100652
     }
   ]
 }

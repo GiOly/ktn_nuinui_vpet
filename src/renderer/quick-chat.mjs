@@ -1,42 +1,81 @@
 /**
- * Inline Floating Quick-Chat Popup (dsh-pet chat/dialog.ts parity):
+ * Inline Floating Quick-Chat Popup (Gakumas Commu Mini Contact Card):
  *   - Anchors right next to Kotone inside her local transparent window
- *   - Enter sends (IME-safe) & immediately dismisses; reply appears in overhead speech bubble + voice + meme
- *   - Supports Ctrl+V image paste, file attach button, and drag-and-drop image pre-attach
- *   - Includes one-click "完整记录" button to open the full Chat history window (`chat.html`)
+ *   - Top bar: circular casual SD avatar + `KOTONE // QUICK` Barlow Condensed eyebrow + expand/close
+ *   - Unconfigured AI state: two `.gk-commu-chip` choice pills (`✦ 前往配置 AI 密钥 >>` / `♪ 先听一句碎碎念`)
+ *   - Enter sends (IME-safe with 40ms post-compositionend guard) & IMMEDIATELY clears and dismisses
+ *     so the main process / pet bubble takes over with `work_thinking` animation + reply/error feedback
+ *     (never freezes popup or swallows errors on window blur!)
+ *   - Supports Ctrl+V image paste, file attach button (`keepFocusable` lock), and drag-and-drop image pre-attach
  */
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_SIDE = 1024;
 const COMPRESS_DATAURL_THRESHOLD = 450_000;
 
-export function createQuickChat({ container, api, petId = 'main', onVisibilityChange, onLayoutChange, onFocusRequest }) {
+export function createQuickChat({
+  container,
+  api: passedApi,
+  petId = 'main',
+  onVisibilityChange,
+  onLayoutChange,
+  onFocusRequest,
+  onSubmitStart,
+  onSubmitError
+}) {
+  const api = passedApi || window.kotoneAPI || window.ktnPet;
+
   let open = false;
   let sending = false;
   let composing = false;
+  let lastCompositionEndTs = 0;
   let pickingFile = false;
   let lang = 'zh';
-  let petName = '藤田ことね';
+  let petName = 'ことね';
+  let aiReady = true;
   let pendingImage = null;
 
   container.innerHTML = `
     <div class="quick-chat">
       <div class="qc-header">
-        <span class="qc-title">💬 <span class="qc-name"></span></span>
+        <div class="qc-brand">
+          <img class="qc-avatar" src="./assets/gakumas/fktn-sd-avatar.webp" alt="ことね" />
+          <div class="qc-title">
+            <span class="qc-eyebrow gk-eyebrow">KOTONE // QUICK</span>
+            <span class="qc-name"></span>
+          </div>
+        </div>
         <div class="qc-actions">
-          <button type="button" class="qc-btn qc-expand" title="打开完整聊天记录">完整记录</button>
-          <button type="button" class="qc-btn qc-close" title="关闭 (Esc)">✕</button>
+          <button type="button" class="qc-btn qc-expand" title="打开完整聊天记录">记录↗</button>
+          <button type="button" class="qc-btn qc-close" title="关闭 (Esc)" aria-label="关闭">×</button>
+        </div>
+      </div>
+      <div class="qc-offline-bar" hidden>
+        <div class="qc-offline-hint"></div>
+        <div class="qc-offline-actions">
+          <button type="button" class="gk-commu-chip qc-setup-ai qc-chip-primary">
+            <span class="qc-chip-label">✦ 前往配置 AI 密钥</span>
+            <span class="gk-chip-arrow">&gt;&gt;</span>
+          </button>
+          <button type="button" class="gk-commu-chip qc-act-whisper">
+            <span class="qc-chip-label">♪ 先听一句碎碎念</span>
+            <span class="gk-chip-arrow">&gt;&gt;</span>
+          </button>
         </div>
       </div>
       <div class="qc-img-bar" hidden>
         <img class="qc-img-thumb" alt="preview" />
         <span class="qc-img-label">已附带图片</span>
-        <button type="button" class="qc-img-clear" title="移除图片">×</button>
+        <button type="button" class="qc-img-clear" title="移除图片" aria-label="移除图片">×</button>
       </div>
       <div class="qc-row">
-        <button type="button" class="qc-attach" title="附加图片">📎</button>
+        <button type="button" class="qc-attach" title="附加图片" aria-label="附加图片">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+          </svg>
+        </button>
         <input type="file" class="qc-file" accept="image/*" hidden />
-        <textarea class="qc-input" rows="1" maxlength="1000" placeholder="跟ことね说点什么… (Enter发送)"></textarea>
+        <textarea class="qc-input" rows="1" maxlength="1000" placeholder="和ことね说点什么… (Enter发送)"></textarea>
         <button type="button" class="qc-send">发送</button>
       </div>
       <div class="qc-error" hidden></div>
@@ -46,6 +85,12 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
   const nameEl = container.querySelector('.qc-name');
   const expandBtn = container.querySelector('.qc-expand');
   const closeBtn = container.querySelector('.qc-close');
+  const offlineBar = container.querySelector('.qc-offline-bar');
+  const offlineHint = container.querySelector('.qc-offline-hint');
+  const setupAiBtn = container.querySelector('.qc-setup-ai');
+  const setupAiLabel = setupAiBtn.querySelector('.qc-chip-label');
+  const actWhisperBtn = container.querySelector('.qc-act-whisper');
+  const actWhisperLabel = actWhisperBtn.querySelector('.qc-chip-label');
   const imgBar = container.querySelector('.qc-img-bar');
   const imgThumb = container.querySelector('.qc-img-thumb');
   const imgLabel = container.querySelector('.qc-img-label');
@@ -57,19 +102,38 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
   const errEl = container.querySelector('.qc-error');
 
   function applyLabels() {
-    nameEl.textContent = petName;
+    nameEl.textContent = petName || 'ことね';
+    offlineBar.hidden = aiReady;
     if (lang === 'ja') {
-      expandBtn.textContent = '履歴';
-      expandBtn.title = 'フルチャットを開く';
+      expandBtn.textContent = '履歴↗';
+      expandBtn.title = 'チャットウィンドウを開く';
+      closeBtn.title = '閉じる (Esc)';
+      closeBtn.setAttribute('aria-label', '閉じる');
       imgLabel.textContent = '画像添付済み';
+      imgClear.title = '画像を削除';
+      imgClear.setAttribute('aria-label', '画像を削除');
+      attachBtn.title = '画像を添付';
+      attachBtn.setAttribute('aria-label', '画像を添付');
       textarea.placeholder = 'ことねに話しかける… (Enterで送信)';
-      sendBtn.textContent = sending ? '…' : '送信';
+      sendBtn.textContent = '送信';
+      offlineHint.textContent = 'AI未設定でもことねのひとことはすぐ聴けますよぉ♪';
+      setupAiLabel.textContent = '✦ AIキーを設定する';
+      actWhisperLabel.textContent = '♪ まずはひとこと聞く';
     } else {
-      expandBtn.textContent = '完整记录';
-      expandBtn.title = '打开完整聊天记录';
+      expandBtn.textContent = '记录↗';
+      expandBtn.title = '打开完整聊天窗口';
+      closeBtn.title = '关闭 (Esc)';
+      closeBtn.setAttribute('aria-label', '关闭');
       imgLabel.textContent = '已附带图片';
-      textarea.placeholder = '跟ことね说点什么… (Enter发送)';
-      sendBtn.textContent = sending ? '…' : '发送';
+      imgClear.title = '移除图片';
+      imgClear.setAttribute('aria-label', '移除图片');
+      attachBtn.title = '附加图片';
+      attachBtn.setAttribute('aria-label', '附加图片');
+      textarea.placeholder = '和ことね说点什么… (Enter发送)';
+      sendBtn.textContent = '发送';
+      offlineHint.textContent = '还没配置 AI 密钥呢，先去配置，或先听ことね碎碎念一句♪';
+      setupAiLabel.textContent = '✦ 前往配置 AI 密钥';
+      actWhisperLabel.textContent = '♪ 先听一句碎碎念';
     }
   }
 
@@ -87,6 +151,7 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
     }
     errEl.hidden = false;
     errEl.textContent = msg;
+    onLayoutChange?.();
   }
 
   function setImage(dataUrl) {
@@ -165,7 +230,7 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
   async function readImageFile(file) {
     if (!file || !file.type?.startsWith('image/')) return;
     if (file.size > MAX_IMAGE_BYTES) {
-      showError(lang === 'ja' ? '画像は5MB以内にしてください' : '图片请控制在 5MB 以内哦');
+      showError(lang === 'ja' ? '画像は5MB以内にしてくださいね！' : '图片请控制在 5MB 以内哦');
       return;
     }
     showError('');
@@ -178,41 +243,51 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
     }
   }
 
-  function setSending(next) {
-    sending = Boolean(next);
-    textarea.disabled = sending;
-    sendBtn.disabled = sending;
-    attachBtn.disabled = sending;
-    applyLabels();
-  }
-
   async function submit() {
     if (sending) return;
     const text = textarea.value.trim();
     if (!text && !pendingImage) return;
+
+    if (!aiReady) {
+      showError(
+        lang === 'ja'
+          ? 'まずは上の「✦ AIキーを設定する」から API Key を設定してくださいね♪'
+          : '请先点上方「✦ 前往配置 AI 密钥」开启并填写 API Key 哦♪'
+      );
+      return;
+    }
+
+    const img = pendingImage;
     showError('');
-    setSending(true);
+    sending = true;
+
+    // Immediately clear and dismiss popup so Kotone transitions straight into `work_thinking`
+    // and delivers the reply/error via her overhead speech bubble without freezing the popup.
+    textarea.value = '';
+    autoGrow();
+    setImage(null);
+    close();
+
+    try {
+      onSubmitStart?.({ petId, text, imageDataUrl: img });
+    } catch {
+      // Ignore callback error
+    }
+
     try {
       const res = await api.sendChat({
         petId,
         text,
-        imageDataUrl: pendingImage
+        imageDataUrl: img
       });
       if (res?.error) {
-        showError(res.error);
-        setSending(false);
-        textarea.focus();
-        return;
+        onSubmitError?.(res.error, { needsSetup: /API Key|未开启 AI|未配置 AI/i.test(String(res.error)) });
       }
-      textarea.value = '';
-      autoGrow();
-      setImage(null);
-      setSending(false);
-      close();
     } catch (err) {
-      showError(err?.message || (lang === 'ja' ? '送信に失敗しました' : '发送失败'));
-      setSending(false);
-      textarea.focus();
+      const msg = err?.message || (lang === 'ja' ? '送信に失敗しました' : '发送失败');
+      onSubmitError?.(msg, { needsSetup: false });
+    } finally {
+      sending = false;
     }
   }
 
@@ -270,7 +345,7 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
 
   container.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
-    if (open && !e.target?.closest?.('.qc-close, .qc-expand')) {
+    if (open && !e.target?.closest?.('.qc-close, .qc-expand, .qc-setup-ai, .qc-act-whisper')) {
       requestFocus().catch(() => {});
     }
   });
@@ -283,12 +358,28 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
     const img = pendingImage;
     close();
     setImage(null);
-    api.openChatWindow(petId, img);
+    api.openChatWindow?.(petId, img);
   });
 
   closeBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     close();
+  });
+
+  setupAiBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    close();
+    if (typeof api.openSettingsTab === 'function') {
+      api.openSettingsTab('ai');
+    } else {
+      api.openSettingsWindow?.();
+    }
+  });
+
+  actWhisperBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    close();
+    api.triggerWhisper?.(petId);
   });
 
   imgClear.addEventListener('click', (e) => {
@@ -353,7 +444,10 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
 
   textarea.addEventListener('input', autoGrow);
   textarea.addEventListener('compositionstart', () => { composing = true; });
-  textarea.addEventListener('compositionend', () => { composing = false; });
+  textarea.addEventListener('compositionend', () => {
+    composing = false;
+    lastCompositionEndTs = Date.now();
+  });
 
   textarea.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -361,7 +455,11 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
       close();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !composing && !e.isComposing && e.keyCode !== 229) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      // Guard Chinese/Japanese IME candidate confirmation Enter (40ms post-compositionend window)
+      if (composing || e.isComposing || e.keyCode === 229 || (Date.now() - lastCompositionEndTs < 40)) {
+        return;
+      }
       e.preventDefault();
       submit();
     }
@@ -410,12 +508,17 @@ export function createQuickChat({ container, api, petId = 'main', onVisibilityCh
       if (open) textarea.focus();
     },
     setPetName(name) {
-      petName = name || '藤田ことね';
+      petName = name || 'ことね';
       applyLabels();
     },
     setLanguage(nextLang) {
       lang = nextLang === 'ja' ? 'ja' : 'zh';
       applyLabels();
+    },
+    setAiConfigured(ready) {
+      aiReady = Boolean(ready);
+      applyLabels();
+      if (open) onLayoutChange?.();
     }
   };
 }

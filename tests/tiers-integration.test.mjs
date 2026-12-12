@@ -10,10 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULT_CONFIG } from '../src/core/constants.mjs';
 import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
 import {
-  BALANCE_TIER_QUOTES_JA,
-  DEFAULT_WORK_STATUS_JA,
   KOTONE_QUOTE_PAIRS,
   KOTONE_QUOTES,
+  STATIC_SYSTEM_VOICES,
   createQuotePicker,
   getPrecacheQuoteEntries,
   pickQuote,
@@ -105,11 +104,11 @@ function findAvailablePython() {
 // ---------------------------------------------------------------------------
 // 1. Bilingual quotes & 10 Chinese daily action styles
 // ---------------------------------------------------------------------------
-test('Tier S #1: bilingual quote pairs, 6-tier JA arrays, deduplicated precache entries & 10 Chinese daily action styles', () => {
+test('Tier S #1: bilingual companion quote pairs, deduplicated 68 precache entries & 10 Chinese daily action styles', () => {
   const validStyles = new Set(IRODORI_STYLES);
   const expectedCategories = [
-    'welcome', 'pat', 'pout', 'dangle', 'dizzy', 'coin', 'glowstick',
-    'sleep', 'sleep_mumble', 'wake', 'edge_peek', 'work_focus', 'hook_done', 'hook_error'
+    'welcome', 'pat', 'shy_blush', 'idle_wave', 'pout', 'coin', 'dangle', 'dizzy',
+    'sleep', 'sleep_mumble', 'sleep_refuse', 'wake', 'edge_peek', 'local_whisper', 'quiet_report'
   ];
 
   for (const cat of expectedCategories) {
@@ -140,22 +139,14 @@ test('Tier S #1: bilingual quote pairs, 6-tier JA arrays, deduplicated precache 
     prevIdx = res.idx;
   }
 
-  // 6-tier work status & balance JA lines
-  assert.equal(DEFAULT_WORK_STATUS_JA.length, 6);
-  for (const entry of DEFAULT_WORK_STATUS_JA) {
-    assert.ok(hasJapaneseKana(entry.ja), `work status JA line must contain kana: ${entry.ja}`);
-    assert.ok(validStyles.has(entry.style));
-  }
+  // Static system voice retained for quiet_report
+  assert.deepEqual(Object.keys(STATIC_SYSTEM_VOICES), ['quiet_report']);
+  assert.ok(hasJapaneseKana(STATIC_SYSTEM_VOICES.quiet_report.ja));
+  assert.ok(validStyles.has(STATIC_SYSTEM_VOICES.quiet_report.style));
 
-  assert.equal(BALANCE_TIER_QUOTES_JA.length, 6);
-  for (const entry of BALANCE_TIER_QUOTES_JA) {
-    assert.ok(hasJapaneseKana(entry.ja), `balance JA line must contain kana: ${entry.ja}`);
-    assert.ok(validStyles.has(entry.style));
-  }
-
-  // Precache entries deduplicated and valid
+  // Precache entries deduplicated and valid (68 pure companion lines)
   const precacheEntries = getPrecacheQuoteEntries();
-  assert.ok(precacheEntries.length >= 25, 'precache entries should include quotes + work + balance');
+  assert.equal(precacheEntries.length, 68, 'precache entries should expose 68 pure companion quotes');
   const seenKeys = new Set();
   for (const item of precacheEntries) {
     assert.ok(item.text && hasJapaneseKana(item.text));
@@ -200,7 +191,8 @@ test('Tier S #2: cleanTextForTts, hasJapaneseKana, WAV validation, priority queu
     '## **最高**っす！\n```js\nconsole.log("hi");\n```\n見てね https://example.com/demo ♪ [STYLE:Happy] [JA:test]',
     { language: 'ja' }
   );
-  assert.ok(cleanedJa.includes('コードは省略っす'), `expected JA code placeholder, got: ${cleanedJa}`);
+  assert.ok(cleanedJa.includes('コードは省略でーす'), `expected JA code placeholder, got: ${cleanedJa}`);
+  assert.ok(!cleanedJa.includes('コードは省略っす'), 'JA code placeholder must not use OOC っす');
   assert.ok(!cleanedJa.includes('https://'), 'URL must be stripped');
   assert.ok(!cleanedJa.includes('**') && !cleanedJa.includes('##'), 'Markdown must be stripped');
   assert.ok(!cleanedJa.includes('[STYLE:') && !cleanedJa.includes('[JA:'), 'directives must be stripped');
@@ -683,8 +675,13 @@ test('Tier S #5: quiet-mode timed auto-expiry, indefinite mode, key dedup, 20-it
 // ---------------------------------------------------------------------------
 // 6. Config Store (hotkeys deep merge + preserveSecrets reset) & Menu Builder
 // ---------------------------------------------------------------------------
-test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fields) & menu-builder quiet/clickThrough', () => {
-  // Default schema check
+test('Tier S #6: config-store v10 hotkeys deep merge, preserveSecrets reset (7 fields) & menu-builder quiet/clickThrough', () => {
+  // Default schema check (Config v10 single-pet pure companion)
+  assert.equal(DEFAULT_CONFIG.configVersion, 10);
+  assert.equal(DEFAULT_CONFIG.skin, 'casual');
+  assert.equal(DEFAULT_CONFIG.balance, undefined);
+  assert.equal(DEFAULT_CONFIG.environment, undefined);
+  assert.equal(DEFAULT_CONFIG.httpApiEnabled, undefined);
   assert.equal(DEFAULT_CONFIG.voice.bilingualVoice, true);
   assert.equal(DEFAULT_CONFIG.voice.precacheEnabled, true);
   assert.equal(DEFAULT_CONFIG.voice.quoteVoiceEnabled, true);
@@ -704,7 +701,7 @@ test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fiel
     assert.equal(afterHk.hotkeys.toggleQuiet, 'CommandOrControl+Shift+Q');
     assert.equal(afterHk.hotkeys.toggleClickThrough, 'CommandOrControl+Shift+P');
 
-    // Populate all 10 preserved secret/path fields + custom appearance/physics
+    // Populate all 7 preserved secret/path fields + custom appearance/physics
     store.update({
       language: 'ja',
       scale: 1.5,
@@ -715,11 +712,6 @@ test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fiel
         baseUrl: 'https://custom.llm.local/v1',
         chatModel: 'my-chat-model',
         whisperModel: 'my-whisper-model'
-      },
-      balance: {
-        apiKey: 'sk-bal-secret-2',
-        customUrl: 'https://bal.local/api',
-        customToken: 'tok-bal-secret-3'
       },
       voice: {
         irodoriUrl: 'http://127.0.0.1:5999',
@@ -735,14 +727,11 @@ test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fiel
     assert.equal(kept.clickThrough, false);
     assert.equal(kept.physics.gravity, DEFAULT_CONFIG.physics.gravity);
     assert.equal(kept.hotkeys.quickChat, DEFAULT_CONFIG.hotkeys.quickChat);
-    // All 10 fields preserved
+    // All 7 active fields preserved
     assert.equal(kept.ai.apiKey, 'sk-ai-secret-1');
     assert.equal(kept.ai.baseUrl, 'https://custom.llm.local/v1');
     assert.equal(kept.ai.chatModel, 'my-chat-model');
     assert.equal(kept.ai.whisperModel, 'my-whisper-model');
-    assert.equal(kept.balance.apiKey, 'sk-bal-secret-2');
-    assert.equal(kept.balance.customUrl, 'https://bal.local/api');
-    assert.equal(kept.balance.customToken, 'tok-bal-secret-3');
     assert.equal(kept.voice.irodoriUrl, 'http://127.0.0.1:5999');
     assert.equal(kept.voice.irodoriPythonPath, 'C:\\venv\\python.exe');
     assert.equal(kept.voice.irodoriServerScript, 'C:\\irodori\\server_fastapi.py');
@@ -753,9 +742,6 @@ test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fiel
     assert.equal(wiped.ai.baseUrl, DEFAULT_CONFIG.ai.baseUrl);
     assert.equal(wiped.ai.chatModel, DEFAULT_CONFIG.ai.chatModel);
     assert.equal(wiped.ai.whisperModel, '');
-    assert.equal(wiped.balance.apiKey, '');
-    assert.equal(wiped.balance.customUrl, '');
-    assert.equal(wiped.balance.customToken, '');
     assert.equal(wiped.voice.irodoriUrl, DEFAULT_CONFIG.voice.irodoriUrl);
     assert.equal(wiped.voice.irodoriPythonPath, '');
     assert.equal(wiped.voice.irodoriServerScript, '');
@@ -768,13 +754,8 @@ test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fiel
   const handlers = {
     openChat() {},
     triggerWhisper() {},
-    toggleTodo() {},
-    queryWeather() {},
-    queryBalance() {},
     toggleSleep() {},
-    setToy() {},
     triggerAction() {},
-    selectSkin() {},
     setScale() {},
     setLanguage() {},
     openSettings() {},
@@ -787,9 +768,8 @@ test('Tier S #6: config-store hotkeys deep merge, preserveSecrets reset (10 fiel
 
   const menuActive = buildPetMenuTemplate({
     config: { ...structuredClone(DEFAULT_CONFIG), clickThrough: true },
-    runtime: { activeToy: 'none', sleeping: false },
+    runtime: { sleeping: false },
     quietState: { active: true, indefinite: true, remainingMs: 0, deferredCount: 3 },
-    skins: [],
     activeSkin: null,
     visible: true,
     handlers
@@ -828,7 +808,6 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
   const settingsJs = readSrc('src/renderer/settings.mjs');
   const settingsHtml = readSrc('src/renderer/settings.html');
   const quickChatJs = readSrc('src/renderer/quick-chat.mjs');
-  const todoPanelJs = readSrc('src/renderer/todo-panel.mjs');
 
   // 7a. Window manager: focusable: false default + 400ms did-finish-load fallback + audio/quiet broadcasts
   assert.match(winMgr, /createPetWindow[\s\S]*?focusable:\s*false/, 'pet BrowserWindow must default to focusable: false');
@@ -868,7 +847,6 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
   assert.ok(appJs.includes('api.speakQuote'), 'app.mjs must call api.speakQuote for interactive quotes');
   assert.ok(appJs.includes('api.ackQuietReport'), 'app.mjs must acknowledge quiet-report delivery');
   assert.ok(quickChatJs.includes('onFocusRequest') || quickChatJs.includes('api.setFocusable'), 'quick-chat must request focusable');
-  assert.ok(todoPanelJs.includes('onFocusRequest') || todoPanelJs.includes('api.setFocusable'), 'todo-panel must request focusable');
 
   assert.ok(chatJs.includes('api.claimAudioChannel') && chatJs.includes('api.onAudioStop'), 'chat.mjs must enforce single audio channel');
   assert.ok(chatJs.includes('jaText'), 'chat.mjs must propagate bilingual jaText for single-message speech');
@@ -879,4 +857,14 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
   assert.ok(settingsHtml.includes('v-bilingual') && settingsHtml.includes('v-precache') && settingsHtml.includes('v-quote-voice'));
   assert.ok(settingsHtml.includes('hk-toggleVisible') && settingsHtml.includes('hk-quickChat') && settingsHtml.includes('hk-toggleQuiet') && settingsHtml.includes('hk-toggleClickThrough'));
   assert.ok(settingsJs.includes('保留你的 API 密钥与本地 Irodori 路径'), 'settings reset confirm must mention preserved secrets');
+
+  // 7c. Fast local Irodori TTS defaults & spawn env hints
+  const irodoriMgrSrc = readSrc('src/main/services/irodori-manager.mjs');
+  const voiceSvcSrc = readSrc('src/main/services/voice-service.mjs');
+  assert.equal(DEFAULT_CONFIG.voice.irodoriSteps, 16, 'DEFAULT_CONFIG.voice.irodoriSteps should default to fast 16 steps');
+  assert.match(voiceSvcSrc, /DEFAULT_IRODORI_STEPS\s*=\s*16/, 'voice-service default steps should be 16');
+  assert.ok(irodoriMgrSrc.includes('IRODORI_DISABLE_WATERMARK'), 'irodori-manager must configure IRODORI_DISABLE_WATERMARK');
+  assert.ok(irodoriMgrSrc.includes('IRODORI_MERGE_LORA'), 'irodori-manager must configure IRODORI_MERGE_LORA');
+  assert.ok(irodoriMgrSrc.includes('IRODORI_PRELOAD_MODEL'), 'irodori-manager must configure IRODORI_PRELOAD_MODEL');
+  assert.ok(irodoriMgrSrc.includes('IRODORI_NUM_STEPS'), 'irodori-manager must configure IRODORI_NUM_STEPS');
 });

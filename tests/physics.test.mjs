@@ -154,7 +154,10 @@ test('dsh-pet slingshotVelocity scales with size and dynamic substeps prevent tu
   assert.ok(Math.abs(v.vx - 1200) < 0.1);
   assert.ok(Math.abs(v.vy) < 0.1);
 
-  const vFar = slingshotVelocity(-660, 0, 220, 1.0); // 5x pull -> uncapped 6000 px/s!
+  const vFarCapped = slingshotVelocity(-660, 0, 220, 1.0); // default slingshot cap = 2600 px/s
+  assert.ok(Math.abs(vFarCapped.vx - 2600) < 0.1, `expected capped slingshot 2600 px/s, got ${vFarCapped.vx}`);
+
+  const vFar = slingshotVelocity(-660, 0, 220, 1.0, Infinity); // explicit uncapped 6000 px/s
   assert.ok(Math.abs(vFar.vx - 6000) < 0.1);
 
   const phys = createPlushPhysics({ x: 300, y: 200, size: 200, workArea: { width: 1000, height: 700 } });

@@ -11,11 +11,9 @@ import { createPlushPhysics, slingshotVelocity } from '../src/core/physics.mjs';
 import { createStateMachine } from '../src/core/state-machine.mjs';
 import { createConfigStore } from '../src/main/config-store.mjs';
 import { buildDesktopGeometry, clampHullPosition } from '../src/main/display-geometry.mjs';
-import { createHttpApiServer } from '../src/main/http-api.mjs';
 import { createAiService, parseReplyDirectives } from '../src/main/services/ai-service.mjs';
 import { synthesizeEdgeNative } from '../src/main/services/edge-tts-native.mjs';
 import { createIrodoriManager, resolveDefaultIrodoriPaths } from '../src/main/services/irodori-manager.mjs';
-import { createTodoService } from '../src/main/services/todo-service.mjs';
 import { createVoiceService, mapMoodToIrodoriStyle } from '../src/main/services/voice-service.mjs';
 import { createAnimPlayer } from '../src/renderer/anim-player.mjs';
 import { createParticleSystem } from '../src/renderer/particles.mjs';
@@ -196,7 +194,7 @@ test('Irodori-TTS HTTP integration: health, models, style mapping, serial queue,
     // 1b. Synthesize with model_name=fktn & mood -> style mapping
     assert.equal(mapMoodToIrodoriStyle('happy'), 'Happy');
     assert.equal(mapMoodToIrodoriStyle('pout'), 'Angry');
-    assert.equal(mapMoodToIrodoriStyle('work_error'), 'Troubled');
+    assert.equal(mapMoodToIrodoriStyle('dizzy'), 'Troubled');
 
     const voiceCfg = {
       provider: 'irodori',
@@ -447,14 +445,13 @@ test('AI service HTTP integration: whisperModel fallback, validActions filter, b
     const aiSvc = createAiService({
       dataDir,
       getConfig: () => aiCfg,
-      getWeatherSummary: () => '当前天气：东京 22°C 晴',
       getSkin: () => fakeSkin
     });
 
     // 3a. whisperModel fails -> automatically retries with chatModel
-    nextReplyContent = '制作人别忘记喝水っす！';
+    nextReplyContent = '制作人别忘记喝水哦♪';
     const wRes = await aiSvc.whisper({ petId: 'main', sleeping: false });
-    assert.equal(wRes.text, '制作人别忘记喝水っす！');
+    assert.equal(wRes.text, '制作人别忘记喝水哦♪');
     assert.equal(requests.length, 2);
     assert.equal(requests[0].model, 'broken-whisper-model');
     assert.equal(requests[1].model, 'chat-fallback-model');
@@ -508,54 +505,7 @@ test('AI service HTTP integration: whisperModel fallback, validActions filter, b
 });
 
 // ============================================================================
-// 4. Todo Service Persistence & Single-Tick Anti-Drop Test
-// ============================================================================
-test('Todo service real persistence: 3 simultaneously due items pop one per tick without dropping, reopen resets reminders', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ktn-todo-int-'));
-  try {
-    const svc = createTodoService({ dataDir: dir });
-    const base = Date.now();
-    const t1 = svc.add({ text: '第一条最紧急', dueAt: new Date(base + 10 * 60_000).toISOString() });
-    const t2 = svc.add({ text: '第二条次紧急', dueAt: new Date(base + 11 * 60_000).toISOString() });
-    const t3 = svc.add({ text: '第三条再次之', dueAt: new Date(base + 12 * 60_000).toISOString() });
-
-    // All 3 become due by base + 6m (each has 5m interval from createdAt)
-    const dueTick = base + 6 * 60_000;
-
-    // Tick 1: picks & marks ONLY t1
-    const r1 = svc.pickNextDueReminder(dueTick, true);
-    assert.equal(r1?.todo.id, t1.id);
-    const snap1 = svc.list();
-    assert.equal(snap1.find((t) => t.id === t1.id).lastRemindedAt, dueTick);
-    assert.equal(snap1.find((t) => t.id === t2.id).lastRemindedAt, 0);
-    assert.equal(snap1.find((t) => t.id === t3.id).lastRemindedAt, 0);
-
-    // Reload from disk to verify real persistence
-    const svcReloaded = createTodoService({ dataDir: dir });
-    const r2 = svcReloaded.pickNextDueReminder(dueTick + 1000, true);
-    assert.equal(r2?.todo.id, t2.id);
-
-    const r3 = svcReloaded.pickNextDueReminder(dueTick + 2000, true);
-    assert.equal(r3?.todo.id, t3.id);
-
-    // Tick 4: all 3 reminded recently -> none due
-    assert.equal(svcReloaded.pickNextDueReminder(dueTick + 3000, true), null);
-
-    // Complete then reopen t1 -> reminder metadata cleared and persisted
-    svcReloaded.update(t1.id, { done: true });
-    svcReloaded.update(t1.id, { done: false });
-    const svcFinal = createTodoService({ dataDir: dir });
-    const reopened = svcFinal.list().find((t) => t.id === t1.id);
-    assert.equal(reopened.done, false);
-    assert.equal(reopened.lastRemindedAt, 0);
-    assert.equal(reopened.lastRemindedTier, null);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// ============================================================================
-// 5. Config Disaster Recovery & Multi-Monitor Coordinate Clamp Test
+// 4. Config Disaster Recovery & Multi-Monitor Coordinate Clamp Test
 // ============================================================================
 test('Config disaster recovery backs up corrupt config, blocks background overwrite, and clampHullPosition rescues unplugged monitor coords', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ktn-cfg-recover-'));
@@ -582,6 +532,7 @@ test('Config disaster recovery backs up corrupt config, blocks background overwr
     assert.equal(store.isCorruptLoad(), false);
     const saved = JSON.parse(readFileSync(cfgPath, 'utf8'));
     assert.equal(saved.language, 'ja');
+    store.dispose();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -607,161 +558,9 @@ test('Config disaster recovery backs up corrupt config, blocks background overwr
 });
 
 // ============================================================================
-// 6. HTTP API + Lock TTL + Work Status + Redaction + Long-Poll Cleanup Test
+// 5. Animation / Physics / Particles P0 Regression Test
 // ============================================================================
-test('HTTP API integration: lock TTL auto-release, token verification, work-status {state,task}, hook reset, waiter cleanup, secret redaction & todos sync', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ktn-http-int-'));
-  const todoSvc = createTodoService({ dataDir: dir });
-
-  const lockCalls = [];
-  const workStatusCalls = [];
-  const hookCalls = [];
-  let todosChangedCount = 0;
-
-  const secretConfig = {
-    language: 'zh',
-    ai: { apiKey: 'sk-supersecret123456', chatModel: 'deepseek-chat' },
-    balance: { apiKey: 'bal-key987654321', customToken: 'tok-abcdef987654' }
-  };
-
-  const api = createHttpApiServer({
-    host: '127.0.0.1',
-    port: 0,
-    handlers: {
-      getState: () => ({ action: 'idle' }),
-      setLock: (petId, lockId) => lockCalls.push({ petId, lockId }),
-      triggerAction: () => {},
-      say: () => {},
-      setToy: () => {},
-      selectSkin: (s) => ({ id: s }),
-      handleWorkStatus: (payload) => workStatusCalls.push(payload),
-      handleHook: (mapped) => hookCalls.push(mapped),
-      todos: todoSvc,
-      onTodosChanged: () => { todosChangedCount += 1; },
-      getConfig: () => secretConfig,
-      updateConfig: (patch) => ({ ...secretConfig, ...patch })
-    }
-  });
-
-  const { port } = await api.start();
-  const base = `http://127.0.0.1:${port}`;
-
-  try {
-    // 6a. /api/lock TTL expiry proactively invokes setLock(petId, null)
-    const lockShort = await fetch(`${base}/api/lock?pet=pet_ttl`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttlMs: 1000 })
-    }).then((r) => r.json());
-    assert.equal(lockShort.ok, true);
-    assert.equal(lockCalls[lockCalls.length - 1].lockId, lockShort.lock);
-
-    await new Promise((r) => setTimeout(r, 1180));
-    const expiredCall = lockCalls.find((c) => c.petId === 'pet_ttl' && c.lockId === null);
-    assert.ok(expiredCall, 'expected TTL timer to proactively call setLock(pet_ttl, null)');
-
-    // 6b. /api/lock/release token verification
-    const lockMain = await fetch(`${base}/api/lock?pet=main`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttlMs: 10000 })
-    }).then((r) => r.json());
-
-    const badRelease = await fetch(`${base}/api/lock/release?pet=main&lock=wrong-token`, {
-      method: 'POST',
-      body: '{}'
-    });
-    assert.equal(badRelease.status, 409);
-    const badJson = await badRelease.json();
-    assert.equal(badJson.cause, 'mismatch');
-
-    const goodRelease = await fetch(`${base}/api/lock/release?pet=main`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lock: lockMain.lock })
-    });
-    assert.equal(goodRelease.status, 200);
-    assert.ok(lockCalls.some((c) => c.petId === 'main' && c.lockId === null));
-
-    // 6c. /api/work-status supports dsh-pet { state: "error", task } without coercing to working
-    const wsRes = await fetch(`${base}/api/work-status?pet=pet_2`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ state: 'error', task: '构建失败：缺少依赖' })
-    });
-    assert.equal(wsRes.status, 200);
-    const wsJson = await wsRes.json();
-    assert.equal(wsJson.level, 'error');
-    assert.equal(workStatusCalls[0].level, 'error');
-    assert.equal(workStatusCalls[0].text, '构建失败：缺少依赖');
-    assert.equal(workStatusCalls[0].petId, 'pet_2');
-
-    // 6d. /api/hook idle & reset set clearWorkStatus: true
-    for (const ev of ['idle', 'reset']) {
-      const hRes = await fetch(`${base}/api/hook`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event: ev })
-      }).then((r) => r.json());
-      assert.equal(hRes.ok, true);
-      assert.equal(hRes.mapped.clearWorkStatus, true);
-    }
-    assert.equal(hookCalls[0].clearWorkStatus, true);
-    assert.equal(hookCalls[1].clearWorkStatus, true);
-
-    // 6e. /api/state long-poll disconnect cleans up waiter cleanly
-    await new Promise((resolveDone) => {
-      const req = http.request(
-        { hostname: '127.0.0.1', port, path: '/api/state?since=99999&timeout=10000', method: 'GET' },
-        () => {}
-      );
-      req.on('error', () => resolveDone());
-      req.end();
-      setTimeout(() => {
-        req.destroy();
-        setTimeout(resolveDone, 40);
-      }, 40);
-    });
-
-    // 6f. GET /api/config redacts apiKey & customToken
-    const cfgRes = await fetch(`${base}/api/config`).then((r) => r.json());
-    assert.equal(cfgRes.ok, true);
-    assert.ok(!cfgRes.config.ai.apiKey.includes('supersecret'));
-    assert.ok(cfgRes.config.ai.apiKey.includes('***'));
-    assert.ok(!cfgRes.config.balance.apiKey.includes('987654321'));
-    assert.ok(cfgRes.config.balance.apiKey.includes('***'));
-    assert.ok(!cfgRes.config.balance.customToken.includes('abcdef'));
-    assert.ok(cfgRes.config.balance.customToken.includes('***'));
-
-    // 6g. /api/todos POST / PATCH / DELETE all trigger onTodosChanged
-    const created = await fetch(`${base}/api/todos`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: 'HTTP待办同步测试' })
-    }).then((r) => r.json());
-    assert.equal(todosChangedCount, 1);
-
-    await fetch(`${base}/api/todos/${encodeURIComponent(created.todo.id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ done: true })
-    });
-    assert.equal(todosChangedCount, 2);
-
-    await fetch(`${base}/api/todos/${encodeURIComponent(created.todo.id)}`, { method: 'DELETE' });
-    assert.equal(todosChangedCount, 3);
-  } finally {
-    const t0 = Date.now();
-    await api.stop();
-    assert.ok(Date.now() - t0 < 1500, 'api.stop() should close promptly even after aborted long-poll');
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// ============================================================================
-// 7. Animation / Physics / Particles P0 Regression Test
-// ============================================================================
-test('P0 regressions: particles clear on 0 count, animPlayer getVideoProgressFor & PNG timer, sm onTap force & glowstick loop, physics stopThrow/throwPower=0/collision', async () => {
+test('P0 regressions: particles clear on 0 count, animPlayer getVideoProgressFor & PNG timer, sm onTap force & setThinking loop, physics stopThrow/throwPower=0/impulse', async () => {
   // 7a. particles.stepAndRender clears canvas even with 0 particles
   let clearCount = 0;
   const fakeCtx = {
@@ -866,7 +665,7 @@ test('P0 regressions: particles clear on 0 count, animPlayer getVideoProgressFor
   assert.equal(endedActions.includes('happy_pat'), true, 'non-looping PNG action must trigger onClipEnded after durationMs');
   animPlayer.destroy();
 
-  // 7d. State machine: onTap force-preempts bounce_dizzy & happy_pat; glowstick returns forceLoop: true
+  // 5d. State machine: onTap force-preempts bounce_dizzy & happy_pat; setThinking returns forceLoop: true
   let now = 10_000;
   const sm = createStateMachine({ clock: () => now, random: () => 0.1 });
   sm.onImpact(1500, ['bounce_dizzy'], true, 1200);
@@ -877,11 +676,12 @@ test('P0 regressions: particles clear on 0 count, animPlayer getVideoProgressFor
   assert.equal(sm.resolve().action, 'happy_pat', 'onTap must force-preempt higher-priority bounce_dizzy');
   sm.onClipEnded('happy_pat');
 
-  sm.setToy('glowstick');
-  sm.setToyEngaged(true);
-  const glowRes = sm.resolve({ actions: { wave_glowstick: {} } });
-  assert.equal(glowRes.action, 'wave_glowstick');
-  assert.equal(glowRes.forceLoop, true, 'engaged glowstick must request forceLoop: true');
+  assert.equal(sm.setThinking(true, 15_000), true);
+  const thinkRes = sm.resolve();
+  assert.equal(thinkRes.action, 'work_thinking');
+  assert.equal(thinkRes.forceLoop, true, 'chat thinking must request forceLoop: true');
+  assert.equal(sm.clearThinking(), true);
+  assert.equal(sm.resolve().action, 'idle');
 
   // 7e. Physics: stopThrow, throwPower = 0, applyCollisionImpulse (fixed/dragging immunity + full separation)
   const phys = createPlushPhysics({
@@ -970,13 +770,11 @@ test('Cross-layer IPC/Preload contract is bidirectionally wired and casual edge_
     assert.ok(indexSrc.includes(`'${chan}'`), `src/main/index.mjs missing IPC handler for ${chan}`);
   }
 
-  // Window manager emits bubble-audio & power-pause and relays full collision payload
+  // Window manager emits bubble-audio & power-pause and excludes retired toy/multi-pet collision channels
   assert.ok(wmSrc.includes("'pet:bubble-audio'"), 'window-manager.mjs missing pet:bubble-audio emitter');
   assert.ok(wmSrc.includes("'pet:power-pause'"), 'window-manager.mjs missing pet:power-pause emitter');
-  assert.ok(
-    /function relayCollision\(\{[^}]*sourcePetId[^}]*dx[^}]*dy/.test(wmSrc),
-    'window-manager.mjs relayCollision must forward sourcePetId, dx, and dy'
-  );
+  assert.ok(!wmSrc.includes('relayCollision'), 'window-manager.mjs must not retain retired multi-pet relayCollision');
+  assert.ok(!wmSrc.includes('setActiveToy'), 'window-manager.mjs must not retain retired toy window API');
 
   // Renderers consume every new API method
   assert.ok(appSrc.includes('onBubbleAudio'), 'app.mjs must subscribe to onBubbleAudio');

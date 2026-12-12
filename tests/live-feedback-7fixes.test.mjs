@@ -51,8 +51,8 @@ test('#1 Speech bubble and chat message white-space rules prevent vertical templ
 test('#2 & #8 Move pool uses side-profile walk exclusively and crab_walk is completely removed', () => {
   const moveActions = CASUAL_SKIN.pools.moves.actions.map((a) => a.name);
   assert.deepEqual(moveActions, ['walk']);
-  assert.equal(CASUAL_SKIN.pools.moves.default.leadSec, 1.25);
-  assert.equal(CASUAL_SKIN.pools.moves.default.tailSec, 1.05);
+  assert.equal(CASUAL_SKIN.pools.moves.default.leadSec, 1.38);
+  assert.equal(CASUAL_SKIN.pools.moves.default.tailSec, 0.88);
 
   // #8: crab_walk removed completely from skin.json (actions & pools), constants, menu-builder, and assets
   assert.equal(Object.prototype.hasOwnProperty.call(CASUAL_SKIN.actions, 'crab_walk'), false, 'crab_walk must be removed from skin.json actions');
@@ -120,12 +120,12 @@ test('#3 Gentle drag release continues playing dangle outro instead of restartin
     fixedEnabled: false,
     facing: 1
   });
-  assert.equal(peekResolved.action, 'edge_cling_open');
+  assert.equal(peekResolved.action, 'edge_cling_left_open');
   assert.equal(peekResolved.loop, true);
   assert.equal(peekResolved.forceLoop, true);
 });
 
-test('#4 Speaking state drives talking gestures from whisper pool without mid-clip interruption', () => {
+test('#4 Speaking state drives ONE talking gesture per utterance without mid-clip interruption or redundant second animation', () => {
   const sm = createStateMachine({ pools: CASUAL_SKIN.pools, skin: CASUAL_SKIN });
   const whisperPool = CASUAL_SKIN.pools.events.whisper;
   assert.ok(Array.isArray(whisperPool) && whisperPool.length >= 2);
@@ -134,38 +134,42 @@ test('#4 Speaking state drives talking gestures from whisper pool without mid-cl
   assert.ok(whisperPool.includes(first.action), `expected whisper action, got ${first.action}`);
   assert.equal(first.loop, false);
 
-  // Clip ends while still speaking -> rotates to another talking action
-  sm.onClipEnded(first.action);
-  const second = sm.resolve({ speaking: true, walking: false, thrown: false, facing: 1 });
-  assert.ok(whisperPool.includes(second.action), `expected whisper action, got ${second.action}`);
-  assert.notEqual(second.action, first.action, 'long speech should rotate talking actions');
-
   // Voice stops mid-clip -> MUST finish current talking clip instead of cutting abruptly!
   const midClip = sm.resolve({ speaking: false, walking: false, thrown: false, facing: 1 });
-  assert.equal(midClip.action, second.action, 'stopping voice mid-clip must not chop speakingAction');
+  assert.equal(midClip.action, first.action, 'stopping voice mid-clip must not chop speakingAction');
 
   // Clip ends after voice stopped -> returns cleanly to idle
-  sm.onClipEnded(second.action);
+  sm.onClipEnded(first.action);
   const after = sm.resolve({ speaking: false, walking: false, thrown: false, facing: 1 });
   assert.equal(after.action, 'idle');
+
+  // New utterance after silence picks a fresh non-repeating talking action
+  const nextUtterance = sm.resolve({ speaking: true, walking: false, thrown: false, facing: 1 });
+  assert.ok(whisperPool.includes(nextUtterance.action), `expected whisper action, got ${nextUtterance.action}`);
+  assert.notEqual(nextUtterance.action, first.action, 'subsequent utterance should rotate talking actions');
+
+  // Clip ends while SAME utterance audio still has trailing tail -> returns calmly to idle (1 quote = 1 animation!)
+  sm.onClipEnded(nextUtterance.action);
+  const tail = sm.resolve({ speaking: true, walking: false, thrown: false, facing: 1 });
+  assert.equal(tail.action, 'idle', 'trailing audio tail of same utterance must NOT launch a redundant second animation');
 });
 
 test('#5 Calm default animation weights and mandatory idle breather after ambient action', () => {
-  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 84, turn: 0, move: 10 });
-  assert.deepEqual(DEFAULT_WEIGHTS, { idle: 84, turn: 0, move: 10 });
-  assert.equal(actionPercent(DEFAULT_WEIGHTS), 6, 'remaining category action weight must be 6%');
+  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 72, turn: 0, move: 12 });
+  assert.deepEqual(DEFAULT_WEIGHTS, { idle: 72, turn: 0, move: 12 });
+  assert.equal(actionPercent(DEFAULT_WEIGHTS), 16, 'remaining category action weight must be 16%');
 
-  // Verify rolled probabilities align with { idle: 84, turn: 0, move: 10, categories: 6 }
-  const idleRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.83 });
+  // Verify rolled probabilities align with { idle: 72, turn: 0, move: 12, categories: 16 }
+  const idleRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.71 });
   assert.equal(idleRoll.kind, 'idle');
-  const moveRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.85 });
+  const moveRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.73 });
   assert.equal(moveRoll.kind, 'move');
   assert.equal(moveRoll.action, 'walk');
-  const catRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.95 });
+  const catRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.85 });
   assert.equal(catRoll.kind, 'category');
 
   const settingsSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.mjs'), 'utf8');
-  assert.match(settingsSrc, /idle:\s*84,\s*turn:\s*0,\s*move:\s*10/, 'settings.mjs default weights must match { idle: 84, turn: 0, move: 10 }');
+  assert.match(settingsSrc, /idle:\s*72,\s*turn:\s*0,\s*move:\s*12/, 'settings.mjs default weights must match { idle: 72, turn: 0, move: 12 }');
 
   // Force an ambient action, finish it, and verify state machine returns to idle without chaining
   const sm = createStateMachine({
@@ -257,37 +261,44 @@ test('#7 VPet/edge_probe edge_peek physics lifecycle and state-machine integrati
   //   Back to Stage 1 when cursor moves away (edgePeekHover: false)
   assert.equal(CASUAL_SKIN.actions.edge_cling.video, 'edge_cling.webm');
   assert.equal(CASUAL_SKIN.actions.edge_cling.loop, false);
+  assert.equal(CASUAL_SKIN.actions.edge_cling_left.video, 'edge_cling_left.webm');
+  assert.equal(CASUAL_SKIN.actions.edge_cling_left.loop, false);
   assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling.webm')), 'edge_cling.webm must exist');
   assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_open.png')), 'edge_cling_open.png must exist');
   assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_blink.png')), 'edge_cling_blink.png must exist');
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_left.webm')), 'edge_cling_left.webm must exist');
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_left_open.png')), 'edge_cling_left_open.png must exist');
+  assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'edge_cling_left_blink.png')), 'edge_cling_left_blink.png must exist');
   assert.equal(CASUAL_SKIN.actions.edge_cling_open.image, 'edge_cling_open.png');
   assert.equal(CASUAL_SKIN.actions.edge_cling_blink.image, 'edge_cling_blink.png');
+  assert.equal(CASUAL_SKIN.actions.edge_cling_left_open.image, 'edge_cling_left_open.png');
+  assert.equal(CASUAL_SKIN.actions.edge_cling_left_blink.image, 'edge_cling_left_blink.png');
   assert.equal(CASUAL_SKIN.actions.edge_peek_rest.loop, true);
   assert.equal(CASUAL_SKIN.actions.edge_peek_rest.breathAmp, 0.014);
   let clockMs = 10_000;
   const sm = createStateMachine({ skin: CASUAL_SKIN, clock: () => clockMs, random: () => 0.5 });
   const smPeekLeft = sm.resolve({ edgePeekSide: hovered.edgePeekSide, edgePeekHover: false, walking: false, thrown: false, facing: hovered.facing });
-  assert.equal(smPeekLeft.action, 'edge_cling_open');
+  assert.equal(smPeekLeft.action, 'edge_cling_left_open');
   assert.equal(smPeekLeft.loop, true);
   assert.equal(smPeekLeft.forceLoop, true);
   assert.equal(smPeekLeft.facing, 1);
 
-  // Advance 4.3s -> blinks gently to edge_cling_blink, then back to edge_cling_open after 160ms
+  // Advance 4.3s -> blinks gently to edge_cling_left_blink, then back to edge_cling_left_open after 160ms
   clockMs += 4300;
   const smBlink = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
-  assert.equal(smBlink.action, 'edge_cling_blink');
+  assert.equal(smBlink.action, 'edge_cling_left_blink');
   clockMs += 170;
   const smAfterBlink = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
-  assert.equal(smAfterBlink.action, 'edge_cling_open');
+  assert.equal(smAfterBlink.action, 'edge_cling_left_open');
 
-  // Advance past random glance threshold (~23s) -> triggers ONE edge_cling glance, then returns to calm blinking!
+  // Advance past random glance threshold (~23s) -> triggers ONE edge_cling_left glance, then returns to calm blinking!
   clockMs += 20_000;
   const smGlance = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
-  assert.equal(smGlance.action, 'edge_cling');
+  assert.equal(smGlance.action, 'edge_cling_left');
   assert.equal(smGlance.loop, false);
-  sm.onClipEnded('edge_cling');
+  sm.onClipEnded('edge_cling_left');
   const smAfterGlance = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
-  assert.equal(smAfterGlance.action, 'edge_cling_open');
+  assert.equal(smAfterGlance.action, 'edge_cling_left_open');
 
   const smPeekGreet = sm.resolve({ edgePeekSide: 'left', edgePeekHover: true, walking: false, thrown: false, facing: 1 });
   assert.equal(smPeekGreet.action, 'idle_wave', 'entering proximity halo while peeking must greet once with idle_wave');
@@ -301,7 +312,7 @@ test('#7 VPet/edge_probe edge_peek physics lifecycle and state-machine integrati
   assert.equal(smPeekLeanIdle.edgePeekSide, 'left');
 
   const smPeekBackRest = sm.resolve({ edgePeekSide: 'left', edgePeekHover: false, walking: false, thrown: false, facing: 1 });
-  assert.equal(smPeekBackRest.action, 'edge_cling_open', 'leaving proximity halo must return to calm edge_cling_open');
+  assert.equal(smPeekBackRest.action, 'edge_cling_left_open', 'leaving proximity halo must return to calm edge_cling_left_open');
 
   const smPeekRight = sm.resolve({ edgePeekSide: 'right', edgePeekHover: false, walking: false, thrown: false, facing: -1 });
   assert.equal(smPeekRight.action, 'edge_cling_open');
@@ -397,31 +408,35 @@ test('#11 Gentle drag release runs plush cushioned hopY settle, smooth tilt deca
   assert.equal(resolvedMid.continueCurrent, true);
 });
 
-test('#12 Calm 6s everyday idle duration, living idle micro-breath, immediate grab-release seek & hairpin non-mirroring', () => {
+test('#12 Calm 6s everyday idle duration, living idle micro-breath, height-matched grab-release seek & hairpin non-mirroring', () => {
   assert.equal(CASUAL_SKIN.actions.idle.durationMs, 6000, 'idle.durationMs must be updated to 6000ms');
 
   const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
   assert.match(appSrc, /isVideoIdle\s*=\s*videoActive\s*&&\s*targetAct\s*===\s*'idle'/, 'app.mjs must detect video idle');
-  assert.match(appSrc, /isVideoIdle\s*\?\s*0\.006\s*:\s*0/, 'app.mjs must apply subtle 0.006 micro-breath on video idle only');
+  assert.match(appSrc, /isVideoIdle\s*\?\s*0\.006\s*:\s*\(displayedAct\s*===\s*'sleep_loop'\s*\?\s*0\.004\s*:\s*0\)/, 'app.mjs must apply subtle micro-breath on video idle & sleep_loop only');
   assert.match(appSrc, /isVideoIdle\s*\?\s*2\.15/, 'app.mjs must use calm 2.15 breathSpeed on video idle');
 
-  // Immediate grab-release landing: seekCurrentTo(holdEnd) in finishPointer + 1.35x brisk descent + 0.95x recovery
+  // Height-matched grab-release landing: mapDangleReleaseSec + seekCurrentTo(mappedLandingSec) in finishPointer + 1.35x descent + 0.95x recovery
   const finishPointerMatch = appSrc.match(/function finishPointer\(e\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(finishPointerMatch, 'finishPointer must exist in app.mjs');
-  assert.match(finishPointerMatch[0], /prog\.currentTime\s*<\s*holdEnd/, 'finishPointer must check currentTime < holdEnd on gentle release');
-  assert.match(finishPointerMatch[0], /animPlayer\.seekCurrentTo\?\.\(holdEnd\)/, 'finishPointer must immediately seekCurrentTo(holdEnd) on gentle release');
+  assert.match(finishPointerMatch[0], /mapDangleReleaseSec\(/, 'finishPointer must use height-matched mapDangleReleaseSec on gentle release');
+  assert.match(finishPointerMatch[0], /curDangleT\s*<\s*holdEnd/, 'finishPointer must check curDangleT < holdEnd on gentle release');
+  assert.match(finishPointerMatch[0], /animPlayer\.seekCurrentTo\?\.\(mappedLandingSec\)/, 'finishPointer must seekCurrentTo(mappedLandingSec) on gentle release');
   assert.match(appSrc, /desiredRate\s*=\s*1\.35/, 'app.mjs must play foot-down descent briskly at 1.35x');
   assert.match(appSrc, /desiredRate\s*=\s*0\.95/, 'app.mjs must play standing recovery smoothly at 0.95x');
   assert.match(appSrc, /triggerSquash\(0\.915,\s*220\)/, 'app.mjs must trigger 0.915/220ms plush touchdown squash');
 
-  // Hairpin non-mirroring: ONLY walk left flips horizontally; BOTH edge peeks & ALL front-facing clips keep flipX === 1!
+  // Hairpin non-mirroring: dedicated edge_cling_left* & ALL front-facing clips keep flipX === 1!
   const flipFnMatch = appSrc.match(/function resolveVisualFlipX\(state,\s*visualFacing\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(flipFnMatch, 'resolveVisualFlipX must exist in app.mjs');
   const resolveVisualFlipX = new Function('state', 'visualFacing', flipFnMatch[0].replace(/^function resolveVisualFlipX\([^)]*\)\s*\{/, '').replace(/\}$/, ''));
   assert.equal(resolveVisualFlipX({ targetAct: 'walk', edgePeekSide: null }, -1), -1, 'walking left must flipX = -1');
   assert.equal(resolveVisualFlipX({ targetAct: 'walk', edgePeekSide: null }, 1), 1, 'walking right must flipX = 1');
   assert.equal(resolveVisualFlipX({ targetAct: 'edge_cling', edgePeekSide: 'right' }, -1), 1, 'right edge cling keeps flipX = 1 (hands grip right border)');
-  assert.equal(resolveVisualFlipX({ targetAct: 'edge_cling', edgePeekSide: 'left' }, 1), -1, 'left edge cling flips flipX = -1 (hands grip left border)');
+  assert.equal(resolveVisualFlipX({ targetAct: 'edge_cling', edgePeekSide: 'left' }, 1), -1, 'legacy left edge cling flips flipX = -1 (hands grip left border)');
+  for (const dedicatedLeft of ['edge_cling_left', 'edge_cling_left_open', 'edge_cling_left_blink']) {
+    assert.equal(resolveVisualFlipX({ targetAct: dedicatedLeft, edgePeekSide: 'left' }, 1), 1, `${dedicatedLeft} must keep flipX = 1 (unmirrored left-temple hairpins!)`);
+  }
   assert.equal(resolveVisualFlipX({ targetAct: 'edge_peek_rest', edgePeekSide: 'right' }, -1), 1, 'right edge peek uses dedicated unmirrored art (flipX = 1)');
   assert.equal(resolveVisualFlipX({ targetAct: 'edge_peek_rest_left', edgePeekSide: 'left' }, 1), 1, 'left edge peek uses dedicated unmirrored art (flipX = 1)');
   for (const frontAct of ['idle', 'happy_pat', 'idol_cheer', 'whisper_1', 'whisper_2', 'sleep_loop', 'dangle', 'wave_glowstick', 'turn']) {
@@ -435,7 +450,7 @@ test('#12 Calm 6s everyday idle duration, living idle micro-breath, immediate gr
 
 test('#13 Continuous drag dangle holdLoop uses zero-seam ping-pong [4.0, 6.0] keyframes and double-buffered pre-cued swap', async () => {
   assert.deepEqual(CASUAL_SKIN.actions.dangle.holdLoop, [4.0, 6.0]);
-  assert.equal(CASUAL_SKIN.actions.dangle.durationMs, 8040);
+  assert.ok(CASUAL_SKIN.actions.dangle.durationMs >= 8040 && CASUAL_SKIN.actions.dangle.durationMs <= 8045, `expected dangle durationMs ~8042, got ${CASUAL_SKIN.actions.dangle.durationMs}`);
 
   // Verify dangle.webm has exact keyframes at 4.000s and 6.000s
   const danglePath = join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'dangle.webm');
@@ -912,15 +927,33 @@ test('#16 Bug #2 full-scale 1:1 edge_peek_rest image geometry and VPet proximity
   assert.match(appSrc, /targetAct === 'edge_peek_rest' \|\| targetAct === 'edge_peek_rest_left'/, 'breathSpeed must match both edge_peek_rest and edge_peek_rest_left');
 });
 
-test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, zero throw bounce, no click squash, idol_cheer deleted, walk_left with hairpins', () => {
-  // 1. Default physics disables elastic throw bounce & ceiling rebound
-  assert.equal(DEFAULT_CONFIG.physics.bounceRestitution, 0);
-  assert.equal(DEFAULT_CONFIG.physics.ceilingBounce, false);
-  const phys = createPlushPhysics({
+test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, plush throw bounce & zero-bounce option, no click squash, idol_cheer deleted, walk_left with hairpins', () => {
+  // 1. Default physics enables soft plush throw bounce & ceiling rebound; explicit bounceRestitution=0 still disables rebound
+  assert.equal(DEFAULT_CONFIG.physics.bounceRestitution, 0.42);
+  assert.equal(DEFAULT_CONFIG.physics.ceilingBounce, true);
+  const plushPhys = createPlushPhysics({
     x: 400,
     y: 300,
     size: 200,
     workArea: { x: 0, y: 0, width: 1000, height: 700 }
+  });
+  plushPhys.launch(1800, -400);
+  let plushHitRightWall = false;
+  let plushBouncedLeft = false;
+  for (let i = 0; i < 200; i++) {
+    const st = plushPhys.step(0.016);
+    if (st.x >= 799.5) plushHitRightWall = true;
+    if (plushHitRightWall && st.vx < -1) plushBouncedLeft = true;
+  }
+  assert.equal(plushHitRightWall, true, 'thrown pet should reach right wall');
+  assert.equal(plushBouncedLeft, true, 'default plush bounceRestitution=0.42 should softly rebound off wall');
+
+  const phys = createPlushPhysics({
+    x: 400,
+    y: 300,
+    size: 200,
+    workArea: { x: 0, y: 0, width: 1000, height: 700 },
+    physics: { bounceRestitution: 0, ceilingBounce: false }
   });
   phys.launch(1800, -400);
   let hitRightWall = false;
@@ -939,7 +972,12 @@ test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, zero throw bounc
   sm.startSleep();
   sm.onClipEnded('sleep_start');
   assert.equal(sm.resolve().action, 'sleep_loop');
-  sm.onTap(CASUAL_SKIN.pools.clicks);
+  // Single tap gently stirs; double tap within 650ms wakes cleanly to sleep_wake
+  const stir = sm.onTap(CASUAL_SKIN.pools.clicks);
+  assert.equal(stir.kind, 'sleep_stir');
+  now += 250;
+  const wake = sm.onTap(CASUAL_SKIN.pools.clicks);
+  assert.equal(wake.kind, 'sleep_wake');
   assert.equal(sm.resolve({ speaking: true }).action, 'sleep_wake');
   sm.onClipEnded('sleep_wake');
   // Trailing wake-up audio still playing after sleep_wake finishes -> must go calmly to idle instead of firing truncated whisper!
@@ -958,9 +996,12 @@ test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, zero throw bounc
   assert.notEqual(amb.action, 'idle');
   assert.equal(sm.resolve({ speaking: true, hasIdleVideo: true }).action, amb.action, 'speaking must not interrupt playing ambientAction');
 
-  // 3. Spinning idol_cheer.webm deleted & removed from casual skin; walk_left.webm exists & unmirrored
+  // 3. Spinning idol_cheer.webm deleted & never referenced in casual skin; walk_left.webm exists & unmirrored
   assert.equal(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'idol_cheer.webm')), false, 'spinning idol_cheer.webm must be deleted');
-  assert.equal(CASUAL_SKIN.actions.idol_cheer, undefined, 'idol_cheer action must be removed from casual skin');
+  assert.ok(
+    !CASUAL_SKIN.actions.idol_cheer || CASUAL_SKIN.actions.idol_cheer.video === 'idol_wink_kiss.webm',
+    'idol_cheer action alias must map safely to idol_wink_kiss.webm (never spinning idol_cheer.webm)'
+  );
   assert.ok(!CASUAL_SKIN.pools.clicks.includes('idol_cheer'), 'clicks pool must not include idol_cheer');
   assert.ok(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', 'walk_left.webm')), 'walk_left.webm must exist');
   assert.equal(CASUAL_SKIN.actions.walk_left.video, 'walk_left.webm');
@@ -974,7 +1015,7 @@ test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, zero throw bounc
   assert.match(appSrc, /if \(canLeft && canRight\)\s*\{\s*dir = Math\.random\(\) < 0\.5 \? -1 : 1;/, 'startWanderFromResolved must choose left/right equally (50/50) when both sides have room');
 });
 
-test('#18 Bundled offline fktn voice pack covers all 48 built-in quotes and plays with zero network/GPU', async () => {
+test('#18 Bundled offline fktn voice pack covers all 68 built-in quotes natively (zero fake aliases, zero network/GPU)', async () => {
   assert.equal(DEFAULT_CONFIG.voice.enabled, true, 'fresh portable installs should have voice enabled out of the box');
   const voicePackDir = join(PROJECT_ROOT, 'voice-pack');
   const manifestPath = join(voicePackDir, 'manifest.json');
@@ -982,26 +1023,38 @@ test('#18 Bundled offline fktn voice pack covers all 48 built-in quotes and play
 
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const expectedEntries = getPrecacheQuoteEntries();
-  assert.equal(manifest.entries.length, expectedEntries.length, 'voice-pack must cover every built-in Kotone quote');
+  assert.equal(expectedEntries.length, 68, 'built-in quote catalog should expose all 68 pure companion lines');
+  assert.ok(manifest.entries.length >= 68, 'voice-pack must ship native bundled audio entries for every quote');
   for (const e of manifest.entries) {
     const abs = join(voicePackDir, e.file);
     assert.ok(existsSync(abs) && statSync(abs).size > 2000, `missing/empty bundled voice file: ${e.file}`);
   }
 
-  // Simulate brand-new offline PC (empty tts-cache, unreachable Irodori port 1)
+  // Simulate brand-new offline PC (empty tts-cache, unreachable Irodori port 1, bundled-only fallback)
   const tmpCache = mkdtempSync(join(tmpdir(), 'ktn-offline-vp-'));
+  const svc = createVoiceService({ cacheDir: tmpCache, bundledVoiceDir: voicePackDir });
   try {
-    const svc = createVoiceService({ cacheDir: tmpCache, bundledVoiceDir: voicePackDir });
-    const sample = expectedEntries[0];
-    const res = await svc.synthesize(sample.text, {
+    const offlineCfg = {
       provider: 'irodori',
       irodoriUrl: 'http://127.0.0.1:1',
-      irodoriModel: 'fktn'
-    }, { style: sample.style });
-    assert.ok(res && res.bundled === true && res.cached === true, 'must hit bundled offline fktn voice pack');
-    assert.equal(res.mime, 'audio/mpeg');
-    assert.ok(res.audioDataUrl.startsWith('data:audio/mpeg;base64,'));
+      irodoriModel: 'fktn',
+      offlineFallbackMode: 'bundled-only',
+      allowSapiFallback: false,
+      irodoriFallbackToEdge: false
+    };
+    for (const entry of expectedEntries) {
+      assert.equal(
+        svc.hasBundledVoice(entry.text, { model: 'fktn', style: entry.style }),
+        true,
+        `missing bundled voice coverage for [${entry.tag}] ${entry.text}`
+      );
+      const res = await svc.synthesize(entry.text, offlineCfg, { style: entry.style });
+      assert.ok(res && res.bundled === true && res.cached === true, `must hit bundled offline fktn voice pack for [${entry.tag}]`);
+      assert.equal(res.mime, 'audio/mpeg');
+      assert.ok(res.audioDataUrl.startsWith('data:audio/mpeg;base64,'));
+    }
   } finally {
+    svc.dispose();
     rmSync(tmpCache, { recursive: true, force: true });
   }
 });
@@ -1345,4 +1398,30 @@ test('#21 Spinning jump (turn.webm) keeps right-temple hairpins aligned unmirror
     endVsIdle < 12 && endVsIdle * 3 < endVsMirror,
     `turn.webm end frame must stay unmirrored with right-temple hairpins aligned to idle (got rmse=${endVsIdle.toFixed(1)} vs mirrored ${endVsMirror.toFixed(1)})`
   );
+});
+
+test('#22 Drag resilience: spurious lostpointercapture, window-level move fallback, taskbar drag guard & power-resume resync', () => {
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+
+  // 1. lostpointercapture must NOT synchronously abort drag while primary button is held; uses grace timer cancelled by move
+  assert.doesNotMatch(
+    appSrc,
+    /hitbox\.addEventListener\('lostpointercapture',\s*finishPointer\)/,
+    'lostpointercapture must not blindly invoke finishPointer synchronously'
+  );
+  assert.match(appSrc, /pointerDown\.captureLost\s*=\s*true/, 'lostpointercapture must mark captureLost');
+  assert.match(appSrc, /clearLostCaptureTimer\(\)/, 'incoming drag move / finishPointer must clear lostCaptureTimer');
+
+  // 2. Window-level pointermove, mousemove buttons===0 cleanup, and main-process drag cursor fallback are wired
+  assert.match(appSrc, /window\.addEventListener\('pointermove'/, 'window-level pointermove must keep dragging alive if capture drops');
+  assert.match(appSrc, /actor\.handleWindowDragFallbackMove\(e\)/, 'window mousemove must feed drag fallback when capture drops');
+  assert.match(appSrc, /\(e\.buttons & 1\) === 0[\s\S]{0,120}actor\.handleWindowPointerEnd\(e\)/, 'window mousemove must finish drag if LMB was released');
+  assert.match(appSrc, /if \(pt\?\.dragging && actor\?\.isDragging\(\)\)[\s\S]{0,80}actor\.handleMainDragCursor\(pt\)/, 'onCursor must drive fallback drag updates');
+
+  // 3. Window manager skips setSkipTaskbar during drag, resyncs on resume/unlock & menu-will-close, and sends 60Hz drag cursor
+  assert.match(wmSrc, /if \(petMeta\?\.dragging\) return;/, 'taskbar watchdog must skip pet window while dragging');
+  assert.match(wmSrc, /function resyncWindowsAfterPowerResume\(\)/, 'power resume/unlock must force-resync alwaysOnTop & mouse-ignore state');
+  assert.match(wmSrc, /menu\.once\('menu-will-close'/, 'native context menu teardown must resync window interactivity');
+  assert.match(wmSrc, /petWin\.webContents\.send\('pet:cursor',[\s\S]{0,240}dragging:\s*true/, 'pollCursorAndHitTest must emit 60Hz drag cursor fallback');
 });

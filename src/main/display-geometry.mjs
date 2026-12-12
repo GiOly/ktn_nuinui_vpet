@@ -1,7 +1,9 @@
 /**
  * Multi-monitor desktop geometry helpers (dsh-pet union-of-displays model).
  * Supports per-pet local windows roaming & throwing seamlessly across all monitors,
- * mixed-DPI scale seam detection, and hull-relative CSS coordinate conversion.
+ * L-shaped display projection (eliminating dead corners), normalized per-display
+ * position persistence (`{ displayId, normX, normY }`), auto-hide taskbar edge strip
+ * detection, mixed-DPI scale seam detection, and hull-relative CSS coordinate conversion.
  */
 
 export function rectContainsPoint(rect, x, y) {
@@ -184,6 +186,162 @@ export function clampHullPosition(x, y, petSize, geo) {
   if (idx < 0) idx = nearestIndex(areas, cx, cy);
   const target = areas[idx] || areas[geo.primaryIndex] || areas[0];
   return clampLocalPosition(x, y, sz, target);
+}
+
+/**
+ * Projects a pet's hull-relative CSS body position onto its containing or nearest real display
+ * workArea — eliminating L-shaped multi-monitor dead zones while preserving seamless interior
+ * seam crossing and outer-edge `edge_peek` overhang.
+ */
+export function projectPetBoundsToDisplay(
+  bodyX,
+  bodyY,
+  size,
+  areas,
+  { minOnscreenPx = 56, maxOffscreenRatio = 0.58 } = {}
+) {
+  if (!Array.isArray(areas) || areas.length === 0 || !Number.isFinite(bodyX) || !Number.isFinite(bodyY)) {
+    return { x: bodyX, y: bodyY, displayIndex: -1, displayId: null };
+  }
+  const sz = Math.max(1, Number(size) || 1);
+  const cx = bodyX + sz / 2;
+  const cy = bodyY + sz / 2;
+  let idx = indexAtPoint(areas, cx, cy);
+  if (idx < 0) idx = nearestIndex(areas, cx, cy);
+  const target = areas[idx] || areas[0];
+
+  const maxOffscreenX = Math.max(0, Math.min(sz * maxOffscreenRatio, sz - minOnscreenPx));
+  const seamTol = 2;
+
+  const hasLeftNeighbor = areas.some(
+    (a, i) =>
+      i !== idx &&
+      Math.abs(a.x + a.width - target.x) <= seamTol &&
+      a.y < target.y + target.height &&
+      target.y < a.y + a.height
+  );
+  const hasRightNeighbor = areas.some(
+    (a, i) =>
+      i !== idx &&
+      Math.abs(a.x - (target.x + target.width)) <= seamTol &&
+      a.y < target.y + target.height &&
+      target.y < a.y + a.height
+  );
+  const hasTopNeighbor = areas.some(
+    (a, i) =>
+      i !== idx &&
+      Math.abs(a.y + a.height - target.y) <= seamTol &&
+      a.x < target.x + target.width &&
+      target.x < a.x + a.width
+  );
+  const hasBottomNeighbor = areas.some(
+    (a, i) =>
+      i !== idx &&
+      Math.abs(a.y - (target.y + target.height)) <= seamTol &&
+      a.x < target.x + target.width &&
+      target.x < a.x + a.width
+  );
+
+  const minBodyX = hasLeftNeighbor ? target.x - sz * 0.5 : target.x - maxOffscreenX;
+  const maxBodyX = hasRightNeighbor ? target.x + target.width - sz * 0.5 : target.x + target.width - sz + maxOffscreenX;
+  const minBodyY = hasTopNeighbor ? target.y - sz * 0.5 : target.y - Math.max(0, sz - minOnscreenPx);
+  const maxBodyY = hasBottomNeighbor ? target.y + target.height - sz * 0.5 : target.y + target.height - Math.min(sz, minOnscreenPx);
+
+  return {
+    x: Math.max(minBodyX, Math.min(maxBodyX, bodyX)),
+    y: Math.max(minBodyY, Math.min(maxBodyY, bodyY)),
+    displayIndex: idx,
+    displayId: target.id ?? null
+  };
+}
+
+/**
+ * Serializes a hull-relative CSS position into a topology-resilient normalized per-display record
+ * `{ space: 'display-norm', displayId, normX, normY, x, y }` so adding/removing a left/top
+ * monitor or changing DPI/resolution between launches never teleports the pet.
+ */
+export function serializePetPosition(x, y, petSize, geo) {
+  const areas = geo?.areas;
+  const sz = Math.max(1, Number(petSize) || 1);
+  if (!Array.isArray(areas) || areas.length === 0) {
+    return { space: 'hull', x: Math.round(x), y: Math.round(y) };
+  }
+  const cx = x + sz / 2;
+  const cy = y + sz / 2;
+  let idx = indexAtPoint(areas, cx, cy);
+  if (idx < 0) idx = nearestIndex(areas, cx, cy);
+  const area = areas[idx] || areas[geo.primaryIndex] || areas[0];
+  const spanX = Math.max(1, area.width - sz);
+  const spanY = Math.max(1, area.height - sz);
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const normX = Math.round(clamp01((x - area.x) / spanX) * 10_000) / 10_000;
+  const normY = Math.round(clamp01((y - area.y) / spanY) * 10_000) / 10_000;
+  return {
+    space: 'display-norm',
+    displayId: area.id,
+    normX,
+    normY,
+    x: Math.round(x),
+    y: Math.round(y)
+  };
+}
+
+/**
+ * Restores a persisted pet position into hull-relative CSS coordinates.
+ * Supports:
+ *   1. Normalized display coords `{ displayId, normX, normY }` (preferred)
+ *   2. Legacy hull coords `{ space: 'hull', x, y }`
+ *   3. Legacy display-local coords `{ displayId, x, y }`
+ */
+export function restorePetPosition(saved, petSize, geo) {
+  const areas = geo?.areas;
+  if (!saved || typeof saved !== 'object' || !Array.isArray(areas) || areas.length === 0) {
+    return null;
+  }
+  const sz = Math.max(1, Number(petSize) || 1);
+  const primaryArea = areas[geo.primaryIndex] || areas[0];
+
+  if (Number.isFinite(saved.normX) && Number.isFinite(saved.normY)) {
+    const area = areas.find((a) => a.id === saved.displayId) || primaryArea;
+    const spanX = Math.max(0, area.width - sz);
+    const spanY = Math.max(0, area.height - sz);
+    const nx = Math.max(0, Math.min(1, saved.normX));
+    const ny = Math.max(0, Math.min(1, saved.normY));
+    return {
+      x: area.x + nx * spanX,
+      y: area.y + ny * spanY
+    };
+  }
+
+  if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    if (saved.space === 'hull') {
+      return clampHullPosition(saved.x, saved.y, sz, geo);
+    }
+    const targetArea = areas.find((a) => a.id === saved.displayId) || primaryArea;
+    const clamped = clampLocalPosition(saved.x, saved.y, sz, {
+      x: 0,
+      y: 0,
+      width: targetArea.width,
+      height: targetArea.height
+    });
+    return { x: targetArea.x + clamped.x, y: targetArea.y + clamped.y };
+  }
+
+  return null;
+}
+
+/**
+ * Returns true if the screen cursor sits within the bottom `stripCssPx` auto-hide
+ * taskbar activation zone of its containing monitor panel.
+ */
+export function isInBottomTaskbarStrip(cursor, geo, scale = 1, stripCssPx = 4) {
+  if (!cursor || !geo?.panels?.length || !Number.isFinite(scale) || scale <= 0) return false;
+  const cssX = cursor.x / scale - geo.hull.x;
+  const cssY = cursor.y / scale - geo.hull.y;
+  const idx = indexAtPoint(geo.panels, cssX, cssY);
+  if (idx < 0) return false;
+  const panel = geo.panels[idx];
+  return panel.y + panel.height - cssY <= stripCssPx;
 }
 
 /**

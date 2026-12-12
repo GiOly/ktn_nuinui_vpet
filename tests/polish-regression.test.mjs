@@ -131,7 +131,7 @@ test('Polish #1: anim-player instantReveal, tickHoldLoop reveal guard, forceLoop
           holdLoop: [1.25, 2.75],
           durationMs: 6000
         },
-        work_focus: { mode: 'video', videoUrl: 'ktn-skin://casual/assets/work_focus.webm', loop: false, durationMs: 6000 }
+        work_thinking: { mode: 'video', videoUrl: 'ktn-skin://casual/assets/work_thinking.webm', loop: false, durationMs: 6000 }
       }
     });
 
@@ -175,21 +175,21 @@ test('Polish #1: anim-player instantReveal, tickHoldLoop reveal guard, forceLoop
     assert.equal(dom.videoB.currentTime, 1.25, 'tickHoldLoop must wrap active revealed dangle back to holdLoop start');
 
     // 1d. Explicit forceLoop: false unlocks loop on same-action update so onended triggers onClipEnded
-    player.setAction('work_focus', { forceLoop: true });
+    player.setAction('work_thinking', { forceLoop: true });
     await flushMicrotasks();
     dom.videoA.flushVideoFrames();
-    assert.equal(player.getActiveVideoAction(), 'work_focus');
+    assert.equal(player.getActiveVideoAction(), 'work_thinking');
     assert.equal(dom.videoA.loop, true);
 
     // Undefined forceLoop keeps loop=true
-    player.setAction('work_focus', {});
+    player.setAction('work_thinking', {});
     assert.equal(dom.videoA.loop, true);
 
     // Explicit forceLoop: false turns loop off
-    player.setAction('work_focus', { forceLoop: false });
+    player.setAction('work_thinking', { forceLoop: false });
     assert.equal(dom.videoA.loop, false, 'explicit forceLoop: false must unlock looping on active video');
     dom.videoA.onended?.();
-    assert.deepEqual(endedClips, ['work_focus']);
+    assert.deepEqual(endedClips, ['work_thinking']);
 
     // 1e. setPlaybackRate clamps to [0.5, 2.0] and propagates to active + loading videos
     assert.equal(player.setPlaybackRate(1.75), 1.75);
@@ -236,7 +236,7 @@ test('Polish #1: anim-player instantReveal, tickHoldLoop reveal guard, forceLoop
 // ============================================================================
 // 2. State Machine Naturalness Regressions
 // ============================================================================
-test('Polish #2: state-machine non-repeating taps + token, 4000ms gentle drop, thrown flight dangle, sleep_cancel/wake guard & graceful work stop', () => {
+test('Polish #2: state-machine non-repeating taps + token, 4000ms gentle drop, thrown flight dangle, sleep_cancel/wake guard & chat thinking state', () => {
   let now = 10_000;
   let randIdx = 0;
   // Deterministic sequence that would pick index 0 repeatedly if non-repeating filter weren't applied
@@ -246,20 +246,22 @@ test('Polish #2: state-machine non-repeating taps + token, 4000ms gentle drop, t
     random: () => rands[(randIdx++) % rands.length]
   });
 
-  // 2a. Repeated head-pat taps never repeat the same action consecutively and strictly increment oneShotToken
+  // 2a. Repeated head-pat taps never repeat the same action consecutively, trigger 3-streak gentle shy_blush, and strictly increment oneShotToken
   const pool = ['happy_pat', 'shy_blush', 'idle_wave'];
-  const t1 = sm.onTap(pool);
+  const t1 = sm.onTap(pool, { zone: 'head' });
   const r1 = sm.resolve();
-  now += 4000; // space taps past 3.5s pout window so we can test 3+ consecutive pats
-  const t2 = sm.onTap(pool);
+  now += 4000; // space taps past 3.5s pout window so we can test gentle 3-pat streak
+  const t2 = sm.onTap(pool, { zone: 'head' });
   const r2 = sm.resolve();
   now += 4000;
-  const t3 = sm.onTap(pool);
+  const t3 = sm.onTap(pool, { zone: 'head' });
   const r3 = sm.resolve();
 
   assert.equal(t1.kind, 'pat');
   assert.equal(t2.kind, 'pat');
-  assert.equal(t3.kind, 'pat');
+  assert.equal(t3.kind, 'shy_blush');
+  assert.equal(t3.action, 'shy_blush');
+  assert.equal(t3.streak, 3);
   assert.notEqual(t2.action, t1.action, 'consecutive taps must not repeat same click action');
   assert.notEqual(t3.action, t2.action, 'consecutive taps must not repeat same click action');
   assert.ok(t1.oneShotToken > 0);
@@ -281,13 +283,16 @@ test('Polish #2: state-machine non-repeating taps + token, 4000ms gentle drop, t
   sm.onClipEnded('dangle');
   assert.equal(sm.resolve().action, 'idle', 'ending dangle clip returns cleanly to idle');
 
-  // 2c. Thrown flight >= 400 px/s locks dangle, dropping < 400 exits immediately
+  // 2c. Thrown flight continuously locks dangle across apex (< 400 px/s) until thrown === false touchdown!
   const flying = sm.resolve({ thrown: true, flightSpeed: 900 });
   assert.equal(flying.action, 'dangle');
   assert.equal(flying.forceLoop, false);
   assert.equal(flying.flying, true);
-  const slowed = sm.resolve({ thrown: true, flightSpeed: 350 });
-  assert.notEqual(slowed.action, 'dangle', 'dropping below 400 px/s must exit flight dangle immediately');
+  const apex = sm.resolve({ thrown: true, flightSpeed: 120 });
+  assert.equal(apex.action, 'dangle', 'parabolic apex (< 400 px/s) must keep dangle locked while still thrown');
+  assert.equal(apex.flying, true);
+  const landed = sm.resolve({ thrown: false, flightSpeed: 0 });
+  assert.notEqual(landed.action, 'dangle', 'landing (thrown: false) must exit flight dangle cleanly');
 
   // 2d. Tapping during sleep_start returns sleep_cancel cleanly (no wake quote)
   assert.equal(sm.startSleep(), true);
@@ -299,10 +304,14 @@ test('Polish #2: state-machine non-repeating taps + token, 4000ms gentle drop, t
   assert.equal(sm.getFlags().sleeping, false);
   assert.equal(sm.resolve().action, 'idle');
 
-  // 2e. Tapping/dragging/impact during sleep_wake window does NOT interrupt sleep_wake
+  // 2e. Deep sleep stirs on single tap, wakes on double tap, and tapping/dragging/impact during sleep_wake does NOT interrupt sleep_wake
   assert.equal(sm.startSleep(), true);
   sm.onClipEnded('sleep_start');
   assert.equal(sm.resolve().action, 'sleep_loop');
+  const stirRes = sm.onTap(pool);
+  assert.equal(stirRes.kind, 'sleep_stir');
+  assert.equal(sm.resolve().action, 'sleep_loop');
+  now += 250;
   const wakeRes = sm.onTap(pool);
   assert.equal(wakeRes.kind, 'sleep_wake');
   assert.equal(sm.resolve().action, 'sleep_wake');
@@ -321,19 +330,15 @@ test('Polish #2: state-machine non-repeating taps + token, 4000ms gentle drop, t
   sm.onClipEnded('sleep_wake');
   assert.equal(sm.resolve().action, 'idle', 'after sleep_wake clip ends, no queued happy_pat leaks — returns to idle');
 
-  // 2f. stopWorkStatusGracefully() finishes current clip cycle then returns to idle
-  assert.equal(sm.setWorkStatus({ action: 'work_focus', level: 'working' }), true);
-  const workingRes = sm.resolve();
-  assert.equal(workingRes.action, 'work_focus');
-  assert.equal(workingRes.forceLoop, true);
+  // 2f. setThinking(true) loops work_thinking and clearThinking() returns cleanly to idle
+  assert.equal(sm.setThinking(true, 18_000), true);
+  const thinkingRes = sm.resolve();
+  assert.equal(thinkingRes.action, 'work_thinking');
+  assert.equal(thinkingRes.forceLoop, true);
+  assert.equal(thinkingRes.thinking, true);
 
-  assert.equal(sm.stopWorkStatusGracefully(), true);
-  const finishingRes = sm.resolve();
-  assert.equal(finishingRes.action, 'work_focus', 'must finish current cycle instead of hard-cutting');
-  assert.equal(finishingRes.forceLoop, false, 'graceful stop must unlock loop');
-
-  sm.onClipEnded('work_focus');
-  assert.equal(sm.resolve().action, 'idle', 'once current cycle finishes, state returns cleanly to idle');
+  assert.equal(sm.clearThinking(), true);
+  assert.equal(sm.resolve().action, 'idle', 'clearing thinking state returns cleanly to idle');
 });
 
 // ============================================================================
@@ -512,9 +517,9 @@ test('Polish #3: physics ground-slide upright, no 180-deg flip, wall/ceiling vol
 });
 
 // ============================================================================
-// 4. Brand Icons, Focus/Hotkey IPC Closure, Bubble/Chat/Todo UI & Menu Cleanup
+// 4. Brand Icons, Focus/Hotkey IPC Closure, Bubble/Chat UI & Menu Cleanup
 // ============================================================================
-test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hotkeys:suspend, pre-wrap, todo in-place arm + scrollTop, chat draft retention & clean menu labels', () => {
+test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hotkeys:suspend, pre-wrap, chat draft retention & clean menu labels', () => {
   // 4a. Brand icons exist, non-empty, valid PNG/ICO headers
   const assetsDir = join(PROJECT_ROOT, 'src', 'renderer', 'assets');
   const iconPng = readFileSync(join(assetsDir, 'icon.png'));
@@ -539,8 +544,8 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
 
   assert.match(preloadSrc, /setFocusable:\s*\(payload\)\s*=>\s*ipcRenderer\.invoke\('pet:set-focusable',\s*payload\)/);
   assert.match(mainIndexSrc, /ipcMain\.handle\('pet:set-focusable'/);
-  assert.match(winMgrSrc, /meta\.focusLock\s*=\s*keepFocusable/);
-  assert.match(winMgrSrc, /win\.on\('blur',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(meta\?\.focusLock\)\s*return;/);
+  assert.match(winMgrSrc, /petMeta\.focusLock\s*=\s*keepFocusable/);
+  assert.match(winMgrSrc, /win\.on\('blur',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(petMeta\?\.focusLock\)\s*return;/);
   assert.match(quickChatSrc, /keepFocusable:\s*true/);
   assert.match(quickChatSrc, /keepFocusable:\s*false/);
   assert.match(appSrc, /await\s+api\.setFocusable\(payload\)/);
@@ -548,12 +553,14 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
   // Hotkeys suspend wiring
   assert.match(preloadSrc, /suspendHotkeys:\s*\(suspended\)\s*=>\s*ipcRenderer\.invoke\('hotkeys:suspend'/);
   assert.match(mainIndexSrc, /ipcMain\.handle\('hotkeys:suspend'/);
-  assert.match(settingsSrc, /api\.suspendHotkeys\?\.\(next\)/);
+  assert.match(settingsSrc, /api\.suspendHotkeys\?\.\(true\)/);
+  assert.match(settingsSrc, /api\.suspendHotkeys\?\.\(false\)/);
 
-  // Cross-layer fixes: refuseWhileSleeping & sleep-talk pass allowWhileSleeping, and hook reset preserves graceful work stop
+  // Cross-layer fixes: refuseWhileSleeping & sleep-talk pass allowWhileSleeping, and chat thinking wires setThinking/clearThinking
   assert.match(mainIndexSrc, /function refuseWhileSleeping[\s\S]*?allowWhileSleeping:\s*true/);
   assert.match(mainIndexSrc, /allowWhileSleeping:\s*sleeping/);
-  assert.match(appSrc, /if\s*\(!actor\.sm\.getFlags\(\)\.sleeping\s*&&\s*cmd\.action\s*&&\s*!\(gracefulStopped\s*&&\s*cmd\.action\s*===\s*'idle'\)\)/);
+  assert.match(appSrc, /actor\.sm\.setThinking\?\.\(true/);
+  assert.match(appSrc, /actor\.sm\.clearThinking\?\.\(\)/);
 
   // 4c. styles.css & chat.html both enforce white-space: pre-wrap
   const stylesSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
@@ -562,13 +569,12 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
   assert.match(chatHtmlSrc, /\.msg\s*\{[\s\S]*?white-space:\s*pre-wrap;/);
   assert.match(stylesSrc, /bottom:\s*-7\.2%;/, 'styles.css must align WebM feet to bottom: -7.2%');
   assert.doesNotMatch(stylesSrc, /#toy-layer\b/, 'dead #toy-layer CSS must be removed');
+  assert.doesNotMatch(stylesSrc, /#todo-panel\b/, 'retired #todo-panel CSS must be removed');
 
-  // 4d. todo-panel.mjs in-place dataset.armed & scrollTop preservation
-  const todoSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'todo-panel.mjs'), 'utf8');
-  assert.match(todoSrc, /const prevScrollTop = listEl\.scrollTop;/);
-  assert.match(todoSrc, /listEl\.scrollTop = prevScrollTop;/);
-  assert.match(todoSrc, /delBtn\.dataset\.armed = 'true';/);
-  assert.doesNotMatch(todoSrc, /关闭 \(D\)/, 'dead (D) label must be removed from todo close button');
+  // 4d. Retired todo-panel / toy renderer files are removed
+  for (const retiredRenderer of ['todo-panel.mjs', 'toy.html', 'toy-window.mjs']) {
+    assert.equal(existsSync(join(PROJECT_ROOT, 'src', 'renderer', retiredRenderer)), false, `${retiredRenderer} must be removed`);
+  }
 
   // 4e. chat.mjs preserves draft & attachment on send failure (clears only in success branch)
   const chatSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'chat.mjs'), 'utf8');
@@ -612,9 +618,8 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
   for (const lang of ['zh', 'ja']) {
     const template = buildPetMenuTemplate({
       config: { ...cfgBase, language: lang },
-      runtime: { activeToy: 'none', sleeping: false },
+      runtime: { sleeping: false },
       quietState: { active: false },
-      skins: [{ id: 'casual', name: { zh: '常服', ja: '私服' } }],
       activeSkin: { pools: { categories: [], events: {} }, actions: { idle: {} } },
       petId: 'main',
       visible: true,

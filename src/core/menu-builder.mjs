@@ -1,6 +1,10 @@
 /**
  * Pure bilingual menu template builder (Electron-free so it stays unit-testable in Node).
- * Organizes categorized daily animations, event showcase animations, toys, skins, and per-pet sleep state.
+ * Pure Fujita Kotone companionship menu (~10 clean top-level items):
+ *   - Quick Chat vs Full Chat Window, Whisper, Categorized Actions
+ *   - Sleep toggle + 3-tier Presence Mode (Active / Focus / Quiet) & timed Quiet Mode
+ *   - Compact Preferences submenu (Size / Language / AlwaysOnTop / AutoStart / Reset Position)
+ *   - Localized action category names & unified global character naming: 「ことね」
  */
 
 import { ACTION_LABELS, SCALE_PRESETS } from './constants.mjs';
@@ -11,6 +15,16 @@ const QUIET_ACTION_DURATIONS = Object.freeze({
   'quiet-30m': 30 * 60_000,
   'quiet-60m': 60 * 60_000,
   'quiet-on': Infinity
+});
+
+const CATEGORY_LABELS = Object.freeze({
+  偶像营业: { zh: '偶像营业', ja: 'アイドルアピール' },
+  存折与攒钱: { zh: '存折与攒钱', ja: '通帳＆おカネ' },
+  小动作: { zh: '小动作', ja: 'しぐさ' },
+  吃什么: { zh: '吃什么', ja: 'もぐもぐタイム' },
+  姐姐日常: { zh: '姐姐日常', ja: 'お姉ちゃんの一日' },
+  偶像与赚钱: { zh: '偶像与赚钱', ja: 'アイドル＆おカネ' },
+  自定义动画: { zh: '自定义动画', ja: 'カスタムアニメ' }
 });
 
 function formatAcceleratorLabel(accel) {
@@ -31,6 +45,17 @@ function resolveHotkeyDisplay(config, key, fallbackAccel) {
   return formatAcceleratorLabel(fallbackAccel);
 }
 
+function resolveCategoryLabel(cat, lang) {
+  if (cat?.label && typeof cat.label === 'object' && cat.label[lang]) {
+    return cat.label[lang];
+  }
+  const id = String(cat?.id || '').trim();
+  if (CATEGORY_LABELS[id]?.[lang]) {
+    return CATEGORY_LABELS[id][lang];
+  }
+  return id;
+}
+
 function dispatchQuietAction(handlers, action) {
   if (!handlers) return;
   const durationMs = QUIET_ACTION_DURATIONS[action];
@@ -49,32 +74,45 @@ function dispatchQuietAction(handlers, action) {
   }
 }
 
+function dispatchPresenceMode(handlers, mode) {
+  if (!handlers) return;
+  if (typeof handlers.setPresenceMode === 'function') {
+    handlers.setPresenceMode(mode);
+    return;
+  }
+  if (mode === 'quiet') {
+    dispatchQuietAction(handlers, 'quiet-on');
+  } else {
+    dispatchQuietAction(handlers, 'quiet-off');
+  }
+}
+
 const LABELS = {
   zh: {
-    chat: (hk) => (hk ? `💬 对话聊天 (${hk})` : '💬 对话聊天'),
+    quickChat: (hk) => (hk ? `💬 快捷对话 (${hk})` : '💬 快捷对话'),
+    fullChat: '🗨️ 完整聊天窗口',
     whisper: '💭 碎碎念一句',
-    todo: '📋 待办事项',
-    weather: '🌤️ 查询天气',
-    balance: '💰 查看余额',
+    actions: '🎬 动作点播',
     sleep: (s) => (s ? '☀️ 叫醒ことね' : '🌙 让ことね睡觉'),
-    quietMenu: (q, hk) => {
+    quietMenu: (q, presenceMode, hk) => {
       const suffix = hk ? ` (${hk})` : '';
-      if (!q?.active) return `🔕 免打扰模式${suffix}`;
-      if (q.indefinite) return `🔕 免打扰中（手动）${suffix}`;
-      const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
-      return `🔕 免打扰（剩余 ${mins} 分钟）${suffix}`;
+      if (q?.active) {
+        if (q.indefinite) return `🔕 免打扰中（手动）${suffix}`;
+        if (q.autoActive && !q.manualActive) return `🔕 自动免打扰中${suffix}`;
+        const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
+        return `🔕 免打扰（剩余 ${mins} 分钟）${suffix}`;
+      }
+      if (presenceMode === 'focus') return `🎧 专注伴读中${suffix}`;
+      return `🔕 存在感 / 免打扰${suffix}`;
     },
+    presenceActive: '✨ 活跃陪伴（正常互动与巡逻）',
+    presenceFocus: '🎧 专注伴读（侧边安静陪着你）',
     quietOff: (n) => (n > 0 ? `🔔 结束免打扰（查看 ${n} 条暂存）` : '🔔 结束免打扰'),
     quiet15m: '⏱️ 免打扰 15 分钟',
     quiet30m: '⏱️ 免打扰 30 分钟',
     quiet60m: '⏱️ 免打扰 1 小时',
     quietOn: '🌙 一直免打扰（直到手动关闭）',
-    toys: '🎀 桌宠玩具',
-    toyCoin: '🪙 闪亮金币诱饵',
-    toyGlowstick: '✨ 应援荧光棒',
-    toyNone: '📦 收起玩具',
-    actions: '🎬 动作点播',
-    skins: '👗 切换服装 (Skin Pack)',
+    appearanceMenu: '🎨 外观与偏好',
     size: '📐 显示大小',
     language: '🌐 语言 / Language',
     settings: '⚙️ 桌宠设置…',
@@ -94,30 +132,30 @@ const LABELS = {
     quit: '🚪 退出桌宠'
   },
   ja: {
-    chat: (hk) => (hk ? `💬 チャット (${hk})` : '💬 チャット'),
+    quickChat: (hk) => (hk ? `💬 クイック会話 (${hk})` : '💬 クイック会話'),
+    fullChat: '🗨️ チャットウィンドウを開く',
     whisper: '💭 ひとりごと',
-    todo: '📋 ToDo リスト',
-    weather: '🌤️ 天気を調べる',
-    balance: '💰 残高チェック',
-    sleep: (s) => (s ? '☀️ ことねを起こす' : '🌙 おやすみモード'),
-    quietMenu: (q, hk) => {
+    actions: '🎬 アクション再生',
+    sleep: (s) => (s ? '☀️ ことねを起こす' : '🌙 ことねを寝かせる'),
+    quietMenu: (q, presenceMode, hk) => {
       const suffix = hk ? ` (${hk})` : '';
-      if (!q?.active) return `🔕 通知オフモード${suffix}`;
-      if (q.indefinite) return `🔕 通知オフ中（手動）${suffix}`;
-      const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
-      return `🔕 通知オフ（残り ${mins} 分）${suffix}`;
+      if (q?.active) {
+        if (q.indefinite) return `🔕 通知オフ中（手動）${suffix}`;
+        if (q.autoActive && !q.manualActive) return `🔕 自動通知オフ中${suffix}`;
+        const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
+        return `🔕 通知オフ（残り ${mins} 分）${suffix}`;
+      }
+      if (presenceMode === 'focus') return `🎧 集中サポート中${suffix}`;
+      return `🔕 モード切替 / 通知オフ${suffix}`;
     },
+    presenceActive: '✨ アクティブ（通常どおりおしゃべり）',
+    presenceFocus: '🎧 集中サポート（端っこで静かに見守り）',
     quietOff: (n) => (n > 0 ? `🔔 通知オフを解除（保留 ${n} 件）` : '🔔 通知オフを解除'),
     quiet15m: '⏱️ 15分間 通知オフ',
     quiet30m: '⏱️ 30分間 通知オフ',
     quiet60m: '⏱️ 1時間 通知オフ',
     quietOn: '🌙 ずっと通知オフ（手動解除まで）',
-    toys: '🎀 おもちゃ',
-    toyCoin: '🪙 キラキラコイン',
-    toyGlowstick: '✨ 応援ペンライト',
-    toyNone: '📦 おもちゃをしまう',
-    actions: '🎬 アクション再生',
-    skins: '👗 きせかえ (Skin Pack)',
+    appearanceMenu: '🎨 見た目と設定',
     size: '📐 サイズ',
     language: '🌐 言語 / Language',
     settings: '⚙️ 設定を開く…',
@@ -143,103 +181,81 @@ export function buildPetMenuTemplate({
   runtime,
   state,
   quietState,
-  skins,
   activeSkin,
   petId = 'main',
   visible,
-  fromContextMenu = false,
   handlers
 }) {
-  const lang = config.language === 'ja' ? 'ja' : 'zh';
+  const lang = config?.language === 'ja' ? 'ja' : 'zh';
   const L = LABELS[lang];
-  const activeToy = runtime?.activeToy || 'none';
   const perPetState = runtime?.petsState?.[petId];
   const sleeping = typeof perPetState?.sleeping === 'boolean'
     ? perPetState.sleeping
     : Boolean(runtime?.sleeping);
   const resolvedQuietState = quietState || state?.quietState || runtime?.quietState || null;
+  const presenceMode = resolvedQuietState?.active
+    ? 'quiet'
+    : (resolvedQuietState?.presenceMode || config?.quiet?.presenceMode || 'active');
+
   const quickChatHotkey = resolveHotkeyDisplay(config, 'quickChat', 'CommandOrControl+Shift+C');
   const quietHotkey = resolveHotkeyDisplay(config, 'toggleQuiet', 'CommandOrControl+Shift+Q');
   const visibleHotkey = resolveHotkeyDisplay(config, 'toggleVisible', 'CommandOrControl+Shift+K');
   const clickThroughHotkey = resolveHotkeyDisplay(config, 'toggleClickThrough', 'CommandOrControl+Shift+P');
 
-  // Build categorized action submenu matching dsh-pet (categories + events showcase + basic)
+  // Categorized action submenu with localized category labels (pure companion actions only)
   const actionSubmenu = [];
   const categories = activeSkin?.pools?.categories || [];
   if (categories.length > 0) {
     for (const cat of categories) {
+      const validActions = (cat.actions || []).filter(
+        (actId) => !activeSkin?.actions || Boolean(activeSkin.actions[actId])
+      );
+      if (validActions.length === 0) continue;
       actionSubmenu.push({
-        label: cat.id,
-        submenu: (cat.actions || []).map((actId) => ({
+        label: resolveCategoryLabel(cat, lang),
+        submenu: validActions.map((actId) => ({
           label: ACTION_LABELS[actId]?.[lang] || actId,
-          click: () => handlers.triggerAction(actId, petId)
+          click: () => handlers?.triggerAction?.(actId, petId)
         }))
       });
     }
-    actionSubmenu.push({ type: 'separator' });
+    if (actionSubmenu.length > 0) {
+      actionSubmenu.push({ type: 'separator' });
+    }
   }
-  const eventGroups = [];
-  const ev = activeSkin?.pools?.events || {};
-  const uniqueEvents = (arr) => [...new Set((arr || []).filter(Boolean))];
-  if (uniqueEvents(ev.workStatus).length > 0) {
-    eventGroups.push({
-      label: lang === 'ja' ? 'お仕事ステータス' : '工作状态演示',
-      submenu: uniqueEvents(ev.workStatus).map((actId) => ({
-        label: ACTION_LABELS[actId]?.[lang] || actId,
-        click: () => handlers.triggerAction(actId, petId)
-      }))
-    });
-  }
-  if (uniqueEvents(ev.balance).length > 0) {
-    eventGroups.push({
-      label: lang === 'ja' ? '残高リアクション' : '余额演出',
-      submenu: uniqueEvents(ev.balance).map((actId) => ({
-        label: ACTION_LABELS[actId]?.[lang] || actId,
-        click: () => handlers.triggerAction(actId, petId)
-      }))
-    });
-  }
-  if (uniqueEvents(ev.whisper).length > 0) {
-    eventGroups.push({
-      label: lang === 'ja' ? 'ひとりごと' : '碎碎念演出',
-      submenu: uniqueEvents(ev.whisper).map((actId) => ({
-        label: ACTION_LABELS[actId]?.[lang] || actId,
-        click: () => handlers.triggerAction(actId, petId)
-      }))
-    });
-  }
-  if (eventGroups.length > 0) {
+
+  const whisperEvents = [...new Set((activeSkin?.pools?.events?.whisper || []).filter(
+    (actId) => actId && (!activeSkin?.actions || Boolean(activeSkin.actions[actId]))
+  ))];
+  if (whisperEvents.length > 0) {
     actionSubmenu.push({
-      label: lang === 'ja' ? 'イベント演出' : '事件演出',
-      submenu: eventGroups
+      label: lang === 'ja' ? 'ひとりごと演出' : '碎碎念演出',
+      submenu: whisperEvents.map((actId) => ({
+        label: ACTION_LABELS[actId]?.[lang] || actId,
+        click: () => handlers?.triggerAction?.(actId, petId)
+      }))
     });
     actionSubmenu.push({ type: 'separator' });
   }
+
   const basicIds = ['walk', 'edge_peek', 'idle', 'bounce_dizzy'].filter(
     (id) => !activeSkin?.actions || Boolean(activeSkin.actions[id])
   );
   for (const actId of basicIds) {
     actionSubmenu.push({
       label: ACTION_LABELS[actId]?.[lang] || actId,
-      click: () => handlers.triggerAction(actId, petId)
+      click: () => handlers?.triggerAction?.(actId, petId)
     });
   }
 
-  const petCfg = (config.pets || []).find(p => p.id === petId) || config.pets?.[0];
-  const currentSkinId = petCfg?.skin || config.skin;
-
-  const skinItems = (skins || []).map((s) => ({
-    label: s.name?.[lang] || s.id,
-    type: 'radio',
-    checked: currentSkinId === s.id,
-    click: () => handlers.selectSkin(s.id, petId)
-  }));
+  const petCfg = (config?.pets || []).find((p) => p.id === petId) || config?.pets?.[0];
+  const currentSize = petCfg?.size || Math.round(220 * (Number(config?.scale) || 1));
 
   const scaleItems = SCALE_PRESETS.map((preset) => ({
     label: preset.label[lang],
     type: 'radio',
-    checked: Math.abs((petCfg?.size || 220) / 220 - preset.value) < 0.08,
-    click: () => handlers.setScale(preset.value, petId)
+    checked: Math.abs(currentSize / 220 - preset.value) < 0.08,
+    click: () => handlers?.setScale?.(preset.value, petId)
   }));
 
   const quietSubmenu = [];
@@ -255,6 +271,21 @@ export function buildPetMenuTemplate({
     );
   }
   quietSubmenu.push(
+    {
+      id: 'presence-active',
+      label: L.presenceActive,
+      type: 'radio',
+      checked: presenceMode === 'active',
+      click: () => dispatchPresenceMode(handlers, 'active')
+    },
+    {
+      id: 'presence-focus',
+      label: L.presenceFocus,
+      type: 'radio',
+      checked: presenceMode === 'focus',
+      click: () => dispatchPresenceMode(handlers, 'focus')
+    },
+    { type: 'separator' },
     {
       id: 'quiet-15m',
       action: 'quiet-15m',
@@ -286,52 +317,88 @@ export function buildPetMenuTemplate({
     }
   );
 
-  return [
-    {
-      label: L.chat(quickChatHotkey),
-      click: () => (fromContextMenu && handlers.openQuickChat ? handlers.openQuickChat(petId) : handlers.openChat(petId))
-    },
-    { label: L.whisper, click: () => handlers.triggerWhisper(petId) },
-    { label: L.todo, click: () => handlers.toggleTodo(petId) },
-    { label: L.weather, click: () => handlers.queryWeather(petId) },
-    { label: L.balance, click: () => handlers.queryBalance(petId) },
-    { type: 'separator' },
-    { label: L.sleep(sleeping), click: () => handlers.toggleSleep(petId) },
-    { id: 'quiet-menu', label: L.quietMenu(resolvedQuietState, quietHotkey), submenu: quietSubmenu },
-    {
-      label: L.toys,
-      submenu: [
-        { label: L.toyCoin, type: 'radio', checked: activeToy === 'coin', click: () => handlers.setToy(activeToy === 'coin' ? 'none' : 'coin') },
-        { label: L.toyGlowstick, type: 'radio', checked: activeToy === 'glowstick', click: () => handlers.setToy(activeToy === 'glowstick' ? 'none' : 'glowstick') },
-        { type: 'separator' },
-        { label: L.toyNone, enabled: activeToy !== 'none', click: () => handlers.setToy('none') }
-      ]
-    },
-    { label: L.actions, submenu: actionSubmenu },
-    { type: 'separator' },
-    { label: L.skins, submenu: skinItems.length > 0 ? skinItems : [{ label: 'casual', enabled: false }] },
+  const appearanceSubmenu = [
     { label: L.size, submenu: scaleItems },
     {
       label: L.language,
       submenu: [
-        { label: '简体中文', type: 'radio', checked: lang === 'zh', click: () => handlers.setLanguage('zh') },
-        { label: '日本語', type: 'radio', checked: lang === 'ja', click: () => handlers.setLanguage('ja') }
+        { label: '简体中文', type: 'radio', checked: lang === 'zh', click: () => handlers?.setLanguage?.('zh') },
+        { label: '日本語', type: 'radio', checked: lang === 'ja', click: () => handlers?.setLanguage?.('ja') }
       ]
     },
     { type: 'separator' },
-    { label: L.settings, click: () => handlers.openSettings() },
-    { label: L.autoStart, type: 'checkbox', checked: Boolean(config.autoStart), click: () => handlers.toggleConfig('autoStart') },
-    { label: L.alwaysOnTop, type: 'checkbox', checked: Boolean(config.alwaysOnTop), click: () => handlers.toggleConfig('alwaysOnTop') },
+    { label: L.alwaysOnTop, type: 'checkbox', checked: Boolean(config?.alwaysOnTop), click: () => handlers?.toggleConfig?.('alwaysOnTop') },
+    { label: L.autoStart, type: 'checkbox', checked: Boolean(config?.autoStart), click: () => handlers?.toggleConfig?.('autoStart') },
+    { label: L.resetPos, click: () => handlers?.resetPosition?.(petId) }
+  ];
+
+  const openQuickHandler = () => (
+    typeof handlers?.openQuickChat === 'function'
+      ? handlers.openQuickChat(petId)
+      : handlers?.openChat?.(petId)
+  );
+  const openFullHandler = () => handlers?.openChat?.(petId);
+
+  return [
+    {
+      id: 'quick-chat',
+      label: L.quickChat(quickChatHotkey),
+      click: openQuickHandler
+    },
+    {
+      id: 'full-chat',
+      label: L.fullChat,
+      click: openFullHandler
+    },
+    {
+      id: 'whisper',
+      label: L.whisper,
+      click: () => handlers?.triggerWhisper?.(petId)
+    },
+    {
+      id: 'actions-menu',
+      label: L.actions,
+      submenu: actionSubmenu
+    },
+    { type: 'separator' },
+    {
+      id: 'sleep-toggle',
+      label: L.sleep(sleeping),
+      click: () => handlers?.toggleSleep?.(petId)
+    },
+    {
+      id: 'quiet-menu',
+      label: L.quietMenu(resolvedQuietState, presenceMode, quietHotkey),
+      submenu: quietSubmenu
+    },
+    { type: 'separator' },
+    {
+      id: 'appearance-menu',
+      label: L.appearanceMenu,
+      submenu: appearanceSubmenu
+    },
     {
       id: 'click-through',
-      label: L.clickThrough(Boolean(config.clickThrough), clickThroughHotkey),
+      label: L.clickThrough(Boolean(config?.clickThrough), clickThroughHotkey),
       type: 'checkbox',
-      checked: Boolean(config.clickThrough),
-      click: () => handlers.toggleConfig('clickThrough')
+      checked: Boolean(config?.clickThrough),
+      click: () => handlers?.toggleConfig?.('clickThrough')
     },
-    { label: L.showHide(visible, visibleHotkey), click: () => handlers.toggleVisibility() },
-    { label: L.resetPos, click: () => handlers.resetPosition(petId) },
+    {
+      id: 'show-hide',
+      label: L.showHide(visible, visibleHotkey),
+      click: () => handlers?.toggleVisibility?.()
+    },
+    {
+      id: 'settings',
+      label: L.settings,
+      click: () => handlers?.openSettings?.()
+    },
     { type: 'separator' },
-    { label: L.quit, click: () => handlers.quit() }
+    {
+      id: 'quit',
+      label: L.quit,
+      click: () => handlers?.quit?.()
+    }
   ];
 }

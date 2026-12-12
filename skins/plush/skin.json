@@ -11,6 +11,71 @@
   },
   "assetsDir": "assets",
   "groundLineRatio": 0.92,
+  "pools": {
+    "idle": ["idle"],
+    "turn": ["edge_peek"],
+    "drag": ["dangle"],
+    "clicks": ["happy_pat", "idle_wave", "idol_cheer", "pout"],
+    "impacts": ["bounce_dizzy"],
+    "moves": {
+      "default": { "minDist": 85, "maxDist": 240, "margin": 20, "leadSec": 0.2, "tailSec": 0.2 },
+      "actions": [
+        { "name": "walk" }
+      ]
+    },
+    "categories": [
+      {
+        "id": "偶像营业",
+        "weight": 34,
+        "actions": ["idol_cheer", "idle_wave"]
+      },
+      {
+        "id": "存折与攒钱",
+        "weight": 26,
+        "actions": ["coin_sparkle", "work_focus"]
+      },
+      {
+        "id": "小动作",
+        "weight": 40,
+        "actions": ["happy_pat", "edge_peek", "pout"]
+      }
+    ],
+    "events": {
+      "balance": [
+        "coin_sparkle",
+        "idol_cheer",
+        "idle",
+        "work_focus",
+        "pout",
+        "bounce_dizzy"
+      ],
+      "whisper": ["idle_wave", "happy_pat", "edge_peek"],
+      "workStatus": [
+        "work_focus",
+        "work_focus",
+        "idle_wave",
+        "edge_peek",
+        "idol_cheer",
+        "pout"
+      ]
+    },
+    "sleep": [
+      {
+        "start": ["sleep_start"],
+        "loop": ["sleep_loop"],
+        "end": ["sleep_wake"]
+      }
+    ]
+  },
+  "memes": {
+    "idol_cheer": "绒毛ことね比耶眨眼营业，适合开心、完成任务、夸奖或可爱开场",
+    "coin_sparkle": "绒毛ことね两眼放金光扑向钱钱，适合提到赚钱、发工资或超兴奋",
+    "happy_pat": "绒毛ことね眯眼举手超开心，适合被夸奖、感谢、摸头或心情很好",
+    "pout": "绒毛ことね叉腰鼓腮帮子小生气，适合吐槽、撒娇抱怨或被捉弄",
+    "bounce_dizzy": "绒毛ことね圈圈眼晕乎乎坐倒，适合累瘫、头晕或忙晕了",
+    "sleep_loop": "绒毛ことね抱膝安睡打盹，适合困了、晚安、休息或长时间待机",
+    "work_focus": "绒毛ことね握拳元气加油，适合鼓励制作人、开始排练或认真努力"
+  },
   "actions": {
     "idle": { "image": "idle.png", "loop": true, "breathAmp": 0.025 },
     "idle_blink": { "image": "idle_blink.png", "loop": false, "durationMs": 160, "breathAmp": 0.025 },

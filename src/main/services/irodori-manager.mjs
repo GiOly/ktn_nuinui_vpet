@@ -4,16 +4,17 @@
  * Responsibilities:
  *   - Auto-detect sibling `../Gakumas/Irodori-TTS/.venv/Scripts/python.exe` and
  *     `../Gakumas/tools/irodori_tts/server_fastapi.py` (overridable by env vars or user config).
- *   - Non-blocking background startup with re-entrancy deduplication (`ensureStarted`).
+ *   - Validate launch target paths before spawning (reject shell binaries / non-script files / non-loopback URLs).
+ *   - Non-blocking background startup with re-entrancy deduplication (`ensureStarted`) and `stopGeneration` race guard.
  *   - Probe `GET {irodoriUrl}/health` first: if already online (`status === 'ok'`), mark
  *     `external-running` and NEVER spawn a duplicate instance (protects ~2.3 GB VRAM).
- *   - Capture the latest 40 lines of stdout/stderr for diagnostics.
- *   - Gracefully stop & clean up the child process tree on quit ONLY when `managedByApp === true`
+ *   - Capture the latest 40 lines of stdout/stderr safely (bounded `\r` progress bar handling).
+ *   - Gracefully terminate the entire child process tree on quit or parent death ONLY when `managedByApp === true`
  *     (never kill an externally started server).
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
 export const DEFAULT_IRODORI_URL = 'http://127.0.0.1:5000';
@@ -21,9 +22,27 @@ const DEFAULT_PROBE_TIMEOUT_MS = 1500;
 const DEFAULT_POLL_INTERVAL_MS = 1500;
 const DEFAULT_STARTUP_TIMEOUT_MS = 90_000;
 const MAX_RECENT_LOG_LINES = 40;
+const MAX_LINE_BUFFER_CHARS = 8192;
+const MAX_LOG_LINE_CHARS = 512;
+
+const ALLOWED_RUNTIME_BASENAME = /^(?:python(?:\d+(?:\.\d+)*)?w?|py|node)(?:\.exe)?$/i;
+const ALLOWED_SCRIPT_EXT = /\.(?:py|mjs|js|cjs)$/i;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 const PYTHON_PARENT_GUARD_BOOTSTRAP = [
-  'import ctypes, os, runpy, sys, threading',
+  'import ctypes, os, runpy, subprocess, sys, threading',
+  'def _ktn_terminate_tree():',
+  '    try:',
+  '        subprocess.run(',
+  '            ["taskkill", "/PID", str(os.getpid()), "/T", "/F"],',
+  '            stdout=subprocess.DEVNULL,',
+  '            stderr=subprocess.DEVNULL,',
+  '            creationflags=0x08000000,',
+  '            timeout=3,',
+  '        )',
+  '    except Exception:',
+  '        pass',
+  '    os._exit(0)',
   'def _ktn_watch_parent():',
   '    try:',
   '        pid = int(os.environ.get("IRODORI_PARENT_PID", "0"))',
@@ -37,13 +56,13 @@ const PYTHON_PARENT_GUARD_BOOTSTRAP = [
   '        k32.CloseHandle.argtypes = [ctypes.c_void_p]',
   '        h = k32.OpenProcess(0x00100000, False, pid)',
   '        if not h:',
-  '            os._exit(0)',
+  '            _ktn_terminate_tree()',
   '        try:',
   '            res = k32.WaitForSingleObject(h, 0xFFFFFFFF)',
   '        finally:',
   '            k32.CloseHandle(h)',
   '        if res == 0:',
-  '            os._exit(0)',
+  '            _ktn_terminate_tree()',
   '    except Exception:',
   '        pass',
   'threading.Thread(target=_ktn_watch_parent, name="irodori-parent-guard", daemon=True).start()',
@@ -68,9 +87,62 @@ function normalizeBaseUrl(rawUrl) {
 
 function parseHostPort(url) {
   const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported protocol: ${parsed.protocol}`);
+  }
   const host = parsed.hostname || '127.0.0.1';
   const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
   return { host, port };
+}
+
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.has(String(host || '').trim().toLowerCase());
+}
+
+export function validateIrodoriLaunchPaths({ pythonPath, serverScript } = {}) {
+  const py = String(pythonPath || '').trim();
+  const sc = String(serverScript || '').trim();
+
+  if (!py || /[\0\r\n]/.test(py) || !existsSync(py)) {
+    return { ok: false, reason: 'missing-python', message: `未找到本地 Python 环境：${py}` };
+  }
+  if (!sc || /[\0\r\n]/.test(sc) || !existsSync(sc)) {
+    return { ok: false, reason: 'missing-script', message: `未找到 Irodori 服务端脚本：${sc}` };
+  }
+
+  let pyStat;
+  let scStat;
+  try {
+    pyStat = statSync(py);
+    scStat = statSync(sc);
+  } catch (err) {
+    return { ok: false, reason: 'stat-error', message: `无法访问 Irodori 启动文件：${err?.message || err}` };
+  }
+
+  if (!pyStat.isFile()) {
+    return { ok: false, reason: 'invalid-python', message: `Python 路径不是有效可执行文件：${py}` };
+  }
+  if (!scStat.isFile()) {
+    return { ok: false, reason: 'invalid-script', message: `Irodori 服务端脚本路径不是有效文件：${sc}` };
+  }
+
+  const exeName = basename(py);
+  if (!ALLOWED_RUNTIME_BASENAME.test(exeName)) {
+    return {
+      ok: false,
+      reason: 'unsafe-executable',
+      message: `拒绝启动不受支持的解释器可执行文件：${exeName}`
+    };
+  }
+  if (!ALLOWED_SCRIPT_EXT.test(sc)) {
+    return {
+      ok: false,
+      reason: 'unsafe-script',
+      message: `拒绝启动不受支持的服务端脚本类型：${basename(sc)}`
+    };
+  }
+
+  return { ok: true, pythonPath: py, serverScript: sc };
 }
 
 function isPidAlive(pid) {
@@ -168,6 +240,7 @@ export function createIrodoriManager({
   let startPromise = null;
   let stopPromise = null;
   let stopping = false;
+  let stopGeneration = 0;
   let startupAbort = null;
   let readyNotified = false;
 
@@ -187,9 +260,17 @@ export function createIrodoriManager({
   };
 
   function appendLogLine(streamName, line) {
-    const cleaned = String(line || '').replace(/\r$/, '').trimEnd();
+    let text = String(line || '');
+    if (text.includes('\r')) {
+      const segs = text.split('\r').filter((s) => s.length > 0);
+      text = segs.length > 0 ? segs[segs.length - 1] : '';
+    }
+    const cleaned = text.trimEnd();
     if (!cleaned) return;
-    const entry = streamName === 'stderr' ? `[stderr] ${cleaned}` : cleaned;
+    const clipped = cleaned.length > MAX_LOG_LINE_CHARS
+      ? `${cleaned.slice(0, MAX_LOG_LINE_CHARS)}…`
+      : cleaned;
+    const entry = streamName === 'stderr' ? `[stderr] ${clipped}` : clipped;
     recentLogs.push(entry);
     if (recentLogs.length > MAX_RECENT_LOG_LINES) {
       recentLogs.splice(0, recentLogs.length - MAX_RECENT_LOG_LINES);
@@ -199,8 +280,17 @@ export function createIrodoriManager({
   function consumeStreamChunk(streamName, chunk) {
     const text = String(chunk || '');
     const combined = lineBuffers[streamName] + text;
-    const parts = combined.split('\n');
-    lineBuffers[streamName] = parts.pop() ?? '';
+    const parts = combined.split(/\r?\n/);
+    let tail = parts.pop() ?? '';
+    if (tail.includes('\r')) {
+      // Collapse CR-only progress bars (e.g. tqdm) so lineBuffers never grows unboundedly
+      const lastCr = tail.lastIndexOf('\r');
+      tail = tail.slice(lastCr + 1);
+    }
+    if (tail.length > MAX_LINE_BUFFER_CHARS) {
+      tail = tail.slice(-MAX_LINE_BUFFER_CHARS);
+    }
+    lineBuffers[streamName] = tail;
     for (const line of parts) {
       appendLogLine(streamName, line);
     }
@@ -229,11 +319,18 @@ export function createIrodoriManager({
     };
   }
 
-  async function probeHealth(url, timeoutMs = probeTimeoutMs) {
+  async function probeHealth(url, timeoutMs = probeTimeoutMs, externalSignal = null) {
+    if (externalSignal?.aborted) {
+      return { ok: false, aborted: true };
+    }
     try {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      const signal = externalSignal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([timeoutSignal, externalSignal])
+        : timeoutSignal;
       const res = await fetch(`${url}/health`, {
         method: 'GET',
-        signal: AbortSignal.timeout(timeoutMs)
+        signal
       });
       if (!res.ok) {
         return { ok: false, statusCode: res.status };
@@ -249,7 +346,7 @@ export function createIrodoriManager({
       }
       return { ok: false, data };
     } catch (err) {
-      return { ok: false, error: err };
+      return { ok: false, error: err, aborted: Boolean(externalSignal?.aborted) };
     }
   }
 
@@ -312,22 +409,22 @@ export function createIrodoriManager({
     }
   }
 
-  async function pollUntilReady(targetUrl, proc, abortController, getEarlyFailure) {
+  async function pollUntilReady(targetUrl, proc, abortController, getEarlyFailure, runGen) {
     const deadline = Date.now() + startupTimeoutMs;
     const initialDelay = Math.min(200, pollIntervalMs);
 
     await sleepAbortable(initialDelay, abortController.signal);
 
     while (Date.now() <= deadline) {
-      if (stopping || abortController.signal.aborted || getEarlyFailure()) {
+      if (stopping || stopGeneration !== runGen || abortController.signal.aborted || getEarlyFailure()) {
         return false;
       }
       if (proc && (proc.exitCode !== null || proc.signalCode !== null)) {
         return false;
       }
 
-      const probe = await probeHealth(targetUrl, probeTimeoutMs);
-      if (stopping || abortController.signal.aborted || getEarlyFailure()) {
+      const probe = await probeHealth(targetUrl, probeTimeoutMs, abortController.signal);
+      if (stopping || stopGeneration !== runGen || abortController.signal.aborted || getEarlyFailure()) {
         return false;
       }
       if (probe.ok) {
@@ -362,6 +459,11 @@ export function createIrodoriManager({
         await stopPromise;
       }
 
+      const runGen = stopGeneration;
+      const runAbort = new AbortController();
+      startupAbort = runAbort;
+      const isCancelled = () => stopping || stopGeneration !== runGen || runAbort.signal.aborted;
+
       const targetUrl = normalizeBaseUrl(voiceCfg?.irodoriUrl);
       const paths = resolvePaths(voiceCfg);
       status.url = targetUrl;
@@ -369,7 +471,15 @@ export function createIrodoriManager({
       status.serverScript = paths.serverScript;
 
       // 1. Always probe /health first so we NEVER spawn a duplicate instance on an active server
-      const initialProbe = await probeHealth(targetUrl, probeTimeoutMs);
+      const initialProbe = await probeHealth(targetUrl, probeTimeoutMs, runAbort.signal);
+      if (isCancelled()) {
+        if (status.state !== 'external-running' && !child) {
+          status.state = 'stopped';
+          status.managedByApp = false;
+          status.pid = null;
+        }
+        return getStatus();
+      }
       if (initialProbe.ok) {
         if (isManagedChildAlive() && spawnedUrl === targetUrl) {
           status.state = 'running';
@@ -394,10 +504,8 @@ export function createIrodoriManager({
       if (isManagedChildAlive() && spawnedUrl === targetUrl) {
         status.state = 'starting';
         status.lastError = null;
-        const abortController = new AbortController();
-        startupAbort = abortController;
-        const ready = await pollUntilReady(targetUrl, child, abortController, () => !isManagedChildAlive());
-        if (!ready && !stopping && status.state === 'starting') {
+        const ready = await pollUntilReady(targetUrl, child, runAbort, () => !isManagedChildAlive(), runGen);
+        if (!ready && !isCancelled() && status.state === 'starting') {
           status.state = 'error';
           status.lastError = `等待 Irodori-TTS 服务就绪超时 (${Math.round(startupTimeoutMs / 1000)}s)`;
         }
@@ -417,21 +525,30 @@ export function createIrodoriManager({
         return getStatus();
       }
 
-      if (!paths.pythonExists) {
+      if (!isLoopbackHost(host)) {
         status.state = 'error';
         status.managedByApp = false;
         status.pid = null;
-        status.lastError = `未找到本地 Python 环境：${paths.pythonPath}`;
+        status.lastError = `拒绝在非本机回环地址启动本地 Irodori 服务：${host}`;
         logger?.warn?.('[irodori-manager]', status.lastError);
         return getStatus();
       }
 
-      if (!paths.serverScriptExists) {
+      const pathCheck = validateIrodoriLaunchPaths(paths);
+      if (!pathCheck.ok) {
         status.state = 'error';
         status.managedByApp = false;
         status.pid = null;
-        status.lastError = `未找到 Irodori 服务端脚本：${paths.serverScript}`;
+        status.lastError = pathCheck.message;
         logger?.warn?.('[irodori-manager]', status.lastError);
+        return getStatus();
+      }
+
+      // Final race guard right before spawning child process
+      if (isCancelled()) {
+        status.state = 'stopped';
+        status.managedByApp = false;
+        status.pid = null;
         return getStatus();
       }
 
@@ -449,17 +566,23 @@ export function createIrodoriManager({
       status.managedByApp = true;
       status.pid = null;
 
-      const abortController = new AbortController();
-      startupAbort = abortController;
-
       let earlyFailure = false;
       const cwd = dirname(paths.serverScript);
+      const preloadModel = String(voiceCfg?.irodoriModel || 'fktn').trim() || 'fktn';
+      const rawDefaultSteps = Number(voiceCfg?.irodoriSteps);
+      const defaultSteps = Number.isFinite(rawDefaultSteps)
+        ? Math.max(4, Math.min(100, Math.round(rawDefaultSteps)))
+        : 16;
       const env = {
         ...process.env,
         IRODORI_HOST: host,
         IRODORI_PORT: String(port),
         IRODORI_PARENT_PID: String(process.pid),
         IRODORI_TARGET_SCRIPT: paths.serverScript,
+        IRODORI_DISABLE_WATERMARK: process.env.IRODORI_DISABLE_WATERMARK ?? '1',
+        IRODORI_MERGE_LORA: process.env.IRODORI_MERGE_LORA ?? '1',
+        IRODORI_PRELOAD_MODEL: process.env.IRODORI_PRELOAD_MODEL ?? preloadModel,
+        IRODORI_NUM_STEPS: process.env.IRODORI_NUM_STEPS ?? String(defaultSteps),
         PYTHONUTF8: '1',
         PYTHONUNBUFFERED: '1'
       };
@@ -504,12 +627,12 @@ export function createIrodoriManager({
           status.pid = null;
           status.managedByApp = false;
         }
-        if (!stopping) {
+        if (!stopping && stopGeneration === runGen) {
           status.state = 'error';
           status.lastError = `启动 Irodori-TTS 进程出错：${err?.message || err}`;
           logger?.warn?.('[irodori-manager]', status.lastError);
         }
-        abortController.abort();
+        runAbort.abort();
       });
 
       proc.once('exit', (code, signal) => {
@@ -521,18 +644,18 @@ export function createIrodoriManager({
           status.pid = null;
           status.managedByApp = false;
         }
-        if (!stopping) {
+        if (!stopping && stopGeneration === runGen) {
           const tail = recentLogs.length > 0 ? ` — ${recentLogs[recentLogs.length - 1]}` : '';
           status.state = 'error';
           status.lastError = `Irodori-TTS 进程意外退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'})${tail}`;
           logger?.warn?.('[irodori-manager]', status.lastError);
         }
-        abortController.abort();
+        runAbort.abort();
       });
 
-      const ready = await pollUntilReady(targetUrl, proc, abortController, () => earlyFailure);
+      const ready = await pollUntilReady(targetUrl, proc, runAbort, () => earlyFailure, runGen);
       if (!ready) {
-        if (stopping) {
+        if (isCancelled()) {
           status.state = 'stopped';
         } else if (!earlyFailure && status.state === 'starting') {
           status.state = 'error';
@@ -550,17 +673,26 @@ export function createIrodoriManager({
   }
 
   function stop() {
+    // Always bump stopGeneration & abort in-flight probes immediately to cancel pending spawn races
+    stopGeneration += 1;
+    startupAbort?.abort();
+
     if (stopPromise) {
       return stopPromise;
     }
 
     stopPromise = (async () => {
+      // If ensureStarted() was mid-probe (before spawning), let it observe stopGeneration & bail cleanly
+      if (!child && startPromise) {
+        await Promise.race([startPromise.catch(() => {}), sleepAbortable(1000)]);
+      }
+
       // Never kill an externally started service
       if (!status.managedByApp || !child) {
-        startupAbort?.abort();
         if (status.state !== 'external-running' && !child) {
           status.pid = null;
           status.managedByApp = false;
+          if (status.state === 'starting') status.state = 'stopped';
         }
         return getStatus();
       }
@@ -585,31 +717,28 @@ export function createIrodoriManager({
         proc.once('close', done);
       });
 
-      // Step 1: graceful kill attempt
-      try {
-        proc.kill();
-      } catch {
-        // Ignore if already dead
-      }
-
-      await Promise.race([exitWait, sleepAbortable(1000)]);
-
-      // Step 2: if still alive, force-kill entire process tree (Windows taskkill /PID /T /F)
-      const stillAlive =
-        (proc.exitCode === null && proc.signalCode === null) ||
-        (Number.isInteger(targetPid) && isPidAlive(targetPid));
-
-      if (stillAlive && Number.isInteger(targetPid)) {
-        if (process.platform === 'win32') {
-          await runTaskkillTree(targetPid);
-        } else {
-          try {
-            proc.kill('SIGKILL');
-          } catch {
-            // Ignore
-          }
-        }
+      if (process.platform === 'win32' && Number.isInteger(targetPid)) {
+        // On Windows, run taskkill /PID /T /F first so the entire process tree (incl. uvicorn/torch workers) dies cleanly
+        await runTaskkillTree(targetPid);
         await Promise.race([exitWait, sleepAbortable(2000)]);
+        if (proc.exitCode === null && proc.signalCode === null) {
+          try { proc.kill(); } catch { /* ignore */ }
+          await Promise.race([exitWait, sleepAbortable(500)]);
+        }
+      } else {
+        try {
+          proc.kill('SIGTERM');
+        } catch {
+          // Ignore if already dead
+        }
+        await Promise.race([exitWait, sleepAbortable(1000)]);
+        const stillAlive =
+          (proc.exitCode === null && proc.signalCode === null) ||
+          (Number.isInteger(targetPid) && isPidAlive(targetPid));
+        if (stillAlive) {
+          try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+          await Promise.race([exitWait, sleepAbortable(2000)]);
+        }
       }
 
       if (child === proc) {

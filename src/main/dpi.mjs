@@ -6,11 +6,61 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 export const DPI_PROBE_MARK = 'ktn-primary-scale:';
+const PROBE_DIR_PREFIX = 'ktn-dpi-probe-';
+const STALE_PROBE_MAX_AGE_MS = 5 * 60_000;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/**
+ * Removes orphaned `%TEMP%/ktn-dpi-probe-*` temporary Electron profiles left by
+ * crashed or forcefully killed probe subprocesses.
+ */
+export function cleanupStaleProbeDirs(baseTmpDir = tmpdir(), maxAgeMs = STALE_PROBE_MAX_AGE_MS) {
+  let cleaned = 0;
+  try {
+    const entries = readdirSync(baseTmpDir, { withFileTypes: true });
+    const now = Date.now();
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(PROBE_DIR_PREFIX)) continue;
+      const m = /^ktn-dpi-probe-(\d+)-/.exec(entry.name);
+      const ownerPid = m ? Number(m[1]) : 0;
+      if (ownerPid === process.pid) continue;
+      const fullPath = join(baseTmpDir, entry.name);
+      let isStale = ownerPid > 0 && !isPidAlive(ownerPid);
+      if (!isStale) {
+        try {
+          const st = statSync(fullPath);
+          if (now - st.mtimeMs >= maxAgeMs) isStale = true;
+        } catch {
+          continue;
+        }
+      }
+      if (!isStale) continue;
+      try {
+        rmSync(fullPath, { recursive: true, force: true });
+        cleaned += 1;
+      } catch {
+        // Best-effort cleanup; ignore locked directories.
+      }
+    }
+  } catch {
+    // Ignore tmpdir enumeration failures.
+  }
+  return cleaned;
+}
 
 export function shouldLinearize({ platform = process.platform, dpiProbe = false, forceDsf = process.env.KTN_FORCE_DSF } = {}) {
   if (dpiProbe) return false;
@@ -39,6 +89,10 @@ export function initDpiLinearization({ app, mainPath }) {
   const dpiProbe = process.env.KTN_DPI_PROBE === '1' || process.argv.includes('--ktn-dpi-probe');
   const forceDsf = process.env.KTN_FORCE_DSF;
 
+  if (!dpiProbe) {
+    cleanupStaleProbeDirs();
+  }
+
   function cacheFile() {
     return join(app.getPath('userData'), 'primary-scale.json');
   }
@@ -64,15 +118,20 @@ export function initDpiLinearization({ app, mainPath }) {
   }
 
   function makeProbeUserDataDir() {
-    return join(tmpdir(), `ktn-dpi-probe-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+    return join(tmpdir(), `${PROBE_DIR_PREFIX}${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
   }
 
-  function cleanupProbeDir(dir) {
+  function cleanupProbeDir(dir, { allowDeferredRetry = false } = {}) {
     if (!dir) return;
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch {
-      // Best-effort cleanup of isolated probe profile directory.
+      if (allowDeferredRetry) {
+        const t = setTimeout(() => {
+          try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+        }, 1500);
+        t.unref?.();
+      }
     }
   }
 
@@ -105,7 +164,7 @@ export function initDpiLinearization({ app, mainPath }) {
     } catch (e) {
       out = e && e.stdout ? String(e.stdout) : '';
     } finally {
-      cleanupProbeDir(userDataDir);
+      cleanupProbeDir(userDataDir, { allowDeferredRetry: true });
     }
     const v = parseProbeOutput(out);
     if (v > 0) writeCachedScale(v);
@@ -117,22 +176,23 @@ export function initDpiLinearization({ app, mainPath }) {
       const userDataDir = makeProbeUserDataDir();
       try {
         execFile(process.execPath, [...probeArgs(userDataDir), ...probeEntryArgs(), '--ktn-dpi-probe'], probeOpts(), (_err, stdout) => {
-          cleanupProbeDir(userDataDir);
+          cleanupProbeDir(userDataDir, { allowDeferredRetry: true });
           const v = parseProbeOutput(stdout);
           if (v > 0) writeCachedScale(v);
           resolve(v);
         });
       } catch {
-        cleanupProbeDir(userDataDir);
+        cleanupProbeDir(userDataDir, { allowDeferredRetry: true });
         resolve(0);
       }
     });
   }
 
+  const linearizeIntended = shouldLinearize({ platform: process.platform, dpiProbe, forceDsf });
   let primaryScale = 0;
   let forcedScale = 0;
 
-  if (shouldLinearize({ platform: process.platform, dpiProbe, forceDsf })) {
+  if (linearizeIntended) {
     try {
       primaryScale = readCachedScale() || probeSync();
       const forced = resolveForcedScale({ forceDsf, primaryScale });
@@ -148,6 +208,8 @@ export function initDpiLinearization({ app, mainPath }) {
 
   return {
     dpiProbe,
+    get linearizeIntended() { return linearizeIntended; },
+    get needsProbeRetry() { return linearizeIntended && (forcedScale <= 0 || primaryScale <= 0); },
     get primaryScale() { return primaryScale; },
     get forcedScale() { return forcedScale; },
     setPrimaryScale(v) {

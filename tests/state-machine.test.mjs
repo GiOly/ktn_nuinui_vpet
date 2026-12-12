@@ -29,7 +29,7 @@ test('single tap triggers pat, 4 rapid taps trigger pout', () => {
   assert.equal(sm.resolve().action, 'idle');
 });
 
-test('3-stage sleep transitions start -> loop -> wake via single tap and stays asleep when gently dragged', () => {
+test('3-stage sleep transitions start -> loop -> gentle stir on single tap -> wake via double tap and stays asleep when gently dragged', () => {
   let now = 1000;
   const sm = createStateMachine({ clock: () => now, random: () => 0.9 });
 
@@ -47,7 +47,14 @@ test('3-stage sleep transitions start -> loop -> wake via single tap and stays a
   sm.onDragEnd({ thrown: false });
   assert.equal(sm.getFlags().sleeping, true);
 
-  // Single tap wakes via sleep_wake -> idle
+  // Single tap on deep sleep gently stirs without waking
+  const stir = sm.onTap();
+  assert.equal(stir.kind, 'sleep_stir');
+  assert.equal(stir.sleeping, true);
+  assert.equal(sm.resolve().action, 'sleep_loop');
+
+  // Double tap within 650ms wakes via sleep_wake -> idle
+  now += 240;
   const wake = sm.onTap();
   assert.equal(wake.kind, 'sleep_wake');
   assert.equal(sm.resolve().action, 'sleep_wake');
@@ -74,8 +81,8 @@ test('seamless video chaining rolls next weighted action strictly on idle onClip
   sm.onClipEnded('idle');
   assert.equal(sm.resolve({ pools, hasIdleVideo: true }).action, 'idol_cheer');
 
-  // With default weights { idle: 84, turn: 0, move: 10 }, 0.90 rolls move (wander) instead of turn
-  const smMove = createStateMachine({ clock: () => now, random: () => 0.9 });
+  // With default weights { idle: 72, turn: 0, move: 12 }, 0.78 rolls move (wander) instead of turn
+  const smMove = createStateMachine({ clock: () => now, random: () => 0.78 });
   smMove.onClipEnded('idle');
   const moveRes = smMove.resolve({ pools, hasIdleVideo: true });
   assert.equal(moveRes.shouldStartWander, true);
@@ -102,21 +109,33 @@ test('turn clip completion never emits shouldFlip so front-facing hairpins never
   assert.equal(afterTurn.shouldFlip, false, 'finishing turn must not flip facing for front-facing clips');
 });
 
-test('toys engage coin_sparkle and glowstick appropriately', () => {
+test('chat thinking state (setThinking / clearThinking) plays looping work_thinking and returns cleanly to idle', () => {
   let now = 1000;
   const sm = createStateMachine({ clock: () => now, random: () => 0.9 });
 
-  sm.setToy('coin');
-  sm.setToyEngaged(true);
-  assert.equal(sm.resolve().action, 'coin_sparkle');
+  assert.equal(sm.setThinking(true, 12_000), true);
+  const thinkingRes = sm.resolve();
+  assert.equal(thinkingRes.action, 'work_thinking');
+  assert.equal(thinkingRes.forceLoop, true);
+  assert.equal(thinkingRes.thinking, true);
 
-  sm.setToy('glowstick');
-  sm.setToyEngaged(true);
-  assert.equal(sm.resolve({ actions: { wave_glowstick: {} } }).action, 'wave_glowstick');
-  assert.equal(sm.resolve().action, 'idle_wave');
-
-  sm.setToy('none');
+  assert.equal(sm.clearThinking(), true);
+  assert.equal(sm.clearThinking(), false);
   assert.equal(sm.resolve().action, 'idle');
+
+  // Safety timeout auto-clears thinking even if clearThinking() is missed
+  assert.equal(sm.setThinking(true, 3000), true);
+  assert.equal(sm.resolve().action, 'work_thinking');
+  now += 3500;
+  const afterTimeout = sm.resolve().action;
+  assert.ok(afterTimeout === 'idle' || afterTimeout === 'idle_blink', `expected idle/idle_blink, got ${afterTimeout}`);
+  now += 200;
+  assert.equal(sm.resolve().action, 'idle');
+
+  // Refuses entering thinking state while sleeping
+  sm.startSleep();
+  assert.equal(sm.setThinking(true, 5000), false);
+  assert.equal(sm.resolve().action, 'sleep_start');
 });
 
 test('arriving near desktop edge triggers edge_peek and gentle drag release finishes dangle outro smoothly', () => {

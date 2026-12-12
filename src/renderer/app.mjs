@@ -1,42 +1,151 @@
 /**
- * Per-Pet Independent Local Window Renderer (full dsh-pet desktop architecture).
+ * Single-Pet Local Transparent Window Renderer for Fujita Kotone (casual 2D full-animation companion).
  *
- * Each pet runs in its own compact transparent BrowserWindow (`index.html?pet=<id>`):
- *   - Pet body is anchored at window-local `(margins.l, margins.t)`; OS window follows physics `(x, y)` in hull-CSS space
+ * Architecture:
+ *   - Kotone is anchored at window-local `(margins.l, margins.t)`; OS window follows physics `(x, y)` in hull-CSS space
  *   - Dragging uses DPI-linearized `e.screenX / scale - hull.x` (zero feedback jitter while window moves)
- *   - Seamless cross-monitor dragging, throwing, and wandering via multi-monitor union geometry
- *   - Cross-window multi-pet elastic collision via `pet:flight-states` + `pet:hit` broker
- *   - Interactive 3-page clickable Balance Card (200ms fade swap) + Weather Card + voice status badge
- *   - Inline floating Quick-Chat popup right beside Kotone (T/L hotkey, context menu, or image drop)
- *   - Video-timeline-synced walking (`leadSec / tailSec`), Q-squash, mid-air high-speed catch, double-click slingshot
+ *   - Seamless cross-monitor dragging, throwing, wandering, and screen-edge peek via multi-monitor union geometry
+ *   - Pixel-accurate alpha hit-testing, zone-aware headpatting, gentle hover stroke, cursor micro-gaze
+ *   - Inline floating Quick-Chat popup beside Kotone (`T`/`L` hotkey, context menu, or image drop)
+ *   - Video-timeline-synced walking (`leadSec / tailSec`), plush Q-squash, mid-air catch, parabolic slingshot
  */
 
+import { splitBubbleInnerThought } from '../core/bubble-parser.mjs';
 import { BASE_PET_SIZE, FONT_PRESETS } from '../core/constants.mjs';
-import { collidePets, overlapPush, petBodyBox, rectsOverlap } from '../core/collision.mjs';
-import { hitsInteractiveRegion } from '../core/hit-test.mjs';
+import { computePetHitRect, hitsInteractiveRegion } from '../core/hit-test.mjs';
 import {
   DRAG_THRESHOLD_PX,
   SLINGSHOT_DOUBLE_MS,
-  SQ_SQUASH,
+  SLINGSHOT_MAX_SPEED,
   createPlushPhysics,
   slingshotVelocity
 } from '../core/physics.mjs';
 import * as quotesMod from '../core/quotes.mjs';
-import { createStateMachine } from '../core/state-machine.mjs';
+import { computeVoiceSyncPlaybackRate, createStateMachine } from '../core/state-machine.mjs';
 import { createAnimPlayer } from './anim-player.mjs';
 import { createParticleSystem } from './particles.mjs';
 import { createQuickChat } from './quick-chat.mjs';
 import { createSfxEngine } from './sfx.mjs';
-import { createTodoPanel } from './todo-panel.mjs';
+import { createStarRing } from './star-ring.mjs';
 
-const api = window.kotoneAPI;
+const api = window.kotoneAPI || window.ktnPet;
 const petId = new URLSearchParams(window.location.search).get('pet') || 'main';
 const AUDIO_CHANNEL_ID = `pet:${petId}`;
 const MAX_DROP_IMAGE_BYTES = 5 * 1024 * 1024;
 const PLAYBACK_WAIT_MAX_MS = 50_000;
-const PET_COLLISION_DIZZY_SPEED = 520;
-const QUOTE_MIN_INTERVAL_MS = 20_000;
+const VOICE_PENDING_TIMEOUT_MS = 12_000;
+const QUOTE_MIN_INTERVAL_MS = 1_200;
 const QUOTE_VOICE_GRACE_MS = 180;
+const IDLE_THROTTLE_MS = 30; // Crisp 30fps calm idle cadence (avoids 60Hz -> 20fps quantization)
+const DEFAULT_WALK_LEAD_SEC = 1.38;
+const DEFAULT_WALK_TAIL_SEC = 0.88;
+const SLINGSHOT_DOUBLE_WINDOW_MS = Math.max(280, SLINGSHOT_DOUBLE_MS);
+const SLINGSHOT_HOLD_MS = 120;
+const SLINGSHOT_MIN_PULL_PX = 14;
+const HOVER_STROKE_THRESHOLD_PX = 180;
+const HOVER_STROKE_COOLDOWN_MS = 4500;
+const SEDENTARY_THRESHOLD_MS = 45 * 60_000;
+const DAILY_MICRO_THEATER_ACTIONS = new Set([
+  'peek_passbook',
+  'wrap_gift',
+  'fix_hairpin',
+  'music_groove',
+  'caught_snacking',
+  'eat_onigiri',
+  'eat_pudding',
+  'idol_wink_kiss',
+  'big_stretch',
+  'wave_glowstick'
+]);
+const MANUAL_ACTION_QUOTE_KIND = Object.freeze({
+  coin_sparkle: 'coin',
+  happy_pat: 'pat',
+  shy_blush: 'shy_blush',
+  pout: 'pout',
+  idle_wave: 'idle_wave',
+  bounce_dizzy: 'dizzy',
+  edge_peek: 'edge_peek',
+  whisper_1: 'local_whisper',
+  whisper_2: 'local_whisper'
+});
+const NON_VOICE_SYNC_ACTIONS = new Set([
+  'idle',
+  'idle_blink',
+  'walk',
+  'walk_left',
+  'turn',
+  'dangle',
+  'bounce_dizzy',
+  'sleep_start',
+  'sleep_loop',
+  'sleep_wake',
+  'edge_cling',
+  'edge_cling_open',
+  'edge_cling_blink',
+  'edge_cling_left',
+  'edge_cling_left_open',
+  'edge_cling_left_blink',
+  'edge_peek_rest',
+  'edge_peek_rest_left',
+  'work_thinking'
+]);
+const PROP_OR_SEATED_ACTIONS = new Set([
+  'sleep_start',
+  'sleep_loop',
+  'sleep_wake',
+  'bounce_dizzy',
+  'eat_onigiri',
+  'eat_pudding',
+  'caught_snacking',
+  'peek_passbook',
+  'wrap_gift',
+  'fix_hairpin',
+  'big_stretch',
+  'work_thinking',
+  'walk',
+  'walk_left',
+  'dangle'
+]);
+const EDGE_CLING_STATIC_ACTIONS = new Set([
+  'edge_cling_open',
+  'edge_cling_blink',
+  'edge_cling_left_open',
+  'edge_cling_left_blink'
+]);
+
+/**
+ * Maps drag-release timestamp on dangle.webm (1.25s..6.00s) to the height-matched landing frame
+ * on the 6.00s..8.04s outro so releasing mid-lift NEVER teleports Kotone upward.
+ * Returns null when curTime < 1.40s (feet still grounded -> exit straight to idle + micro squash).
+ */
+function mapDangleReleaseSec(curTime, holdEnd = 6.0, duration = 8.04) {
+  if (!Number.isFinite(curTime) || curTime < 1.40) return null;
+  const safeEnd = Number.isFinite(holdEnd) ? holdEnd : 6.0;
+  const maxSec = Number.isFinite(duration) ? Math.max(safeEnd, duration - 0.35) : 7.65;
+  let target;
+  if (curTime < 1.70) target = 6.79;
+  else if (curTime < 1.90) target = 6.75;
+  else if (curTime < 2.15) target = 6.71;
+  else if (curTime < 2.40) target = 6.62;
+  else if (curTime < 2.80) target = 6.54;
+  else if (curTime < 3.35) target = 6.08;
+  else target = safeEnd;
+  return Math.min(maxSec, target);
+}
+
+function resolveSeamBlendMode(fromAct, toAct, { isInterrupt = false, isCrossFlip = false, spec = null } = {}) {
+  if (isCrossFlip) return 'cut';
+  if (fromAct && toAct && fromAct === toAct) return 'cut';
+  if (EDGE_CLING_STATIC_ACTIONS.has(fromAct) && EDGE_CLING_STATIC_ACTIONS.has(toAct)) return 'cut';
+  if (isInterrupt) return 'kinetic';
+  if (spec?.blendPolicy === 'cut' || spec?.blendPolicy === 'kinetic' || spec?.blendPolicy === 'live') {
+    return spec.blendPolicy;
+  }
+  if (toAct === 'idle' || toAct === 'sleep_loop' || toAct === 'sleep_wake' || EDGE_CLING_STATIC_ACTIONS.has(toAct)) {
+    return 'live';
+  }
+  return 'live';
+}
 
 function petWindowMargins(size = BASE_PET_SIZE) {
   const s = Math.max(96, Number(size) || BASE_PET_SIZE);
@@ -51,18 +160,23 @@ function petWindowMargins(size = BASE_PET_SIZE) {
 const els = {
   fxCanvas: document.getElementById('fx-canvas'),
   petsStage: document.getElementById('pets-stage'),
-  todoPanelEl: document.getElementById('todo-panel'),
+  speechBubbleTemplate: document.getElementById('speech-bubble-template'),
+  starRingRoot: document.getElementById('star-ring-root'),
   quickChatHost: document.getElementById('quick-chat-host')
 };
+
+const QUICK_CHAT_PANEL_WIDTH = 304;
+const VOICE_SPEAKER_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.8a9 9 0 0 1 0 12.4"/></svg>`;
+const VOICE_MUTED_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>`;
 
 const fxCtx = els.fxCanvas.getContext('2d');
 const particles = createParticleSystem(els.fxCanvas);
 const sfx = createSfxEngine();
-const quotePicker = quotesMod.createQuotePicker();
+const quotePicker = quotesMod.createQuotePicker({ minIntervalMs: QUOTE_MIN_INTERVAL_MS });
 let lastQuoteShownAt = -Infinity;
 
 let config = null;
-let skinsById = {};
+let casualSkin = null;
 let desktop = {
   scale: 1,
   hull: { x: 0, y: 0, width: 1280, height: 720 },
@@ -74,14 +188,6 @@ let desktop = {
 let actor = null;
 let margins = petWindowMargins(BASE_PET_SIZE);
 let hovered = false;
-let activeToy = 'none';
-let toyCursor = null; // { x, y, vx, t } in hull CSS coords
-let toyWaveEnergy = 0;
-let lastCoinCatchAt = 0;
-let lastGlowWaveAt = 0;
-
-let otherPets = {}; // petId -> { x, y, vx, vy, size }
-const lastCollideAtByTarget = new Map();
 
 let lastReportedHitKey = '';
 let lastReportedStateKey = '';
@@ -97,6 +203,32 @@ let lastBounceSfxAt = 0;
 let activeAudio = null;
 let activeAudioPlaying = false;
 let windowFocusable = false;
+let quietState = { active: false, manualActive: false, autoActive: false, presenceMode: 'active', deferredCount: 0 };
+let presenceMode = 'active'; // 'active' | 'focus' | 'quiet'
+let focusTuckedEdge = false;
+let deferredDigest = { count: 0, items: [], voiceText: '', style: 'Warm' };
+let lastLocalCursor = { x: 0, y: 0, at: -Infinity };
+let lastUserActivityAt = performance.now();
+let lastAppliedFlipX = 1;
+let lastSlingTensionBucket = -1;
+
+function isQuietActive() {
+  return Boolean(quietState?.active || presenceMode === 'quiet');
+}
+
+function isFocusActive() {
+  return Boolean(!isQuietActive() && presenceMode === 'focus');
+}
+
+function playSfx(kind, opts = {}) {
+  if (isQuietActive() && !opts?.bypassQuiet) return false;
+  return sfx.play(kind, opts);
+}
+
+function estimateReadingTimeMs(text) {
+  const len = String(text || '').trim().length;
+  return Math.max(3200, Math.min(11_000, 1800 + len * 145));
+}
 
 async function setPetFocusable(focusable, { focus = false, force = false, keepFocusable = undefined } = {}) {
   const next = Boolean(focusable);
@@ -119,26 +251,93 @@ async function setPetFocusable(focusable, { focus = false, force = false, keepFo
   }
 }
 
-// Tactile slingshot state (hull-CSS anchor; activates only past DRAG_THRESHOLD_PX)
+// Tactile slingshot state (hull-CSS anchor; activates via Shift+drag, middle-drag, or double-press hold >=120ms & pull >=14px)
 let slingshot = null; // { anchorX, anchorY, active }
 
-const todoPanel = createTodoPanel({
-  container: els.todoPanelEl,
-  api,
-  petId,
-  onVisibilityChange: (isOpen) => {
-    if (isOpen) {
-      quickChat.close();
-      actor?.hideBubble({ suppressRestore: true, immediate: true });
-      setPetFocusable(true, { focus: true });
-    } else if (!quickChat.isOpen()) {
-      actor?.restoreWorkBubbleIfIdle?.();
-      setPetFocusable(false, { keepFocusable: false });
-    }
+const starRing = createStarRing({
+  container: els.starRingRoot,
+  getLanguage: () => (config?.language === 'ja' ? 'ja' : 'zh'),
+  onOpenNativeMenu: ({ x, y } = {}) => {
+    api.openContextMenu({
+      petId,
+      x: Number.isFinite(x) ? x : 0,
+      y: Number.isFinite(y) ? y : 0
+    });
+  },
+  onHitChange: () => {
     reportHitRegionsNow();
   },
-  onFocusRequest: (opts = {}) => setPetFocusable(true, { focus: true, ...opts })
+  onAction: (ev) => {
+    if (!ev || !actor) return;
+    lastUserActivityAt = performance.now();
+    if (ev.id === 'talk') {
+      if (actor.sm.getFlags().sleeping) {
+        actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
+        return;
+      }
+      quickChat.open();
+      positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
+    } else if (ev.id === 'whisper') {
+      if (actor.sm.getFlags().sleeping) {
+        actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
+        return;
+      }
+      if (typeof api.triggerWhisper === 'function') {
+        api.triggerWhisper(petId).catch?.(() => {});
+      } else {
+        actor.sayQuote('local_whisper', { force: true });
+      }
+    } else if (ev.id === 'play-action' && ev.actionId) {
+      handleCommand({ type: 'action', action: ev.actionId, oneShot: true });
+    } else if (ev.id === 'mode' && ev.nextMode) {
+      playSfx('bubble_pop', { volumeScale: 0.72 });
+      starRing.setState({ presenceMode: ev.nextMode });
+      api.setPresenceMode?.(ev.nextMode)?.catch?.(() => {});
+    } else if (ev.id === 'sleep') {
+      handleCommand({ type: 'toggle-sleep' });
+    } else if (ev.id === 'settings') {
+      api.openSettingsWindow?.();
+    }
+  }
 });
+
+function syncStarRingState({ forceRefresh = false } = {}) {
+  const sleeping = Boolean(actor?.sm?.getFlags?.().sleeping);
+  starRing.setState({ sleeping, presenceMode, forceRefresh });
+}
+
+function openStarRingAt(clientX, clientY) {
+  if (!actor) return;
+  const st = actor.physics.getState();
+  const sz = st.size || BASE_PET_SIZE;
+  const { winCssW, winCssH } = getWinCssDims(sz);
+  const area = actor.physics.getCurrentArea();
+  const winOriginX = st.x - margins.l;
+  const winOriginY = st.y - margins.t;
+  const bounds = {
+    minX: Math.max(0, area.x - winOriginX),
+    minY: Math.max(0, area.y - winOriginY),
+    maxX: Math.min(winCssW, area.x + area.width - winOriginX),
+    maxY: Math.min(winCssH, area.y + area.height - winOriginY)
+  };
+  const anchorX = margins.l + sz / 2;
+  const anchorY = margins.t + sz * 0.48;
+  const radius = Math.round(Math.max(106, Math.min(144, sz * 0.62)));
+  quickChat.close();
+  actor.hideTip();
+  syncStarRingState({ forceRefresh: true });
+  starRing.open({
+    anchorX,
+    anchorY,
+    viewportW: winCssW,
+    viewportH: winCssH,
+    radius,
+    bounds,
+    clientX,
+    clientY
+  });
+  playSfx('bubble_pop', { volumeScale: 0.68 });
+}
 
 const quickChat = createQuickChat({
   container: els.quickChatHost,
@@ -146,11 +345,15 @@ const quickChat = createQuickChat({
   petId,
   onVisibilityChange: (isOpen) => {
     if (isOpen) {
-      todoPanel.setOpen(false);
-      actor?.hideBubble({ suppressRestore: true, immediate: true });
+      starRing.close({ immediate: true });
+      actor?.hideBubble({ immediate: true });
+      actor?.syncDeferredBadge?.();
       setPetFocusable(true, { focus: true });
-    } else if (!todoPanel.isOpen()) {
-      actor?.restoreWorkBubbleIfIdle?.();
+    } else {
+      actor?.syncDeferredBadge?.();
+      if (deferredDigest.count > 0) {
+        api.flushQuietReport?.().catch?.(() => {});
+      }
       setPetFocusable(false, { keepFocusable: false });
     }
     reportHitRegionsNow();
@@ -158,7 +361,29 @@ const quickChat = createQuickChat({
   onLayoutChange: () => {
     reportHitRegionsNow();
   },
-  onFocusRequest: (opts = {}) => setPetFocusable(true, { focus: true, ...opts })
+  onFocusRequest: (opts = {}) => setPetFocusable(true, { focus: true, ...opts }),
+  onSubmitStart: () => {
+    if (!actor || actor.sm.getFlags().sleeping) return;
+    lastUserActivityAt = performance.now();
+    actor.sm.setThinking?.(true, 18_000);
+    const thinkText = (config?.language === 'ja')
+      ? 'えっと、ちょっと考えてますね…♪'
+      : '嗯哼，ことね认真想一下怎么回你哦…♪';
+    actor.showBubble(thinkText, { slot: 'thinking', persistent: true });
+  },
+  onSubmitError: (errMsg, meta = {}) => {
+    if (!actor) return;
+    actor.sm.clearThinking?.();
+    const lang = config?.language === 'ja' ? 'ja' : 'zh';
+    const actions = meta?.needsSetup
+      ? [{ id: 'open-settings-ai', label: lang === 'ja' ? '⚙️ AI設定へ' : '⚙️ 前往配置 AI', primary: true }]
+      : [];
+    actor.showBubble(String(errMsg || (lang === 'ja' ? '送信に失敗しました…' : '发送失败啦…')), {
+      durationMs: meta?.needsSetup ? 7500 : 4800,
+      actions,
+      forceShow: true
+    });
+  }
 });
 
 function escapeHtml(value) {
@@ -214,16 +439,17 @@ function computeBubblePxForSize(petSize) {
 function applyFontAndTheme() {
   const family = FONT_PRESETS[config?.font?.family] || FONT_PRESETS.clean;
   const size = Math.max(10, Math.min(28, Number(config?.font?.size) || 14));
+  const lang = config?.language || 'zh';
   document.documentElement.style.setProperty('--pet-font', family);
   document.documentElement.style.setProperty('--bubble-size', `${size}px`);
   if (actor) {
     actor.root.style.setProperty('--bubble-size', `${computeBubblePxForSize(actor.cfg.size)}px`);
   }
-  quickChat.setLanguage(config?.language || 'zh');
-}
-
-function getSkinForPet(petCfg) {
-  return skinsById[petCfg?.skin] || skinsById.casual || Object.values(skinsById)[0];
+  quickChat.setLanguage(lang);
+  quickChat.setAiConfigured?.(Boolean(config?.ai?.enabled && config?.ai?.apiKey));
+  actor?.updateStatusBadge?.();
+  actor?.syncDeferredBadge?.();
+  syncStarRingState({ forceRefresh: true });
 }
 
 function spawnCatchScorePopup(localX, localY, speed, lang = 'zh') {
@@ -237,119 +463,8 @@ function spawnCatchScorePopup(localX, localY, speed, lang = 'zh') {
   setTimeout(() => popup.remove(), 1000);
 }
 
-function renderWeatherCardHtml(env, lang = 'zh') {
-  const desc = lang === 'ja' ? env.descJa : env.descZh;
-  const isRain = /雨|雪|雷/.test(env.descZh || '');
-  const isCold = Number(env.temp) <= 10;
-  const isHot = Number(env.temp) >= 29;
-  const tip = lang === 'ja'
-    ? (isRain ? '傘わすれないでくださいね、プロデューサー！' : isCold ? 'あったかくして出かけましょ♪' : isHot ? '水分補給しっかりっすよぉ！' : 'いい天気っすね、レッスン日和♪')
-    : (isRain ? '外面在下雨呢，制作人出门记得带伞哦！' : isCold ? '有点冷呢，制作人多穿件外套再出门吧♪' : isHot ? '好热呀，制作人记得多喝水补充水分哦！' : '天气挺舒服的呢，适合努力排练♪');
-
-  return `
-    <div class="weather-card">
-      <div class="weather-top">
-        <span class="weather-icon">${escapeHtml(env.icon || '🌤️')}</span>
-        <div>
-          <div class="weather-temp">${escapeHtml(env.temp)}°C</div>
-          <div class="weather-city">${escapeHtml(env.city)} · ${escapeHtml(desc)}</div>
-        </div>
-      </div>
-      <div class="weather-metrics">
-        <div>体感<br/><b>${escapeHtml(env.apparent)}°C</b></div>
-        <div>湿度<br/><b>${escapeHtml(env.humidity)}%</b></div>
-        <div>${lang === 'ja' ? '風速' : '风速'}<br/><b>${escapeHtml(env.wind)}km/h</b></div>
-      </div>
-      <div class="weather-tip">${escapeHtml(tip)}</div>
-    </div>
-  `.trim();
-}
-
-function renderBalanceCardHtml(bal, page = 0, lang = 'zh') {
-  const rawTone = bal.tone || (bal.usedPercent >= 80 ? 'crit' : bal.usedPercent >= 55 ? 'warn' : 'ok');
-  const tone = ['ok', 'warn', 'crit'].includes(rawTone) ? rawTone : 'ok';
-  const tierText = escapeHtml(bal.tierLabel?.[lang] || (lang === 'ja' ? '残高' : '余额'));
-  const total = Number(bal.total || 0);
-  const currency = escapeHtml(bal.currency || 'CNY');
-  const provider = escapeHtml(bal.provider || 'API');
-  const usedPct = Math.max(0, Math.min(100, Math.round(Number(bal.usedPercent) || 0)));
-  const remainPct = Math.max(0, 100 - usedPct);
-  const dots = [0, 1, 2]
-    .map((i) => `<span class="balance-dot${i === page ? ' active' : ''}"></span>`)
-    .join('');
-
-  if (page === 0) {
-    const line = lang === 'ja'
-      ? (bal.tier <= 1 ? 'くふふ、通帳見るの最高ぉ～♪' : bal.tier >= 4 ? 'そろそろ節約しないとっす！' : 'ちょうどいい感じっすね♪')
-      : (bal.tier <= 1 ? '呼呼呼，看存折数字真开心～♪' : bal.tier >= 4 ? '得省着点花咯制作人！' : '当前余额还算充裕哦♪');
-    return `
-      <div class="balance-card">
-        <div class="balance-head">
-          <span class="balance-badge ${tone}">${tierText}</span>
-          <span class="balance-sub">${provider}</span>
-        </div>
-        <div class="balance-amount">💰 ${total.toFixed(2)} ${currency}</div>
-        <div class="balance-sub">${line}</div>
-        <div class="balance-page-hint">
-          <span>${lang === 'ja' ? 'クリックで詳細' : '点击切换详情'}</span>
-          <span class="balance-dots">${dots}</span>
-        </div>
-      </div>
-    `.trim();
-  }
-
-  if (page === 1) {
-    return `
-      <div class="balance-card">
-        <div class="balance-head">
-          <span class="balance-sub"><b>${lang === 'ja' ? '📊 残高ゲージ' : '📊 额度进度'}</b></span>
-          <span class="balance-badge ${tone}">${usedPct}%</span>
-        </div>
-        <div class="balance-bar"><div class="balance-fill ${tone}" style="width:${usedPct}%"></div></div>
-        <div class="balance-kv">
-          <span>${lang === 'ja' ? '使用目安' : '估算已用'} ${usedPct}%</span>
-          <span>${lang === 'ja' ? '余裕' : '剩余'} ${remainPct}%</span>
-        </div>
-        <div class="balance-page-hint">
-          <span>${lang === 'ja' ? 'クリックで内訳' : '点击查看构成'}</span>
-          <span class="balance-dots">${dots}</span>
-        </div>
-      </div>
-    `.trim();
-  }
-
-  const granted = Math.max(0, Number(bal.granted) || 0);
-  const toppedUp = Math.max(0, Number(bal.toppedUp ?? total) || 0);
-  const sum = Math.max(0.0001, granted + toppedUp);
-  const topPct = Math.round((toppedUp / sum) * 100);
-  const grantPct = 100 - topPct;
-  const t = bal.fetchedAt ? new Date(bal.fetchedAt) : new Date();
-  const hhmm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-
-  return `
-    <div class="balance-card">
-      <div class="balance-head">
-        <span class="balance-sub"><b>${lang === 'ja' ? '💳 残高内訳' : '💳 余额构成'}</b></span>
-        <span class="balance-sub">${hhmm}</span>
-      </div>
-      <div class="balance-ratio-bar">
-        <div class="balance-ratio-topped" style="width:${topPct}%"></div>
-        <div class="balance-ratio-granted" style="width:${grantPct}%"></div>
-      </div>
-      <div class="balance-kv">
-        <span>${lang === 'ja' ? 'チャージ' : '充值'} ${toppedUp.toFixed(2)}</span>
-        <span>${lang === 'ja' ? '付与' : '赠送'} ${granted.toFixed(2)}</span>
-      </div>
-      <div class="balance-page-hint">
-        <span>${lang === 'ja' ? 'クリックで戻る' : '点击返回总览'}</span>
-        <span class="balance-dots">${dots}</span>
-      </div>
-    </div>
-  `.trim();
-}
-
 function createPetActor(petCfg, initialPosition) {
-  const skin = getSkinForPet(petCfg);
+  const skin = casualSkin;
   const sz = petCfg.size || BASE_PET_SIZE;
   const dims = getWinCssDims(sz);
   margins = dims.margins;
@@ -367,14 +482,7 @@ function createPetActor(petCfg, initialPosition) {
   root.className = 'pet-root';
   root.dataset.petId = petCfg.id;
   root.innerHTML = `
-    <div class="speech-bubble" hidden role="status" aria-live="polite">
-      <div class="speech-body">
-        <div class="speech-text"></div>
-        <img class="speech-meme" alt="" hidden />
-      </div>
-      <span class="voice-badge" hidden></span>
-      <div class="bubble-tail"></div>
-    </div>
+    <button type="button" class="deferred-badge" hidden></button>
     <div class="pet-hitbox">
       <div class="pet-shadow" aria-hidden="true"></div>
       <div class="pet-visual">
@@ -385,9 +493,41 @@ function createPetActor(petCfg, initialPosition) {
         <canvas class="anim-layer anim-sheet" hidden></canvas>
         <div class="anim-layer anim-procedural"></div>
       </div>
+      <div class="pet-status-badge" hidden aria-hidden="true"></div>
       <div class="pet-tooltip"></div>
     </div>
   `;
+  let bubbleNode = null;
+  if (els.speechBubbleTemplate?.content?.firstElementChild) {
+    bubbleNode = els.speechBubbleTemplate.content.firstElementChild.cloneNode(true);
+  } else {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = `
+      <div id="speech-bubble" class="speech-bubble" hidden role="status" aria-live="polite">
+        <div class="bubble-nameplate" aria-hidden="true">
+          <span class="bubble-nameplate-star">✦</span>
+          <span class="bubble-nameplate-name">ことね</span>
+        </div>
+        <div class="speech-body">
+          <div class="speech-text"></div>
+          <div class="speech-inner-divider gk-sparkle-divider" hidden aria-hidden="true">
+            <span class="gk-star">✦</span>
+          </div>
+          <div class="speech-inner" hidden>
+            <span class="speech-inner-tag">小声</span>
+            <span class="speech-inner-text"></span>
+          </div>
+          <img class="speech-meme" alt="" hidden />
+          <div class="bubble-actions" hidden></div>
+        </div>
+        <button type="button" class="voice-badge" hidden aria-label="语音状态"></button>
+        <div class="bubble-tail"></div>
+      </div>
+    `;
+    bubbleNode = tmp.firstElementChild;
+  }
+  const hitboxSlot = root.querySelector('.pet-hitbox');
+  root.insertBefore(bubbleNode, hitboxSlot);
   els.petsStage.innerHTML = '';
   els.petsStage.appendChild(root);
 
@@ -397,11 +537,24 @@ function createPetActor(petCfg, initialPosition) {
   const imageEl = root.querySelector('.anim-image');
   const sheetCanvas = root.querySelector('.anim-sheet');
   const bubble = root.querySelector('.speech-bubble');
+  const bubbleNameplate = root.querySelector('.bubble-nameplate');
   const bubbleText = root.querySelector('.speech-text');
+  const bubbleInnerDivider = root.querySelector('.speech-inner-divider');
+  const bubbleInner = root.querySelector('.speech-inner');
+  const bubbleInnerTag = root.querySelector('.speech-inner-tag');
+  const bubbleInnerText = root.querySelector('.speech-inner-text');
   const bubbleMeme = root.querySelector('.speech-meme');
+  const bubbleActions = root.querySelector('.bubble-actions');
   const bubbleTail = root.querySelector('.bubble-tail');
   const voiceBadge = root.querySelector('.voice-badge');
+  const statusBadge = root.querySelector('.pet-status-badge');
+  const deferredBadge = root.querySelector('.deferred-badge');
   const tooltip = root.querySelector('.pet-tooltip');
+
+  function applySkinAlphaFix(nextSkin) {
+    const hasVideo = Object.values(nextSkin?.actions || {}).some((a) => a?.mode === 'video');
+    document.documentElement.classList.toggle('pet-alpha-fix', hasVideo);
+  }
 
   function applySkinGroundOffset(nextSkin) {
     const ratio = Number.isFinite(nextSkin?.groundLineRatio) ? nextSkin.groundLineRatio : 0.92;
@@ -410,8 +563,57 @@ function createPetActor(petCfg, initialPosition) {
     const tf = offsetPct > 0.01 ? `translateY(${offsetPct.toFixed(2)}%)` : '';
     root.style.setProperty('--img-ground-offset', offsetPct > 0.01 ? `${offsetPct.toFixed(2)}%` : '0%');
     if (sheetCanvas) sheetCanvas.style.transform = tf;
+    applySkinAlphaFix(nextSkin);
   }
   applySkinGroundOffset(skin);
+
+  function updateStatusBadge() {
+    if (!statusBadge) return;
+    const lang = config?.language === 'ja' ? 'ja' : 'zh';
+    if (isQuietActive()) {
+      const label = lang === 'ja' ? '通知オフ' : '静音中';
+      statusBadge.innerHTML = `<span class="psb-star">✦</span><span>${label}</span>`;
+      statusBadge.classList.add('is-on', 'is-quiet');
+      statusBadge.classList.remove('is-focus');
+      statusBadge.hidden = false;
+    } else if (isFocusActive()) {
+      const label = lang === 'ja' ? '集中伴走' : '伴读中';
+      statusBadge.innerHTML = `<span class="psb-star">✦</span><span>${label}</span>`;
+      statusBadge.classList.add('is-on', 'is-focus');
+      statusBadge.classList.remove('is-quiet');
+      statusBadge.hidden = false;
+    } else {
+      statusBadge.classList.remove('is-on', 'is-quiet', 'is-focus');
+      statusBadge.hidden = true;
+      statusBadge.textContent = '';
+    }
+  }
+
+  function syncDeferredBadge() {
+    if (!deferredBadge) return;
+    const count = Math.max(0, Number(deferredDigest?.count) || 0);
+    const shouldShow = Boolean(
+      count > 0 &&
+      !isQuietActive() &&
+      bubble.hidden &&
+      !quickChat.isOpen() &&
+      !isSleepingState()
+    );
+    if (shouldShow) {
+      const lang = config?.language === 'ja' ? 'ja' : 'zh';
+      deferredBadge.textContent = lang === 'ja'
+        ? `✦ ${count}件のメモ >>`
+        : `✦ ${count} 条悄悄话 >>`;
+      deferredBadge.hidden = false;
+      requestAnimationFrame(() => {
+        if (!deferredBadge.hidden) deferredBadge.classList.add('is-on');
+      });
+    } else {
+      deferredBadge.classList.remove('is-on');
+      deferredBadge.hidden = true;
+    }
+    reportHitRegionsNow();
+  }
 
   hitbox.style.width = `${sz}px`;
   hitbox.style.height = `${sz}px`;
@@ -424,7 +626,7 @@ function createPetActor(petCfg, initialPosition) {
   }
 
   function showTipAt(clientX, clientY) {
-    if (config?.nameTooltipEnabled !== true || todoPanel.isOpen() || quickChat.isOpen()) {
+    if (config?.nameTooltipEnabled !== true || quickChat.isOpen()) {
       hideTip();
       return;
     }
@@ -455,21 +657,45 @@ function createPetActor(petCfg, initialPosition) {
     physics: config?.physics
   });
 
-  // Seed initial edge so booting at default bottom-right corner starts calmly in idle (dsh-pet parity)
-  const sm = createStateMachine({ initialNearEdge: physics.getState().edge });
+  // Seed initial edge so booting at default bottom-right corner starts calmly in idle
+  const sm = createStateMachine({ initialNearEdge: physics.getState().edge, skin });
 
   // Video-timeline-synced walk state (dsh-pet leadSec/tailSec precision!)
   let videoWalk = null; // { action, startX, targetX, leadSec, tailSec, startedAt, durationMs }
   let prePlannedWander = null; // { action, effectiveAction, targetX, leadSec, tailSec, fromX, expiresAt }
+  let pendingWalkAfterEdgeExit = null; // { targetX, leadSec, tailSec }
+  let pendingFocusEdgeSide = null; // 'left' | 'right' | null (graceful walk-to-edge on Focus entry)
+  let sleepStartBeganAt = 0;
+  let pendingTransitionMeta = null; // { blendMode, useInteractStart, targetAct }
+  let beatClipEpoch = 0;
+  let lastReadyActionId = null;
+
+  function markNextTransition({ blendMode = null, useInteractStart = false, targetAct = null } = {}) {
+    pendingTransitionMeta = {
+      blendMode: blendMode || null,
+      useInteractStart: Boolean(useInteractStart),
+      targetAct: targetAct || null
+    };
+  }
+
+  function consumeNextTransition(actionId) {
+    if (!pendingTransitionMeta) return null;
+    if (pendingTransitionMeta.targetAct && pendingTransitionMeta.targetAct !== actionId) {
+      return null;
+    }
+    const meta = pendingTransitionMeta;
+    pendingTransitionMeta = null;
+    return meta;
+  }
 
   function planWanderFromResolved(resolved) {
     const st = physics.getState();
     if (st.mode !== 'idle' || videoWalk || inst.cfg.fixedEnabled) return null;
     const szNow = st.size || BASE_PET_SIZE;
     const area = physics.getCurrentArea();
-    const mp = resolved?.moveParams || {};
-    const minD = (mp.minDist || 90) * (szNow / BASE_PET_SIZE);
-    const maxD = (mp.maxDist || 260) * (szNow / BASE_PET_SIZE);
+    const mp = resolved?.moveParams || inst.skin?.pools?.moves?.default || {};
+    const minD = (mp.minDist || 135) * (szNow / BASE_PET_SIZE);
+    const maxD = (mp.maxDist || 240) * (szNow / BASE_PET_SIZE);
     const dist = minD + Math.random() * Math.max(20, maxD - minD);
     const leftSpace = st.x - (area.x + 12);
     const rightSpace = (area.x + area.width - szNow - 12) - st.x;
@@ -500,8 +726,8 @@ function createPetActor(petCfg, initialPosition) {
       action,
       effectiveAction,
       targetX,
-      leadSec: mp.leadSec ?? 0.75,
-      tailSec: mp.tailSec ?? 0.75,
+      leadSec: Number.isFinite(mp.leadSec) ? mp.leadSec : DEFAULT_WALK_LEAD_SEC,
+      tailSec: Number.isFinite(mp.tailSec) ? mp.tailSec : DEFAULT_WALK_TAIL_SEC,
       fromX: st.x,
       expiresAt: performance.now() + 2600
     };
@@ -523,7 +749,10 @@ function createPetActor(petCfg, initialPosition) {
     if (!plan) {
       plan = planWanderFromResolved(resolved);
     }
-    if (!plan) return false;
+    if (!plan) {
+      sm.clearPendingWander?.();
+      return false;
+    }
     inst.startVideoWalk({
       action: plan.action,
       targetX: plan.targetX,
@@ -560,41 +789,82 @@ function createPetActor(petCfg, initialPosition) {
     return Boolean(activeAudioPlaying);
   }
 
+  function getActiveAudioProgress() {
+    if (!activeAudio || !isVoicePlaying()) return null;
+    const dur = activeAudio.duration;
+    const cur = activeAudio.currentTime;
+    if (!Number.isFinite(dur) || dur <= 0.1 || !Number.isFinite(cur)) return null;
+    return {
+      currentTime: Math.max(0, cur),
+      duration: dur,
+      remaining: Math.max(0, dur - cur)
+    };
+  }
+
   let holdTurnFlip = false;
   let dangleTouchdownSquashed = false;
   let dangleLandingSeeked = false;
   let dangleLandingStartedAt = 0;
   let edgePeekNear = false;
+  let effectiveEdgePeekHover = false;
   let lastEdgeGreetQuoteAt = 0;
-  let lastVisualState = { tiltDeg: 0, baseScaleX: 1, scaleY: 1, targetAct: 'idle', edgePeekSide: null };
+  let tapNudgeTiltDeg = 0;
+  let lastVisualState = { tiltDeg: 0, baseScaleX: 1, scaleY: 1, targetAct: 'idle', edgePeekSide: null, pivotSide: null };
+  const videoCanvasEl = root.querySelector('.anim-video-canvas');
+
+  function getRemainingVoiceMs() {
+    const aProg = getActiveAudioProgress();
+    return aProg ? Math.max(0, aProg.remaining * 1000) : 0;
+  }
+
+  function getSleepStartElapsedMs() {
+    if (sm.getFlags().sleepStage !== 'sleep_start') return 0;
+    const mediaSec = animPlayer.getPresentedMediaTime?.('sleep_start') ?? animPlayer.getVideoProgress?.('sleep_start')?.currentTime;
+    if (Number.isFinite(mediaSec) && mediaSec > 0) {
+      return mediaSec * 1000;
+    }
+    return sleepStartBeganAt > 0 ? Math.max(0, performance.now() - sleepStartBeganAt) : 0;
+  }
 
   function setEdgePeekProximity(near, { allowGreet = false } = {}) {
     const nextNear = Boolean(near) && isEdgePeeking();
     const wasNear = edgePeekNear;
     edgePeekNear = nextNear;
+    if (nextNear) {
+      effectiveEdgePeekHover = true;
+    }
     physics.setEdgePeekHover?.(nextNear);
-    if (allowGreet && !wasNear && nextNear) {
+    if (allowGreet && !wasNear && nextNear && !isQuietActive() && !isFocusActive()) {
       const now = performance.now();
       if (now - lastEdgeGreetQuoteAt >= 12_000) {
         lastEdgeGreetQuoteAt = now;
-        inst.sayQuote('edge_peek');
+        playSfx('edge_peek');
+        inst.sayQuote('edge_peek', { force: true, hasAnimation: true });
       }
     }
   }
 
   function clearEdgePeekNear() {
     edgePeekNear = false;
+    effectiveEdgePeekHover = false;
     physics.setEdgePeekHover?.(false);
   }
 
   function resolveVisualFlipX(state, visualFacing) {
     // Allow horizontal mirroring ONLY for directional side-anchored clips:
-    //   1. hands-gripping-edge clinging on the LEFT screen border (edge_cling / edge_cling_open / edge_cling_blink)
+    //   1. legacy edge_cling / edge_cling_open / edge_cling_blink on LEFT screen border
+    //      (dedicated unmirrored edge_cling_left* assets ALWAYS keep flipX = 1 so hairpins stay accurate!)
     //   2. legacy fallback side-profile left walking if a skin lacks dedicated walk_left.webm
-    // ALL front-facing animations (idle, idle_wave, happy_pat, whisper_1/2, sleep_loop, dangle, etc.),
-    // right-edge clinging, AND dedicated walk_left.webm ALWAYS keep flipX = 1 so hairpins stay anatomically accurate!
+    // ALL front-facing animations, dedicated edge_cling_left*, right-edge clinging, AND walk_left.webm ALWAYS keep flipX = 1!
+    if (
+      state?.targetAct === 'edge_cling_left' ||
+      state?.targetAct === 'edge_cling_left_open' ||
+      state?.targetAct === 'edge_cling_left_blink'
+    ) {
+      return 1;
+    }
     if (state?.targetAct === 'edge_cling' || state?.targetAct === 'edge_cling_open' || state?.targetAct === 'edge_cling_blink') {
-      return state?.edgePeekSide === 'left' ? -1 : 1;
+      return (state?.edgePeekSide || state?.pivotSide) === 'left' ? -1 : 1;
     }
     if (state?.edgePeekSide) return 1;
     if (state?.targetAct === 'walk_left') return 1;
@@ -607,12 +877,30 @@ function createPetActor(petCfg, initialPosition) {
     const curFacing = facingOverride !== null ? facingOverride : physics.getState().facing;
     const visualFacing = holdTurnFlip ? -curFacing : curFacing;
     const flipX = resolveVisualFlipX(state, visualFacing);
-    const sx = state.baseScaleX * flipX;
+    const curActNow = animPlayer.getCurrentAction?.();
+    const isCrossActionPending = Boolean(curActNow && state?.targetAct && state.targetAct !== curActNow);
+    if (!isCrossActionPending) {
+      lastAppliedFlipX = flipX;
+      if (!animPlayer.isNearTransition?.() || state?.targetAct === curActNow) {
+        animPlayer.setCanvasFlipX?.(flipX);
+      }
+    }
+
+    // Canvas-native flipX handles mirroring inside videoCanvas; only apply CSS flipX on non-canvas fallback DOM layers!
+    const canvasOwnsFlip = Boolean(videoCanvasEl && !videoCanvasEl.hidden);
+    const cssFlipX = canvasOwnsFlip ? 1 : flipX;
+    const sx = state.baseScaleX * cssFlipX;
     const sy = state.scaleY;
-    // Feet-anchored transform order (rotate before scaleX so left edge tilts clockwise and right tilts counter-clockwise)
-    const footCompPct = (1 - sy) * 50;
+    const totalTilt =
+      (Number.isFinite(state.tiltDeg) ? state.tiltDeg : 0) +
+      (Number.isFinite(state.gazeTiltDeg) ? state.gazeTiltDeg : 0) +
+      (Number.isFinite(state.tapNudgeTiltDeg) ? state.tapNudgeTiltDeg : 0);
+    // Feet-anchored vertical compensation matched to actual transform-origin Y (85% when peeking/exiting, 50% standing)
+    const pivotSide = state.pivotSide ?? state.edgePeekSide ?? null;
+    const originY = pivotSide ? 0.85 : 0.50;
+    const footCompPct = (1 - sy) * ((1 - originY) * 100);
     const visualParts = [];
-    if (Math.abs(state.tiltDeg) > 0.01) visualParts.push(`rotate(${state.tiltDeg.toFixed(2)}deg)`);
+    if (Math.abs(totalTilt) > 0.01) visualParts.push(`rotate(${totalTilt.toFixed(2)}deg)`);
     if (Math.abs(sx - 1) > 0.0005) visualParts.push(`scaleX(${sx.toFixed(4)})`);
     if (Math.abs(sy - 1) > 0.0005) {
       visualParts.push(`translateY(${footCompPct.toFixed(2)}%)`);
@@ -629,6 +917,21 @@ function createPetActor(petCfg, initialPosition) {
     return Boolean(actSpec?.loop);
   }
 
+  function buildScheduleContext() {
+    const nowMs = performance.now();
+    return {
+      hour: new Date().getHours(),
+      sedentary: (nowMs - lastUserActivityAt) >= SEDENTARY_THRESHOLD_MS
+    };
+  }
+
+  function effectiveAnimationWeights() {
+    if (isQuietActive() || isFocusActive()) {
+      return { idle: 100, turn: 0, move: 0 };
+    }
+    return config?.animationWeights;
+  }
+
   const animPlayer = createAnimPlayer({
     videoA: root.querySelector('.anim-video-a'),
     videoB: root.querySelector('.anim-video-b'),
@@ -640,18 +943,24 @@ function createPetActor(petCfg, initialPosition) {
       if (typeof sm.peekNextAfterClip !== 'function') return { action: 'idle' };
       const st = physics.getState();
       const pred = sm.peekNextAfterClip(endingActionId, {
-        walking: Boolean(videoWalk) || st.mode === 'walk' || st.mode === 'chase',
+        walking: Boolean(videoWalk) || st.mode === 'walk',
         thrown: st.mode === 'throw',
         nearEdge: st.edge,
         edgePeekSide: getEdgePeekSide(st),
-        edgePeekHover: Boolean(getEdgePeekSide(st) && edgePeekNear),
+        edgePeekHover: Boolean(getEdgePeekSide(st) && effectiveEdgePeekHover),
         speaking: isVoicePlaying(),
-        enableWander: Boolean(config?.enableWander),
+        speakingStyle: activeBubbleStyle,
+        remainingVoiceMs: getRemainingVoiceMs(),
+        allowVoiceRelay: Boolean(!isQuietActive() && !isSleepingState() && bubbleSlot === 'whisper'),
+        suppressSpeakingGesture: activeBubbleHasAnim,
+        enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isFocusActive(),
         fixedEnabled: Boolean(inst.cfg.fixedEnabled),
         facing: st.facing,
+        mirrored: lastAppliedFlipX < 0,
         skin: inst.skin,
         pools: inst.skin?.pools,
-        weights: config?.animationWeights
+        weights: effectiveAnimationWeights(),
+        context: buildScheduleContext()
       });
       if (!pred) return null;
       if (pred.kind === 'move') {
@@ -678,33 +987,60 @@ function createPetActor(petCfg, initialPosition) {
       return { action: pred.action || 'idle', startSec: 0 };
     },
     onFrameReady: (readyActionId) => {
-      if (holdTurnFlip && readyActionId !== 'turn') {
+      const wasHoldingTurn = holdTurnFlip && readyActionId !== 'turn';
+      if (wasHoldingTurn) {
         holdTurnFlip = false;
       }
+      if (!wasHoldingTurn || readyActionId !== lastReadyActionId) {
+        beatClipEpoch += 1;
+      }
+      lastReadyActionId = readyActionId;
       applyVisualTransform({ ...lastVisualState, targetAct: readyActionId });
     },
     onClipEnded: (endedId) => {
       if (videoWalk && videoWalk.action === endedId) {
-        physics.setPosition(videoWalk.targetX, physics.getState().y);
+        const finishedWalkLeft = videoWalk.action === 'walk_left';
+        physics.setPosition(videoWalk.targetX, physics.getState().y, { vx: 0, vy: 0 });
+        physics.setKinematicVelocity?.(0, 0);
+        if (finishedWalkLeft) {
+          physics.setFacing(1);
+        }
         videoWalk = null;
+        if (pendingFocusEdgeSide && isFocusActive() && !isSleepingState()) {
+          const sideToTuck = pendingFocusEdgeSide;
+          pendingFocusEdgeSide = null;
+          physics.enterEdgePeek?.(sideToTuck);
+          focusTuckedEdge = true;
+          reportHitRegionsNow();
+        }
       }
-      sm.onClipEnded(endedId);
+      sm.onClipEnded(endedId, {
+        remainingVoiceMs: getRemainingVoiceMs(),
+        allowVoiceRelay: Boolean(!isQuietActive() && !isSleepingState() && bubbleSlot === 'whisper'),
+        actions: inst.skin?.actions
+      });
       if (animPlayer.getCurrentAction() === endedId) {
         const st = physics.getState();
+        const peekSideNow = getEdgePeekSide(st);
         const check = sm.resolve({
-          walking: Boolean(videoWalk) || st.mode === 'walk' || st.mode === 'chase',
+          walking: Boolean(videoWalk) || st.mode === 'walk',
+          activeMoveAction: videoWalk?.action || null,
           thrown: st.mode === 'throw',
           flightSpeed: Math.hypot(st.vx, st.vy),
           nearEdge: st.edge,
-          edgePeekSide: getEdgePeekSide(st),
-          edgePeekHover: Boolean(getEdgePeekSide(st) && edgePeekNear),
+          edgePeekSide: peekSideNow,
+          edgePeekHover: Boolean(peekSideNow && effectiveEdgePeekHover),
           speaking: isVoicePlaying(),
-          enableWander: Boolean(config?.enableWander),
+          speakingStyle: activeBubbleStyle,
+          suppressSpeakingGesture: activeBubbleHasAnim,
+          enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isFocusActive(),
           fixedEnabled: Boolean(inst.cfg.fixedEnabled),
           facing: st.facing,
+          mirrored: lastAppliedFlipX < 0,
           actions: inst.skin?.actions,
           pools: inst.skin?.pools,
-          weights: config?.animationWeights,
+          weights: effectiveAnimationWeights(),
+          context: buildScheduleContext(),
           hasIdleVideo: inst.skin?.actions?.idle?.mode === 'video'
         });
         if (check.shouldFlip) {
@@ -714,17 +1050,27 @@ function createPetActor(petCfg, initialPosition) {
         if (check.shouldStartWander && startWanderFromResolved(check)) {
           return;
         }
+        const nextAct = check.action || 'idle';
+        const nextFlipX = resolveVisualFlipX({ targetAct: nextAct, edgePeekSide: peekSideNow }, physics.getState().facing);
+        const nextBlendMode = resolveSeamBlendMode(endedId, nextAct, {
+          isCrossFlip: nextFlipX !== lastAppliedFlipX,
+          spec: inst.skin?.actions?.[nextAct] || null
+        });
         if (check.action === 'idle') {
           animPlayer.setAction('idle', {
             forceRestart: endedId === 'idle',
             forceLoop: resolveExplicitForceLoop('idle', check.forceLoop),
-            instantReveal: true
+            instantReveal: true,
+            blendMode: nextBlendMode,
+            flipX: nextFlipX
           });
         } else if (check.action) {
           animPlayer.setAction(check.action, {
             forceRestart: check.action === endedId,
             forceLoop: resolveExplicitForceLoop(check.action, check.forceLoop),
-            instantReveal: true
+            instantReveal: nextBlendMode === 'cut',
+            blendMode: nextBlendMode,
+            flipX: nextFlipX
           });
         }
       }
@@ -733,8 +1079,11 @@ function createPetActor(petCfg, initialPosition) {
   animPlayer.setSkin(skin);
 
   let bubbleTimer = null;
+  let bubbleTimerStartedAt = 0;
+  let bubbleTimerRemainingMs = 0;
+  let bubbleHovered = false;
   let bubbleHideTimer = null;
-  let balanceSwapTimer = null;
+  let bubbleInnerRevealTimer = null;
   let bubblePlaybackGuardTimer = null;
   let quoteGraceTimer = null;
   let bubbleSeq = 0;
@@ -744,14 +1093,72 @@ function createPetActor(petCfg, initialPosition) {
   let activeBubbleDurationMs = 4200;
   let activeBubblePersistent = false;
   let activeBubbleAudioVolume = 0.85;
+  let activeBubbleAudioDataUrl = null;
   let bubbleTextStr = '';
-  let bubbleSlot = 'none'; // 'none' | 'whisper' | 'balance' | 'env' | 'work' | 'work-terminal'
-  let balanceData = null;
-  let balancePage = 0;
-  let ongoingWorkBubble = null;
+  let bubbleSlot = 'none'; // 'none' | 'whisper' | 'thinking' | 'notice'
+  let activeBubbleStyle = null;
+  let activeBubbleKind = null;
+  let activeBubbleHasAnim = false;
+  let pendingSayAction = null; // { bubbleId, action, durationMs, timer }
+
+  function clearPendingSayAction({ clearDeferredThinking = false } = {}) {
+    const hadPending = Boolean(pendingSayAction);
+    if (pendingSayAction?.timer) {
+      clearTimeout(pendingSayAction.timer);
+    }
+    pendingSayAction = null;
+    if (clearDeferredThinking && hadPending && sm.getFlags().thinking) {
+      sm.clearThinking?.();
+    }
+  }
+
+  function firePendingSayAction(expectedBubbleId = null) {
+    if (!pendingSayAction) return false;
+    if (expectedBubbleId && pendingSayAction.bubbleId !== expectedBubbleId) return false;
+    const queued = pendingSayAction;
+    clearPendingSayAction();
+    // Atomic handoff from work_thinking -> speaking action on the exact frame audio arrives (zero idle gap!)
+    sm.clearThinking?.();
+    if (sm.getFlags().sleeping) return false;
+    markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: queued.action });
+    const res = sm.triggerExternalAction({
+      action: queued.action,
+      oneShot: true,
+      durationMs: queued.durationMs
+    });
+    if (res?.ok !== false && res?.refused !== 'sleeping') {
+      triggerActionTheater(queued.action, { particlesOnly: true });
+      return true;
+    }
+    return false;
+  }
+
+  function deferSayAction({ bubbleId, action, durationMs, maxWaitMs = 1800 } = {}) {
+    clearPendingSayAction();
+    if (!bubbleId || !action) return;
+    const timer = setTimeout(() => {
+      if (pendingSayAction?.bubbleId === bubbleId) {
+        firePendingSayAction(bubbleId);
+      }
+    }, Math.max(300, Number(maxWaitMs) || 1800));
+    pendingSayAction = { bubbleId, action, durationMs, timer };
+  }
   let lastClickAt = 0;
   let pointerDown = null;
+  let lostCaptureTimer = null;
   let lastSleepZzzAt = 0;
+  let patComboCount = 0;
+  let lastPatComboAt = 0;
+  let hoverStrokeDist = 0;
+  let lastHoverStrokePt = null;
+  let lastHoverStrokeTriggerAt = 0;
+
+  function clearLostCaptureTimer() {
+    if (lostCaptureTimer) {
+      clearTimeout(lostCaptureTimer);
+      lostCaptureTimer = null;
+    }
+  }
 
   function clearQuoteGraceTimer() {
     if (quoteGraceTimer) {
@@ -760,10 +1167,17 @@ function createPetActor(petCfg, initialPosition) {
     }
   }
 
-  function canShowQuoteBubble() {
-    if (!config?.showBubbles) return false;
-    if (todoPanel.isOpen() || (quickChat.isOpen() && !quickChat.isSending())) return false;
-    if (!bubble.hidden && bubbleSlot === 'work-terminal') return false;
+  function clearBubbleInnerTimer() {
+    if (bubbleInnerRevealTimer) {
+      clearTimeout(bubbleInnerRevealTimer);
+      bubbleInnerRevealTimer = null;
+    }
+  }
+
+  function canShowQuoteBubble({ forceShow = false } = {}) {
+    if (!forceShow && !config?.showBubbles) return false;
+    if (!forceShow && quickChat.isOpen() && !quickChat.isSending()) return false;
+    if (!forceShow && !bubble.hidden && bubbleSlot === 'notice') return false;
     return true;
   }
 
@@ -779,6 +1193,7 @@ function createPetActor(petCfg, initialPosition) {
       try {
         a.pause();
         a.removeAttribute('src');
+        a.load();
       } catch {
         // Ignore
       }
@@ -786,22 +1201,31 @@ function createPetActor(petCfg, initialPosition) {
   }
 
   function setVoiceBadgeState(state) {
-    voiceBadge.classList.remove('is-loading', 'is-playing', 'is-failed');
+    voiceBadge.classList.remove('is-loading', 'is-playing', 'is-failed', 'is-replayable');
     if (state === 'loading' || state === '⏳') {
-      voiceBadge.textContent = '';
+      voiceBadge.innerHTML = '';
       voiceBadge.classList.add('is-loading');
       voiceBadge.hidden = false;
+      voiceBadge.title = config?.language === 'ja' ? '音声準備中…' : '语音准备中…';
     } else if (state === 'failed' || state === '🔇') {
-      voiceBadge.textContent = '🔇';
+      voiceBadge.innerHTML = VOICE_MUTED_SVG;
       voiceBadge.classList.add('is-failed');
       voiceBadge.hidden = false;
+      voiceBadge.title = config?.language === 'ja' ? '音声再生失敗' : '语音未就绪';
     } else if (state === 'playing' || state === '🔊') {
-      voiceBadge.textContent = '🔊';
-      voiceBadge.classList.add('is-playing');
+      voiceBadge.innerHTML = VOICE_SPEAKER_SVG;
+      voiceBadge.classList.add('is-playing', 'is-replayable');
       voiceBadge.hidden = false;
+      voiceBadge.title = config?.language === 'ja' ? 'クリックで再生し直す' : '点击重听ことね原声';
+    } else if (state === 'ready') {
+      voiceBadge.innerHTML = VOICE_SPEAKER_SVG;
+      voiceBadge.classList.add('is-replayable');
+      voiceBadge.hidden = false;
+      voiceBadge.title = config?.language === 'ja' ? 'もう一度聴く' : '再听一遍';
     } else {
       voiceBadge.hidden = true;
-      voiceBadge.textContent = '';
+      voiceBadge.innerHTML = '';
+      voiceBadge.title = '';
     }
   }
 
@@ -811,25 +1235,57 @@ function createPetActor(petCfg, initialPosition) {
       clearTimeout(bubbleTimer);
       bubbleTimer = null;
     }
-    if (activeBubblePersistent) return;
+    if (activeBubblePersistent) {
+      bubbleTimerRemainingMs = 0;
+      return;
+    }
+    const clamped = Math.max(1500, Number(delayMs) || 3200);
+    bubbleTimerRemainingMs = clamped;
+    bubbleTimerStartedAt = performance.now();
+    if (bubbleHovered) {
+      return;
+    }
     bubbleTimer = setTimeout(() => {
+      bubbleTimer = null;
+      bubbleTimerRemainingMs = 0;
       if (seq !== bubbleSeq) return;
       inst.hideBubble();
-    }, Math.max(1500, delayMs));
+    }, clamped);
+  }
+
+  function pauseBubbleHideForHover() {
+    bubbleHovered = true;
+    if (bubbleTimer) {
+      clearTimeout(bubbleTimer);
+      bubbleTimer = null;
+      const elapsed = performance.now() - bubbleTimerStartedAt;
+      bubbleTimerRemainingMs = Math.max(1500, bubbleTimerRemainingMs - elapsed);
+    }
+  }
+
+  function resumeBubbleHideAfterHover() {
+    bubbleHovered = false;
+    if (bubble.hidden || activeBubblePersistent || isVoicePlaying()) return;
+    if (!bubbleTimer && bubbleTimerRemainingMs > 0) {
+      scheduleBubbleHide(bubbleSeq, bubbleTimerRemainingMs);
+    }
   }
 
   async function playAudioForCurrentBubble(seq, audioDataUrl, audioVolume) {
     if (seq !== bubbleSeq || bubble.hidden) return;
     stopActiveAudio();
+    activeBubbleAudioDataUrl = audioDataUrl;
     api.claimAudioChannel?.(AUDIO_CHANNEL_ID);
     if (bubbleTimer) {
       clearTimeout(bubbleTimer);
       bubbleTimer = null;
     }
+    bubbleTimerRemainingMs = 0;
     setVoiceBadgeState('🔊');
 
     let settled = false;
     let audio = null;
+    const audioStartedAt = performance.now();
     const finish = (failed = false) => {
       if (settled) return;
       settled = true;
@@ -846,7 +1302,12 @@ function createPetActor(petCfg, initialPosition) {
         setVoiceBadgeState('🔇');
         scheduleBubbleHide(seq, activeBubbleDurationMs);
       } else {
-        scheduleBubbleHide(seq, 1500);
+        if (activeBubbleAudioDataUrl) {
+          setVoiceBadgeState('ready');
+        }
+        const audioElapsedMs = performance.now() - audioStartedAt;
+        const readWaitMs = Math.max(1800, estimateReadingTimeMs(bubbleTextStr) - audioElapsedMs);
+        scheduleBubbleHide(seq, readWaitMs);
       }
     };
 
@@ -895,9 +1356,11 @@ function createPetActor(petCfg, initialPosition) {
     bubble.classList.toggle('align-left', wantLeft);
     bubble.classList.toggle('align-right', wantRight);
     bubble.classList.toggle('below', wantBelow);
+    bubble.classList.toggle('is-edge-clamped', offscreenEdge);
 
     if (offscreenEdge) {
       // Keep the speech bubble fully inside the visible workArea & local window when peeking from screen edges
+      // Uses .is-edge-clamped (--bubble-tx: 0px) instead of inline transform so entrance/pop animations never jump!
       const winMinLocalX = -margins.l + 6;
       const winMaxLocalX = st.size + margins.r - 6;
       const screenMinLocalX = (area.x + 8) - st.x;
@@ -915,7 +1378,6 @@ function createPetActor(petCfg, initialPosition) {
       }
       bubble.style.left = `${Math.round(localLeft)}px`;
       bubble.style.right = 'auto';
-      bubble.style.transform = 'none';
       if (bubbleTail) {
         const visibleMinX = Math.max(0, area.x - st.x);
         const visibleMaxX = Math.min(st.size, (area.x + area.width) - st.x);
@@ -930,7 +1392,6 @@ function createPetActor(petCfg, initialPosition) {
     } else {
       bubble.style.left = '';
       bubble.style.right = '';
-      bubble.style.transform = '';
       if (bubbleTail) {
         bubbleTail.style.left = '';
         bubbleTail.style.right = '';
@@ -953,6 +1414,124 @@ function createPetActor(petCfg, initialPosition) {
     lastReportedPos = { x: Math.round(after.x), y: Math.round(after.y) };
   }
 
+  function renderBubbleActions(actions) {
+    if (!bubbleActions) return;
+    bubbleActions.innerHTML = '';
+    if (!Array.isArray(actions) || actions.length === 0) {
+      bubbleActions.hidden = true;
+      return;
+    }
+    for (const act of actions) {
+      if (!act || !act.id) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bubble-action-btn';
+      if (act.primary || act.variant === 'primary') btn.classList.add('is-primary');
+      if (act.mint || act.variant === 'mint') btn.classList.add('is-mint');
+      btn.textContent = String(act.label || act.id);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        lastUserActivityAt = performance.now();
+        const targetTab = act.payload?.tab ?? act.tab;
+        if (act.id === 'open-settings-ai') {
+          if (typeof api.openSettingsTab === 'function') api.openSettingsTab('ai');
+          else api.openSettingsWindow?.('ai');
+          inst.hideBubble();
+        } else if (act.id === 'open-settings') {
+          if (targetTab && typeof api.openSettingsTab === 'function') api.openSettingsTab(targetTab);
+          else api.openSettingsWindow?.(targetTab);
+          inst.hideBubble();
+        } else if (act.id === 'open-chat') {
+          api.openChatWindow?.(inst.id);
+          inst.hideBubble();
+        } else if (act.id === 'replay-voice') {
+          if (activeBubbleAudioDataUrl && !bubble.hidden) {
+            playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
+          }
+        }
+      });
+      bubbleActions.appendChild(btn);
+    }
+    bubbleActions.hidden = bubbleActions.childElementCount === 0;
+  }
+
+  function spawnActionParticles(actionId) {
+    if (!actionId) return;
+    // Skip legacy t=0 particle dump when the action defines timeline-synced beats!
+    const specBeats = inst.skin?.actions?.[actionId]?.beats;
+    if (Array.isArray(specBeats) && specBeats.length > 0) return;
+    const st = physics.getState();
+    const cx = margins.l + st.size / 2;
+    const cy = margins.t + st.size * 0.32;
+    if (actionId === 'music_groove') {
+      particles.spawn('note', cx, cy, 4);
+    } else if (actionId === 'coin_sparkle' || actionId === 'peek_passbook') {
+      particles.spawn('yen', cx, cy, 4);
+      particles.spawn('sparkle', cx, cy + 10, 4);
+    } else if (actionId === 'bounce_dizzy') {
+      particles.spawn('dizzy_star', cx, margins.t + st.size * 0.16, 4, { durationMs: 3200 });
+    } else if (actionId === 'idol_wink_kiss' || actionId === 'shy_blush') {
+      particles.spawn('heart', cx, cy, 5);
+    } else if (actionId === 'wave_glowstick' || actionId === 'idol_cheer') {
+      particles.spawn('sparkle', cx, cy, 5);
+      particles.spawn('note', cx, cy - 8, 3);
+    } else if (actionId === 'wrap_gift' || actionId === 'eat_pudding' || actionId === 'eat_onigiri') {
+      particles.spawn('sparkle', cx, cy + 8, 4);
+    }
+  }
+
+  function triggerActionTheater(actionId, { isManual = false, particlesOnly = false } = {}) {
+    if (!actionId) return;
+    spawnActionParticles(actionId);
+    if (particlesOnly) return;
+    if (isQuietActive() || isFocusActive() || isSleepingState()) return;
+    if (DAILY_MICRO_THEATER_ACTIONS.has(actionId)) {
+      if (!isManual && (!bubble.hidden || inst.isVoiceBusy() || Math.random() > 0.25)) return;
+      const pair = quotesMod.pickActionMicroQuote?.(actionId, config?.language || 'zh');
+      if (pair?.text) {
+        inst.sayPair(pair, {
+          kind: actionId,
+          force: isManual,
+          hasAnimation: true,
+          durationMs: estimateReadingTimeMs(pair.text)
+        });
+      }
+      return;
+    }
+    if (isManual && MANUAL_ACTION_QUOTE_KIND[actionId]) {
+      inst.sayQuote(MANUAL_ACTION_QUOTE_KIND[actionId], {
+        force: true,
+        hasAnimation: true
+      });
+    }
+  }
+
+  function samplePetBodyAlpha(clientX, clientY) {
+    if (!animPlayer.isCurrentVideoActive?.()) return null;
+    const st = physics.getState();
+    const szNow = st.size || BASE_PET_SIZE;
+    const hx = (clientX - margins.l) / szNow;
+    const hy = (clientY - margins.t) / szNow;
+    // videoCanvas pixels are already mirrored natively via setCanvasFlipX, so sample with flipX: 1
+    return animPlayer.sampleAlphaAtHitbox?.(hx, hy, { flipX: 1, radius: 1 }) ?? null;
+  }
+
+  function brakeVideoWalkIfActive({ withDust = true } = {}) {
+    if (!videoWalk) return false;
+    const dir = videoWalk.targetX >= videoWalk.startX ? 1 : -1;
+    const wasWalkLeft = videoWalk.action === 'walk_left';
+    const st = physics.getState();
+    inst.stopVideoWalk();
+    if (wasWalkLeft) physics.setFacing(1);
+    if (withDust) {
+      particles.spawn('brake_dust', margins.l + st.size / 2, margins.t + st.size * 0.90, 3, { dir, scale: 0.9 });
+      physics.triggerSquash(0.94, 170);
+      tapNudgeTiltDeg = Math.max(-5, Math.min(5, dir * 3.2));
+    }
+    markNextTransition({ blendMode: 'kinetic' });
+    return true;
+  }
+
   const inst = {
     id: petCfg.id,
     cfg: petCfg,
@@ -963,11 +1542,19 @@ function createPetActor(petCfg, initialPosition) {
     visual,
     bubble,
     tooltip,
+    statusBadge,
+    deferredBadge,
     physics,
     sm,
     animPlayer,
     hideTip,
     stopActiveAudio,
+    updateStatusBadge,
+    syncDeferredBadge,
+    triggerActionTheater,
+    samplePetBodyAlpha,
+    buildScheduleContext,
+    effectiveAnimationWeights,
     interruptActiveAudio() {
       const wasPlaying = Boolean(activeAudio);
       stopActiveAudio();
@@ -981,20 +1568,47 @@ function createPetActor(petCfg, initialPosition) {
     alignBubble: alignBubbleToCurrentScreen,
     applySkinGroundOffset,
     applyVisualTransform,
+    resolveVisualFlipX,
     resolveExplicitForceLoop,
     getBubbleSeq: () => bubbleSeq,
     getBubbleSlot: () => bubbleSlot,
+    getActiveBubbleStyle: () => activeBubbleStyle,
+    getActiveBubbleHasAnim: () => activeBubbleHasAnim,
+    getActiveAudioProgress,
+    getRemainingVoiceMs,
+    getSleepStartElapsedMs,
+    markSleepStartBegan: () => { sleepStartBeganAt = performance.now(); },
+    markNextTransition,
+    consumeNextTransition,
+    getBeatClipEpoch: () => beatClipEpoch,
+    deferSayAction,
+    clearPendingSayAction,
     isVoicePlaying,
     isVoiceBusy: () => Boolean(isVoicePlaying() || activeAudio || quoteVoiceInFlight),
     getEdgePeekSide,
     isEdgePeeking,
     startWanderFromResolved,
     getVideoWalk: () => videoWalk,
+    brakeVideoWalkIfActive,
+    getPendingWalkAfterEdgeExit: () => pendingWalkAfterEdgeExit,
+    setPendingWalkAfterEdgeExit: (w) => { pendingWalkAfterEdgeExit = w || null; },
+    clearPendingWalkAfterEdgeExit: () => { pendingWalkAfterEdgeExit = null; },
+    getPendingFocusEdgeSide: () => pendingFocusEdgeSide,
+    setPendingFocusEdgeSide: (side) => { pendingFocusEdgeSide = side === 'left' || side === 'right' ? side : null; },
+    clearPendingFocusEdgeSide: () => { pendingFocusEdgeSide = null; },
+    getEffectiveEdgePeekHover: () => effectiveEdgePeekHover,
+    setEffectiveEdgePeekHover: (v) => { effectiveEdgePeekHover = Boolean(v); },
+    getTapNudgeTiltDeg: () => tapNudgeTiltDeg,
+    setTapNudgeTiltDeg: (v) => { tapNudgeTiltDeg = Number.isFinite(v) ? v : 0; },
     stopVideoWalk() {
+      const wasWalkLeft = videoWalk?.action === 'walk_left';
       videoWalk = null;
       prePlannedWander = null;
+      pendingWalkAfterEdgeExit = null;
+      physics.setKinematicVelocity?.(0, 0);
+      if (wasWalkLeft) physics.setFacing(1);
     },
-    startVideoWalk({ action, targetX, leadSec = 0.75, tailSec = 0.75 }) {
+    startVideoWalk({ action, targetX, leadSec = DEFAULT_WALK_LEAD_SEC, tailSec = DEFAULT_WALK_TAIL_SEC }) {
       const st = physics.getState();
       const walkingLeft = targetX < st.x;
       const effectiveAction = (walkingLeft && action === 'walk' && inst.skin?.actions?.walk_left?.mode === 'video')
@@ -1002,27 +1616,54 @@ function createPetActor(petCfg, initialPosition) {
         : action;
       const spec = inst.skin?.actions?.[effectiveAction];
       if (spec?.mode === 'video') {
-        physics.setFacing(targetX >= st.x ? 1 : -1);
+        const nextFacing = targetX >= st.x ? 1 : -1;
+        physics.setFacing(nextFacing);
+        sm.setActiveMoveAction?.(effectiveAction);
         videoWalk = {
           action: effectiveAction,
           startX: st.x,
           targetX,
-          leadSec,
-          tailSec,
+          leadSec: Number.isFinite(leadSec) ? leadSec : DEFAULT_WALK_LEAD_SEC,
+          tailSec: Number.isFinite(tailSec) ? tailSec : DEFAULT_WALK_TAIL_SEC,
           startedAt: performance.now(),
-          durationMs: Number.isFinite(spec.durationMs) && spec.durationMs > 0 ? spec.durationMs : 6000
+          durationMs: Number.isFinite(spec.durationMs) && spec.durationMs > 0 ? spec.durationMs : 5210
         };
-        animPlayer.setAction(effectiveAction, { forceRestart: true, forceLoop: false, instantReveal: true });
+        const walkFlipX = resolveVisualFlipX({ targetAct: effectiveAction, edgePeekSide: null }, nextFacing);
+        animPlayer.setAction(effectiveAction, {
+          forceRestart: true,
+          forceLoop: false,
+          instantReveal: true,
+          blendMode: 'cut',
+          flipX: walkFlipX
+        });
       } else {
         physics.startWalk(targetX, 122);
       }
     },
     getBubbleText: () => bubbleTextStr,
     isDragging: () => Boolean(pointerDown),
+    isMiddleDragging: () => Boolean(pointerDown && pointerDown.button === 1),
     cancelSlingshotIfActive() {
       if (!pointerDown?.slingshotMode || !pointerDown.moved) return false;
       finishPointer({ pointerId: pointerDown.id, forced: true });
       return true;
+    },
+    handleWindowPointerMove(e) {
+      if (!pointerDown) return;
+      handleDragMoveEvent(e);
+    },
+    handleWindowDragFallbackMove(e) {
+      if (!pointerDown) return;
+      const now = performance.now();
+      if (now - (pointerDown.lastMoveAt || 0) < 10) return;
+      handleDragMoveEvent(e);
+    },
+    handleMainDragCursor(pt) {
+      if (!pointerDown || !pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+      const now = performance.now();
+      // Only act as a fallback when OS pointer capture dropped or DOM pointermove stalled > 28ms
+      if (!pointerDown.captureLost && now - (pointerDown.lastMoveAt || 0) < 28) return;
+      applyDragPoint(pt.x, pt.y, now, { fromMainFallback: true });
     },
     handleWindowPointerEnd(e) {
       if (!pointerDown) return;
@@ -1032,29 +1673,12 @@ function createPetActor(petCfg, initialPosition) {
       if (!pointerDown) return;
       finishPointer({ pointerId: pointerDown.id, forced: true });
     },
-    restoreWorkBubbleIfIdle() {
-      if (ongoingWorkBubble && bubble.hidden && !sm.getFlags().sleeping && !todoPanel.isOpen() && !quickChat.isOpen()) {
-        inst.showBubble(ongoingWorkBubble.text, { slot: 'work', persistent: true });
-      }
-    },
-    setOngoingWorkBubble(entry, extraBubbleOpts = {}) {
-      ongoingWorkBubble = entry && entry.text ? { ...entry } : null;
-      if (!ongoingWorkBubble && bubbleSlot === 'work') {
-        inst.hideBubble({ suppressRestore: true });
-      } else if (
-        ongoingWorkBubble &&
-        (bubble.hidden || bubbleSlot === 'work' || ongoingWorkBubble.level === 'waiting') &&
-        !sm.getFlags().sleeping
-      ) {
-        inst.showBubble(ongoingWorkBubble.text, {
-          slot: 'work',
-          persistent: true,
-          ...extraBubbleOpts
-        });
-      }
-    },
     onBubbleAudio({ bubbleId, audioDataUrl, voiceFailed } = {}) {
-      if (!bubbleId || bubbleId !== activeBubbleId || bubble.hidden) return;
+      if (!bubbleId) return;
+      if (pendingSayAction?.bubbleId === bubbleId) {
+        firePendingSayAction(bubbleId);
+      }
+      if (bubbleId !== activeBubbleId || bubble.hidden) return;
       const seq = bubbleSeq;
       if (bubblePlaybackGuardTimer) {
         clearTimeout(bubblePlaybackGuardTimer);
@@ -1071,12 +1695,20 @@ function createPetActor(petCfg, initialPosition) {
         scheduleBubbleHide(seq, activeBubbleDurationMs);
       }
     },
-    hideBubble({ suppressRestore = false, immediate = false } = {}) {
+    hideBubble({ immediate = false } = {}) {
+      if (bubbleSlot === 'thinking') {
+        sm.clearThinking?.();
+      }
       const seq = ++bubbleSeq;
       quoteVoiceSeq += 1;
       clearQuoteGraceTimer();
+      clearBubbleInnerTimer();
+      clearPendingSayAction({ clearDeferredThinking: true });
       quoteVoiceInFlight = false;
       activeBubbleId = null;
+      activeBubbleAudioDataUrl = null;
+      bubbleHovered = false;
+      bubbleTimerRemainingMs = 0;
       stopActiveAudio();
       if (bubbleTimer) {
         clearTimeout(bubbleTimer);
@@ -1086,25 +1718,27 @@ function createPetActor(petCfg, initialPosition) {
         clearTimeout(bubbleHideTimer);
         bubbleHideTimer = null;
       }
-      if (balanceSwapTimer) {
-        clearTimeout(balanceSwapTimer);
-        balanceSwapTimer = null;
-      }
       bubbleTextStr = '';
       bubbleSlot = 'none';
-      balanceData = null;
-      balancePage = 0;
+      activeBubbleStyle = null;
+      activeBubbleKind = null;
+      activeBubbleHasAnim = false;
 
       const finishHide = () => {
         if (seq !== bubbleSeq) return;
-        bubble.classList.remove('is-on', 'is-popping', 'is-fading');
+        bubble.classList.remove('is-on', 'is-popping', 'is-fading', 'is-edge-clamped', 'is-meme-only', 'has-inner');
         bubble.hidden = true;
+        if (bubbleInnerDivider) bubbleInnerDivider.hidden = true;
+        if (bubbleInner) {
+          bubbleInner.classList.remove('is-revealed');
+          bubbleInner.hidden = true;
+        }
+        if (bubbleInnerText) bubbleInnerText.textContent = '';
         bubbleMeme.hidden = true;
         bubbleMeme.removeAttribute('src');
+        renderBubbleActions(null);
         setVoiceBadgeState(null);
-        if (!suppressRestore && ongoingWorkBubble && !sm.getFlags().sleeping && !todoPanel.isOpen() && !quickChat.isOpen()) {
-          inst.showBubble(ongoingWorkBubble.text, { slot: 'work', persistent: true });
-        }
+        syncDeferredBadge();
         reportHitRegionsNow();
       };
 
@@ -1119,72 +1753,67 @@ function createPetActor(petCfg, initialPosition) {
       bubbleHideTimer = setTimeout(() => {
         bubbleHideTimer = null;
         finishHide();
-      }, 180);
+      }, 150);
     },
     popBubble() {
       if (bubble.hidden || bubble.classList.contains('is-popping') || bubble.classList.contains('is-fading')) return;
-      const wasWork = bubbleSlot === 'work';
+      if (bubbleSlot === 'thinking') {
+        sm.clearThinking?.();
+      }
+      const bRect = bubble.getBoundingClientRect();
       quoteVoiceSeq += 1;
       clearQuoteGraceTimer();
+      clearBubbleInnerTimer();
+      clearPendingSayAction({ clearDeferredThinking: true });
       quoteVoiceInFlight = false;
       stopActiveAudio();
       if (bubbleTimer) {
         clearTimeout(bubbleTimer);
         bubbleTimer = null;
       }
-      if (wasWork) {
-        ongoingWorkBubble = null;
-      }
+      bubbleTimerRemainingMs = 0;
       const seq = bubbleSeq;
       bubble.classList.add('is-popping');
+      reportHitRegionsNow();
+      playSfx('bubble_pop');
+      if (bRect.width > 0 && bRect.height > 0) {
+        particles.spawn('pop_ring', bRect.left + bRect.width / 2, bRect.top + bRect.height / 2, 1, {
+          maxRadius: Math.max(24, Math.min(54, Math.min(bRect.width, bRect.height) * 0.45))
+        });
+      }
       bubbleTimer = setTimeout(() => {
         if (seq !== bubbleSeq) return;
-        inst.hideBubble({ suppressRestore: true, immediate: true });
-      }, 420);
-    },
-    cycleBalancePage() {
-      if (bubbleSlot !== 'balance' || !balanceData?.available) return false;
-      if (balanceSwapTimer) clearTimeout(balanceSwapTimer);
-      if (bubbleTimer) clearTimeout(bubbleTimer);
-      const seq = bubbleSeq;
-      bubble.classList.add('is-fading');
-      balanceSwapTimer = setTimeout(() => {
-        balanceSwapTimer = null;
-        if (seq !== bubbleSeq || bubble.hidden || bubbleSlot !== 'balance' || !balanceData?.available) return;
-        balancePage = (balancePage + 1) % 3;
-        bubbleText.innerHTML = renderBalanceCardHtml(balanceData, balancePage, config?.language || 'zh');
-        bubble.classList.remove('is-fading');
-        alignBubbleToCurrentScreen();
-        reportHitRegionsNow();
-      }, 200);
-      scheduleBubbleHide(seq, 10_000);
-      return true;
+        inst.hideBubble({ immediate: true });
+      }, 310);
     },
     async showBubble(text, {
       durationMs = 4200,
       memeUrl = null,
+      inner = null,
       bubbleId = null,
       voicePending = false,
       audioDataUrl = null,
       audioVolume = 0.85,
       voiceFailed = false,
-      weather = null,
-      balance = null,
+      actions = null,
       slot = null,
+      style = null,
+      kind = null,
+      hasAnimation = false,
       persistent = false,
       forceShow = false,
       _quoteVoiceSeq = undefined
     } = {}) {
-      if (!text && !weather && !balance) return;
+      if (!text && !memeUrl) return;
       if (!forceShow && !config?.showBubbles) return;
-      // Single-slot overlay exclusion: never stack speech bubble over open Todo or Quick-Chat
+      // Single-slot overlay exclusion: never stack speech bubble over open Quick-Chat
       // (allow chat reply arriving while quickChat is still finishing submit, or forced recovery/quiet notices)
-      if (!forceShow && (todoPanel.isOpen() || (quickChat.isOpen() && !quickChat.isSending()))) {
+      if (!forceShow && quickChat.isOpen() && !quickChat.isSending()) {
         return;
       }
-      const nextSlot = slot || (weather ? 'env' : balance ? 'balance' : 'whisper');
-      const rank = { 'work-terminal': 5, whisper: 4, balance: 3, env: 2, work: 1, none: 0 };
-      if (!forceShow && !bubble.hidden && bubbleSlot === 'work-terminal' && (rank[nextSlot] || 0) < rank['work-terminal']) {
+      const nextSlot = slot || 'whisper';
+      const rank = { notice: 5, whisper: 4, thinking: 1, none: 0 };
+      if (!forceShow && !bubble.hidden && bubbleSlot === 'notice' && (rank[nextSlot] || 0) < rank.notice) {
         return;
       }
 
@@ -1193,6 +1822,10 @@ function createPetActor(petCfg, initialPosition) {
         quoteVoiceSeq += 1;
         clearQuoteGraceTimer();
         quoteVoiceInFlight = false;
+      }
+      clearBubbleInnerTimer();
+      if (!bubbleId || pendingSayAction?.bubbleId !== bubbleId) {
+        clearPendingSayAction({ clearDeferredThinking: true });
       }
       stopActiveAudio();
       if (bubbleTimer) {
@@ -1203,10 +1836,7 @@ function createPetActor(petCfg, initialPosition) {
         clearTimeout(bubbleHideTimer);
         bubbleHideTimer = null;
       }
-      if (balanceSwapTimer) {
-        clearTimeout(balanceSwapTimer);
-        balanceSwapTimer = null;
-      }
+      bubbleTimerRemainingMs = 0;
 
       activeBubbleId = bubbleId || null;
       activeBubbleDurationMs = Math.max(1500, Number(durationMs) || 4200);
@@ -1214,19 +1844,49 @@ function createPetActor(petCfg, initialPosition) {
       activeBubbleAudioVolume = Number.isFinite(audioVolume)
         ? audioVolume
         : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
+      activeBubbleAudioDataUrl = audioDataUrl || null;
+      activeBubbleStyle = style || null;
+      activeBubbleKind = kind || null;
+      activeBubbleHasAnim = Boolean(hasAnimation);
 
       bubbleSlot = nextSlot;
-      balanceData = balance?.available ? balance : null;
-      balancePage = 0;
       const cleanText = stripBubbleMarkdown(text);
-      bubbleTextStr = cleanText || (weather ? `${weather.city} ${weather.temp}°C` : '');
-      if (weather) {
-        bubbleText.innerHTML = renderWeatherCardHtml(weather, config?.language || 'zh');
-      } else if (balanceData) {
-        bubbleText.innerHTML = renderBalanceCardHtml(balanceData, 0, config?.language || 'zh');
-      } else {
-        bubbleText.textContent = cleanText;
+      const explicitInner = typeof inner === 'string' ? stripBubbleMarkdown(inner) : null;
+      const split = splitBubbleInnerThought(cleanText, explicitInner);
+      bubbleTextStr = explicitInner && split.inner ? `${cleanText}（${split.inner}）` : cleanText;
+
+      const isMemeOnly = Boolean(memeUrl && !cleanText && !split.inner);
+      bubble.classList.toggle('is-meme-only', isMemeOnly);
+      if (bubbleNameplate) {
+        bubbleNameplate.hidden = isMemeOnly;
       }
+      bubbleText.textContent = split.main;
+      bubbleText.hidden = !split.main;
+
+      if (split.inner && bubbleInner && bubbleInnerText && bubbleInnerDivider) {
+        bubble.classList.add('has-inner');
+        bubbleInnerDivider.hidden = false;
+        if (bubbleInnerTag) {
+          bubbleInnerTag.textContent = config?.language === 'ja' ? '心の声' : '小声';
+        }
+        bubbleInnerText.textContent = split.inner;
+        bubbleInner.classList.remove('is-revealed');
+        bubbleInner.hidden = false;
+        bubbleInnerRevealTimer = setTimeout(() => {
+          bubbleInnerRevealTimer = null;
+          if (seq !== bubbleSeq || bubble.hidden) return;
+          bubbleInner.classList.add('is-revealed');
+        }, 160);
+      } else {
+        bubble.classList.remove('has-inner');
+        if (bubbleInnerDivider) bubbleInnerDivider.hidden = true;
+        if (bubbleInner) {
+          bubbleInner.classList.remove('is-revealed');
+          bubbleInner.hidden = true;
+        }
+        if (bubbleInnerText) bubbleInnerText.textContent = '';
+      }
+
       if (memeUrl) {
         bubbleMeme.src = memeUrl;
         bubbleMeme.hidden = false;
@@ -1234,6 +1894,7 @@ function createPetActor(petCfg, initialPosition) {
         bubbleMeme.hidden = true;
         bubbleMeme.removeAttribute('src');
       }
+      renderBubbleActions(actions);
 
       if (audioDataUrl) setVoiceBadgeState('playing');
       else if (voicePending) setVoiceBadgeState('loading');
@@ -1242,6 +1903,10 @@ function createPetActor(petCfg, initialPosition) {
 
       bubble.classList.remove('is-popping', 'is-fading');
       bubble.hidden = false;
+      if (deferredBadge) {
+        deferredBadge.classList.remove('is-on');
+        deferredBadge.hidden = true;
+      }
       alignBubbleToCurrentScreen();
       requestAnimationFrame(() => {
         if (seq !== bubbleSeq || bubble.hidden) return;
@@ -1260,7 +1925,7 @@ function createPetActor(petCfg, initialPosition) {
           if (seq !== bubbleSeq || bubble.hidden) return;
           setVoiceBadgeState('🔇');
           scheduleBubbleHide(seq, activeBubbleDurationMs);
-        }, PLAYBACK_WAIT_MAX_MS);
+        }, VOICE_PENDING_TIMEOUT_MS);
         return;
       }
 
@@ -1268,7 +1933,160 @@ function createPetActor(petCfg, initialPosition) {
         scheduleBubbleHide(seq, activeBubbleDurationMs);
       }
     },
+    sayPair(pair, opts = {}) {
+      if (!pair?.text) return { shown: false, spokeVoice: false };
+      if (isQuietActive() && !opts.bypassQuiet) return { shown: false, spokeVoice: false };
+      const forceShow = Boolean(opts.forceShow);
+      if (!canShowQuoteBubble({ forceShow })) return { shown: false, spokeVoice: false };
+
+      const kind = opts.kind || 'whisper';
+      const style = pair.style || opts.style || null;
+      const hasAnimation = Boolean(opts.hasAnimation);
+      const durationMs = opts.durationMs || estimateReadingTimeMs(pair.text);
+      const isSleepEntry = kind === 'sleep';
+      const isSleepMumble = kind === 'sleep_mumble' || kind === 'sleep_refuse';
+      const allowWhileSleeping = isSleepEntry || (isSleepMumble && Boolean(opts.allowSleepVoice));
+      const isSleepingSilent = (sm.getFlags().sleeping && !allowWhileSleeping) || (isSleepMumble && !opts.allowSleepVoice);
+      const volumeScale = Number.isFinite(opts.volumeScale)
+        ? opts.volumeScale
+        : (isSleepEntry ? 0.65 : isSleepMumble ? 0.45 : 1);
+      const wantVoice = Boolean(
+        !opts.silent &&
+        !isSleepingSilent &&
+        !isQuietActive() &&
+        config?.voice?.enabled &&
+        config?.voice?.quoteVoiceEnabled !== false &&
+        typeof api.speakQuote === 'function'
+      );
+
+      if (!wantVoice) {
+        const seqBefore = bubbleSeq;
+        inst.showBubble(pair.text, {
+          durationMs,
+          slot: opts.slot || null,
+          style,
+          kind,
+          hasAnimation,
+          actions: opts.actions || null,
+          forceShow
+        });
+        if (bubbleSeq === seqBefore || bubble.hidden) return { shown: false, spokeVoice: false };
+        return { shown: true, spokeVoice: false };
+      }
+
+      // Race TTS against a short 180ms grace window so precached/local clips (<5ms) reveal bubble + audio + speaking gesture on the exact same frame!
+      clearQuoteGraceTimer();
+      const myVoiceSeq = ++quoteVoiceSeq;
+      quoteVoiceInFlight = true;
+      let bubbleShownSeq = null;
+
+      quoteGraceTimer = setTimeout(() => {
+        quoteGraceTimer = null;
+        if (myVoiceSeq !== quoteVoiceSeq) return;
+        if (sm.getFlags().sleeping && !allowWhileSleeping) return;
+        if (!canShowQuoteBubble({ forceShow })) return;
+        const before = bubbleSeq;
+        inst.showBubble(pair.text, {
+          durationMs,
+          slot: opts.slot || null,
+          style,
+          kind,
+          hasAnimation,
+          voicePending: true,
+          actions: opts.actions || null,
+          forceShow,
+          _quoteVoiceSeq: myVoiceSeq
+        });
+        if (bubbleSeq !== before && !bubble.hidden) {
+          bubbleShownSeq = bubbleSeq;
+        }
+      }, QUOTE_VOICE_GRACE_MS);
+
+      api.speakQuote({
+        petId: inst.id,
+        text: pair.text,
+        voiceText: pair.voiceText || pair.text,
+        style,
+        mood: kind
+      }).then((res) => {
+        if (myVoiceSeq !== quoteVoiceSeq) return;
+        clearQuoteGraceTimer();
+        quoteVoiceInFlight = false;
+        if (res?.superseded) return;
+        if (sm.getFlags().sleeping && !allowWhileSleeping) return;
+
+        const src = res?.audioDataUrl || res?.dataUrl || null;
+        const baseVol = Number.isFinite(res?.volume)
+          ? res.volume
+          : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
+        const vol = Math.max(0, Math.min(1, baseVol * volumeScale));
+
+        if (bubbleShownSeq === null) {
+          if (!canShowQuoteBubble({ forceShow })) return;
+          inst.showBubble(pair.text, {
+            durationMs,
+            slot: opts.slot || null,
+            style,
+            kind,
+            hasAnimation,
+            audioDataUrl: src,
+            audioVolume: vol,
+            voiceFailed: Boolean(!src && res?.voiceFailed),
+            actions: opts.actions || null,
+            forceShow,
+            _quoteVoiceSeq: myVoiceSeq
+          });
+          return;
+        }
+
+        if (bubbleShownSeq !== bubbleSeq || bubble.hidden) return;
+        if (bubblePlaybackGuardTimer) {
+          clearTimeout(bubblePlaybackGuardTimer);
+          bubblePlaybackGuardTimer = null;
+        }
+        if (src) {
+          playAudioForCurrentBubble(bubbleShownSeq, src, vol);
+        } else if (res?.voiceFailed) {
+          setVoiceBadgeState('failed');
+          scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
+        } else {
+          setVoiceBadgeState(null);
+          scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
+        }
+      }).catch(() => {
+        if (myVoiceSeq !== quoteVoiceSeq) return;
+        clearQuoteGraceTimer();
+        quoteVoiceInFlight = false;
+        if (bubbleShownSeq === null) {
+          if ((!sm.getFlags().sleeping || allowWhileSleeping) && canShowQuoteBubble({ forceShow })) {
+            inst.showBubble(pair.text, {
+              durationMs,
+              slot: opts.slot || null,
+              style,
+              kind,
+              hasAnimation,
+              voiceFailed: true,
+              actions: opts.actions || null,
+              forceShow,
+              _quoteVoiceSeq: myVoiceSeq
+            });
+          }
+          return;
+        }
+        if (bubbleShownSeq === bubbleSeq && !bubble.hidden) {
+          if (bubblePlaybackGuardTimer) {
+            clearTimeout(bubblePlaybackGuardTimer);
+            bubblePlaybackGuardTimer = null;
+          }
+          setVoiceBadgeState('failed');
+          scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
+        }
+      });
+
+      return { shown: true, spokeVoice: true };
+    },
     sayQuote(kind, opts = {}) {
+      if (isQuietActive() && !opts.bypassQuiet) return { shown: false, spokeVoice: false };
       const lang = config?.language || 'zh';
       let pair = null;
       if (typeof quotePicker.pickPair === 'function') {
@@ -1294,126 +2112,10 @@ function createPetActor(petCfg, initialPosition) {
         }
       }
       if (!pair?.text) return { shown: false, spokeVoice: false };
-      if (!canShowQuoteBubble()) return { shown: false, spokeVoice: false };
-
-      const durationMs = opts.durationMs || 4000;
-      const isSleepingSilent = sm.getFlags().sleeping || kind === 'sleep' || kind === 'sleep_mumble';
-      const wantVoice = Boolean(
-        !opts.silent &&
-        !isSleepingSilent &&
-        config?.voice?.enabled &&
-        config?.voice?.quoteVoiceEnabled !== false &&
-        typeof api.speakQuote === 'function'
-      );
-
-      if (!wantVoice) {
-        const seqBefore = bubbleSeq;
-        inst.showBubble(pair.text, { durationMs });
-        if (bubbleSeq === seqBefore || bubble.hidden) return { shown: false, spokeVoice: false };
-        return { shown: true, spokeVoice: false };
-      }
-
-      // Race TTS against a short 180ms grace window so precached/local clips (<5ms) reveal bubble + audio + speaking gesture on the exact same frame!
-      clearQuoteGraceTimer();
-      const myVoiceSeq = ++quoteVoiceSeq;
-      quoteVoiceInFlight = true;
-      let bubbleShownSeq = null;
-
-      quoteGraceTimer = setTimeout(() => {
-        quoteGraceTimer = null;
-        if (myVoiceSeq !== quoteVoiceSeq) return;
-        if (sm.getFlags().sleeping && !isSleepingSilent) return;
-        if (!canShowQuoteBubble()) return;
-        const before = bubbleSeq;
-        inst.showBubble(pair.text, {
-          durationMs,
-          voicePending: true,
-          _quoteVoiceSeq: myVoiceSeq
-        });
-        if (bubbleSeq !== before && !bubble.hidden) {
-          bubbleShownSeq = bubbleSeq;
-        }
-      }, QUOTE_VOICE_GRACE_MS);
-
-      api.speakQuote({
-        petId: inst.id,
-        text: pair.text,
-        voiceText: pair.voiceText || pair.text,
-        style: pair.style,
-        mood: kind
-      }).then((res) => {
-        if (myVoiceSeq !== quoteVoiceSeq) return;
-        clearQuoteGraceTimer();
-        quoteVoiceInFlight = false;
-        if (res?.superseded) return;
-        if (sm.getFlags().sleeping && !isSleepingSilent) return;
-
-        const src = res?.audioDataUrl || res?.dataUrl || null;
-        const vol = Number.isFinite(res?.volume)
-          ? res.volume
-          : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
-
-        if (bubbleShownSeq === null) {
-          if (!canShowQuoteBubble()) return;
-          inst.showBubble(pair.text, {
-            durationMs,
-            audioDataUrl: src,
-            audioVolume: vol,
-            voiceFailed: Boolean(!src && res?.voiceFailed),
-            _quoteVoiceSeq: myVoiceSeq
-          });
-          return;
-        }
-
-        if (bubbleShownSeq !== bubbleSeq || bubble.hidden) return;
-        if (bubblePlaybackGuardTimer) {
-          clearTimeout(bubblePlaybackGuardTimer);
-          bubblePlaybackGuardTimer = null;
-        }
-        if (src) {
-          playAudioForCurrentBubble(bubbleShownSeq, src, vol);
-        } else if (res?.voiceFailed) {
-          setVoiceBadgeState('failed');
-          scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
-        } else {
-          setVoiceBadgeState(null);
-          scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
-        }
-      }).catch(() => {
-        if (myVoiceSeq !== quoteVoiceSeq) return;
-        clearQuoteGraceTimer();
-        quoteVoiceInFlight = false;
-        if (bubbleShownSeq === null) {
-          if (!sm.getFlags().sleeping && canShowQuoteBubble()) {
-            inst.showBubble(pair.text, {
-              durationMs,
-              voiceFailed: true,
-              _quoteVoiceSeq: myVoiceSeq
-            });
-          }
-          return;
-        }
-        if (bubbleShownSeq === bubbleSeq && !bubble.hidden) {
-          if (bubblePlaybackGuardTimer) {
-            clearTimeout(bubblePlaybackGuardTimer);
-            bubblePlaybackGuardTimer = null;
-          }
-          setVoiceBadgeState('failed');
-          scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
-        }
-      });
-
-      return { shown: true, spokeVoice: true };
+      return inst.sayPair(pair, { ...opts, kind });
     },
     updateConfig(nextPetCfg) {
       inst.cfg = nextPetCfg;
-      const nextSkin = getSkinForPet(nextPetCfg);
-      if (nextSkin && nextSkin.id !== inst.skin?.id) {
-        inst.skin = nextSkin;
-        applySkinGroundOffset(nextSkin);
-        animPlayer.setSkin(nextSkin);
-        sfx.setCustomSfx(nextSkin.customSfx);
-      }
       const nextSize = nextPetCfg.size || BASE_PET_SIZE;
       const nextDims = getWinCssDims(nextSize);
       margins = nextDims.margins;
@@ -1461,10 +2163,69 @@ function createPetActor(petCfg, initialPosition) {
     reportHitRegionsNow();
   });
 
+  bubble.addEventListener('pointerenter', () => {
+    pauseBubbleHideForHover();
+  });
+  bubble.addEventListener('pointerleave', () => {
+    resumeBubbleHideAfterHover();
+  });
+
+  voiceBadge?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activeBubbleAudioDataUrl && !bubble.hidden) {
+      lastUserActivityAt = performance.now();
+      playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
+    }
+  });
+
   bubble.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (inst.cycleBalancePage()) return;
     inst.popBubble();
+  });
+
+  deferredBadge?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    lastUserActivityAt = performance.now();
+    const lang = config?.language === 'ja' ? 'ja' : 'zh';
+    let items = Array.isArray(deferredDigest?.items) ? deferredDigest.items : [];
+    let voiceText = deferredDigest?.voiceText || '';
+    let voiceStyle = deferredDigest?.style || 'Warm';
+    if (items.length === 0 && typeof api.getQuietDeferred === 'function') {
+      try {
+        const res = await api.getQuietDeferred();
+        if (Array.isArray(res?.items)) items = res.items;
+        else if (Array.isArray(res)) items = res;
+        if (res?.voiceText) voiceText = res.voiceText;
+      } catch {
+        // Ignore
+      }
+    }
+    const ids = items.map((it) => it?.id).filter((id) => id !== undefined && id !== null);
+    try {
+      await api.ackQuietDeferred?.(ids.length > 0 ? ids : undefined);
+    } catch {
+      // Ignore
+    }
+    const count = Math.max(items.length, Number(deferredDigest?.count) || 0);
+    deferredDigest = { count: 0, items: [], voiceText: '', style: 'Warm' };
+    syncDeferredBadge();
+
+    const header = lang === 'ja'
+      ? `プロデューサー、おつかれさまです♪ 静かにしていた間に${count}件メモしておきましたよ！`
+      : `制作人辛苦啦♪ 刚才安静模式期间，ことね帮你记下了 ${count} 条备忘哦：`;
+    const lines = items.slice(0, 5).map((it) => {
+      const label = typeof it === 'string' ? it : (it?.summary || it?.text || it?.title || '');
+      return label ? `· ${label}` : '';
+    }).filter(Boolean);
+    if (items.length > 5) {
+      lines.push(lang === 'ja' ? `…ほか ${items.length - 5} 件` : `…其余 ${items.length - 5} 条`);
+    }
+    const body = lines.length > 0 ? `${header}\n${lines.join('\n')}` : header;
+    const staticVoice = voiceText || quotesMod.STATIC_SYSTEM_VOICES?.quiet_report?.ja || '';
+    inst.sayPair(
+      { text: body, voiceText: staticVoice || body, style: voiceStyle },
+      { kind: 'quiet_report', slot: 'notice', force: true, forceShow: true, durationMs: Math.max(8500, estimateReadingTimeMs(body)) }
+    );
   });
 
   hitbox.addEventListener('pointerenter', (e) => {
@@ -1476,6 +2237,8 @@ function createPetActor(petCfg, initialPosition) {
   });
   hitbox.addEventListener('pointerleave', () => {
     hovered = false;
+    hoverStrokeDist = 0;
+    lastHoverStrokePt = null;
     if (typeof api.onEdgeProximity !== 'function') {
       clearEdgePeekNear();
     }
@@ -1511,23 +2274,23 @@ function createPetActor(petCfg, initialPosition) {
     if (!file) return;
     if (file.size > MAX_DROP_IMAGE_BYTES) {
       const msg = config?.language === 'ja'
-        ? '画像は5MB以内にしてくださいっす！'
+        ? '画像は5MB以内にしてくださいねっ！'
         : '图片太大啦，请控制在 5MB 以内哦！';
       inst.showBubble(msg, { durationMs: 3600 });
       return;
     }
     if (sm.getFlags().sleeping) {
-      inst.sayQuote('sleep_mumble', { force: true });
+      inst.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       quickChat.open({ initialImageDataUrl: typeof reader.result === 'string' ? reader.result : null });
-      positionFloatingPanel(els.quickChatHost, 292);
+      positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
     };
     reader.onerror = () => {
       quickChat.open();
-      positionFloatingPanel(els.quickChatHost, 292);
+      positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
     };
     reader.readAsDataURL(file);
   });
@@ -1541,7 +2304,23 @@ function createPetActor(petCfg, initialPosition) {
       }
       return;
     }
-    api.openContextMenu({ petId: inst.id, x: e.clientX, y: e.clientY });
+    if (e.shiftKey) {
+      starRing.close({ immediate: true });
+      api.openContextMenu({ petId: inst.id, x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (starRing.isOpen()) {
+      starRing.close();
+      return;
+    }
+    const preState = physics.getState();
+    if (preState.mode !== 'throw' && !isEdgePeeking(preState)) {
+      const alpha = samplePetBodyAlpha(e.clientX, e.clientY);
+      if (Number.isFinite(alpha) && alpha < 24) {
+        return;
+      }
+    }
+    openStarRingAt(e.clientX, e.clientY);
   });
 
   hitbox.addEventListener('pointerdown', (e) => {
@@ -1552,25 +2331,37 @@ function createPetActor(petCfg, initialPosition) {
       }
       return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0 && e.button !== 1) return;
+    if (starRing.isOpen()) {
+      starRing.close();
+    }
+    const preState = physics.getState();
+    const now = performance.now();
+    // Pixel-alpha click guard: ignore transparent padding clicks on awake standing WebM clips
+    if (e.button === 0 && preState.mode !== 'throw' && !isEdgePeeking(preState)) {
+      const alpha = samplePetBodyAlpha(e.clientX, e.clientY);
+      if (Number.isFinite(alpha) && alpha < 24) {
+        return;
+      }
+    }
     e.preventDefault();
+    lastUserActivityAt = now;
     hideTip();
     try {
       hitbox.setPointerCapture(e.pointerId);
     } catch {
       // Ignore capture errors
     }
-    inst.stopVideoWalk();
+    // Defer stopping videoWalk until drag or click intent is confirmed (prevents walk -> idle flash -> pat double-jump!)
 
     // Mid-air high-speed catch Kotone bonus (local coordinates inside this window)
-    const preState = physics.getState();
     let catchFired = false;
     if (preState.mode === 'throw') {
       const grabSpeed = Math.hypot(preState.vx, preState.vy);
       if (grabSpeed >= 400) {
         catchFired = true;
         particles.spawn('sparkle', e.clientX, e.clientY, 12);
-        sfx.play('coin');
+        playSfx('cheer');
         spawnCatchScorePopup(e.clientX, e.clientY, grabSpeed, config?.language || 'zh');
       }
       if (typeof physics.stopThrow === 'function') {
@@ -1580,27 +2371,44 @@ function createPetActor(petCfg, initialPosition) {
       }
     }
 
-    // Exact dsh-pet slingshot: 200ms double-press window, does NOT hijack rapid taps until dragged >= 5px!
-    const now = performance.now();
-    const isDoubleClickHold =
+    // Conflict-free slingshot activation:
+    //   1) Direct: Middle-button drag OR Shift+LMB drag
+    //   2) Double-press hold: 2nd press within SLINGSHOT_DOUBLE_WINDOW_MS upgrades ONLY after >=120ms hold & >=14px pull
+    const canSlingshot =
       !sm.getFlags().sleeping &&
       !isEdgePeeking(preState) &&
-      config?.physics?.slingshotEnabled !== false &&
-      (now - lastClickAt < SLINGSHOT_DOUBLE_MS);
-    lastClickAt = isDoubleClickHold ? 0 : now;
+      config?.physics?.slingshotEnabled !== false;
+    const directSlingshot = canSlingshot && (e.button === 1 || (e.button === 0 && e.shiftKey));
+    const doubleCandidate =
+      !directSlingshot &&
+      e.button === 0 &&
+      canSlingshot &&
+      (now - lastClickAt < SLINGSHOT_DOUBLE_WINDOW_MS);
+    if (directSlingshot || doubleCandidate) {
+      lastClickAt = 0;
+    } else if (e.button === 0) {
+      lastClickAt = now;
+    }
 
     // CRITICAL: use screenX/Y converted to hull-CSS space so moving the OS window never creates feedback jitter!
+    clearLostCaptureTimer();
     const downHull = toHullCss(e.screenX, e.screenY);
     pointerDown = {
       id: e.pointerId,
+      button: e.button,
       startHullX: downHull.x,
       startHullY: downHull.y,
+      downClientX: e.clientX,
+      downClientY: e.clientY,
       downAt: now,
+      lastMoveAt: now,
+      captureLost: false,
       anchorX: preState.x + preState.size / 2,
       anchorY: preState.y + preState.size / 2,
       moved: false,
       catchFired,
-      slingshotMode: isDoubleClickHold
+      slingshotMode: directSlingshot,
+      slingshotCandidate: doubleCandidate
     };
     if (!lastSentInteractive && typeof api.setInteractive === 'function') {
       lastSentInteractive = true;
@@ -1609,47 +2417,73 @@ function createPetActor(petCfg, initialPosition) {
     reportHitRegionsNow();
   });
 
-  hitbox.addEventListener('pointermove', (e) => {
-    if (!pointerDown) {
-      if (typeof api.onEdgeProximity !== 'function' && isEdgePeeking()) {
-        setEdgePeekProximity(true, { allowGreet: false });
-      }
-      showTipAt(e.clientX, e.clientY);
-      return;
-    }
-    if (e.pointerId !== pointerDown.id) return;
-    if (e.buttons === 0) {
-      finishPointer(e);
-      return;
-    }
+  function clampSlingshotHullTarget(hullX, hullY) {
+    if (!slingshot?.active) return { x: hullX, y: hullY };
+    const dx = hullX - slingshot.anchorX;
+    const dy = hullY - slingshot.anchorY;
+    const dist = Math.hypot(dx, dy);
+    const maxPull = Math.min(margins.l, 175);
+    if (dist <= maxPull || dist < 1e-6) return { x: hullX, y: hullY };
+    const ratio = maxPull / dist;
+    return {
+      x: slingshot.anchorX + dx * ratio,
+      y: slingshot.anchorY + dy * ratio
+    };
+  }
 
-    const curHull = toHullCss(e.screenX, e.screenY);
-    const dist = Math.hypot(curHull.x - pointerDown.startHullX, curHull.y - pointerDown.startHullY);
-    if (!pointerDown.moved && dist >= DRAG_THRESHOLD_PX) {
+  function applyDragPoint(hullX, hullY, now, { fromMainFallback = false } = {}) {
+    if (!pointerDown) return;
+    if (!fromMainFallback) {
+      pointerDown.lastMoveAt = now;
+      clearLostCaptureTimer();
+    }
+    const dist = Math.hypot(hullX - pointerDown.startHullX, hullY - pointerDown.startHullY);
+    if (!pointerDown.moved) {
+      if (pointerDown.slingshotCandidate) {
+        if (dist < SLINGSHOT_MIN_PULL_PX) return;
+        if (now - pointerDown.downAt >= SLINGSHOT_HOLD_MS) {
+          pointerDown.slingshotMode = true;
+        }
+        pointerDown.slingshotCandidate = false;
+      } else if (dist < DRAG_THRESHOLD_PX) {
+        return;
+      }
       pointerDown.moved = true;
+      lastUserActivityAt = now;
+      pendingFocusEdgeSide = null;
+      pendingWalkAfterEdgeExit = null;
+      clearPendingSayAction({ clearDeferredThinking: true });
+      brakeVideoWalkIfActive({ withDust: true });
       clearEdgePeekNear();
       hitbox.classList.add('dragging');
       if (pointerDown.slingshotMode) {
         hitbox.classList.add('slingshot');
+        lastSlingTensionBucket = -1;
         slingshot = {
           anchorX: pointerDown.anchorX,
           anchorY: pointerDown.anchorY,
           active: true
         };
       }
-      const now = performance.now();
+      const sleepingNow = isSleepingState();
       const beginAt = Math.min(pointerDown.downAt ?? now - 1, now - 1);
-      physics.beginDrag(pointerDown.startHullX, pointerDown.startHullY, beginAt);
-      physics.updateDrag(curHull.x, curHull.y, now);
+      physics.beginDrag(pointerDown.startHullX, pointerDown.startHullY, beginAt, { sleeping: sleepingNow });
+      const clamped = clampSlingshotHullTarget(hullX, hullY);
+      physics.updateDrag(clamped.x, clamped.y, now);
       dangleTouchdownSquashed = false;
       dangleLandingSeeked = false;
       dangleLandingStartedAt = 0;
       const res = sm.onDragStart();
       if (!res.keptSleeping) {
+        playSfx('pickup');
+        physics.impulseSquash(-1.1);
         const dangleSpec = inst.skin?.actions?.dangle;
         animPlayer.setAction('dangle', {
           forceLoop: false,
+          forceRestart: animPlayer.getCurrentAction() === 'dangle',
           fastReveal: true,
+          blendMode: 'kinetic',
+          flipX: 1,
           startSec: dangleSpec?.startSec,
           holdLoop: dangleSpec?.holdLoop || null
         });
@@ -1659,16 +2493,180 @@ function createPetActor(petCfg, initialPosition) {
       return;
     }
     if (pointerDown.moved) {
-      physics.updateDrag(curHull.x, curHull.y, performance.now());
+      const clamped = clampSlingshotHullTarget(hullX, hullY);
+      physics.updateDrag(clamped.x, clamped.y, now);
     }
+  }
+
+  function handleDragMoveEvent(e) {
+    if (!pointerDown) return;
+    if (e.pointerId !== undefined && e.pointerId !== pointerDown.id) return;
+    const expectedMask = pointerDown.button === 1 ? 4 : 1;
+    if (typeof e.buttons === 'number' && (e.buttons & expectedMask) === 0) {
+      finishPointer(e);
+      return;
+    }
+    if (!Number.isFinite(e.screenX) || !Number.isFinite(e.screenY)) return;
+    const curHull = toHullCss(e.screenX, e.screenY);
+    applyDragPoint(curHull.x, curHull.y, performance.now());
+  }
+
+  hitbox.addEventListener('pointermove', (e) => {
+    if (!pointerDown) {
+      if (typeof api.onEdgeProximity !== 'function' && isEdgePeeking()) {
+        setEdgePeekProximity(true, { allowGreet: false });
+      }
+      showTipAt(e.clientX, e.clientY);
+      // Gentle head hover stroke petting (only when calmly idle — never hijack active quote/reaction animations!)
+      const smFlags = sm.getFlags();
+      if (
+        !isQuietActive() &&
+        !isSleepingState() &&
+        !isEdgePeeking() &&
+        bubble.hidden &&
+        !inst.isVoiceBusy() &&
+        !smFlags.oneShot &&
+        !smFlags.speakingAction &&
+        !smFlags.ambientAction
+      ) {
+        const st = physics.getState();
+        const szNow = st.size || BASE_PET_SIZE;
+        const relX = (e.clientX - margins.l) / szNow;
+        const relY = (e.clientY - margins.t) / szNow;
+        const alpha = samplePetBodyAlpha(e.clientX, e.clientY);
+        const inHeadZone =
+          relX >= 0.16 && relX <= 0.84 &&
+          relY >= 0.14 && relY <= 0.46 &&
+          (alpha === null || alpha >= 24);
+        const now = performance.now();
+        if (inHeadZone) {
+          if (lastHoverStrokePt && now - lastHoverStrokePt.t <= 450) {
+            const seg = Math.hypot(e.clientX - lastHoverStrokePt.x, (e.clientY - lastHoverStrokePt.y) * 0.5);
+            if (seg > 1 && seg < 90) {
+              hoverStrokeDist += seg;
+            }
+          } else {
+            hoverStrokeDist = 0;
+          }
+          lastHoverStrokePt = { x: e.clientX, y: e.clientY, t: now };
+          if (hoverStrokeDist >= HOVER_STROKE_THRESHOLD_PX && now - lastHoverStrokeTriggerAt >= HOVER_STROKE_COOLDOWN_MS) {
+            hoverStrokeDist = 0;
+            lastHoverStrokeTriggerAt = now;
+            lastUserActivityAt = now;
+            particles.spawn('heart', e.clientX, e.clientY - 4, 2);
+            physics.triggerSquash(0.92, 200);
+            playSfx('pat', { volumeScale: 0.5, combo: 1 });
+            sm.setOneShot('happy_pat', 14000, { force: false });
+          }
+        } else {
+          lastHoverStrokePt = null;
+          hoverStrokeDist = Math.max(0, hoverStrokeDist - 12);
+        }
+      }
+      return;
+    }
+    handleDragMoveEvent(e);
   });
+
+  function resolveTapZone(clientY) {
+    const szNow = physics.getState().size || BASE_PET_SIZE;
+    if (!Number.isFinite(clientY)) return 'head';
+    const relY = (clientY - margins.t) / szNow;
+    if (relY < 0.42) return 'head';
+    if (relY < 0.64) return 'cheek';
+    return 'body';
+  }
+
+  function handleTapReaction(tapRes, tapClientX, tapClientY) {
+    if (!tapRes || tapRes.ignored) return;
+    const st = physics.getState();
+    const px = Number.isFinite(tapClientX) ? tapClientX : margins.l + st.size / 2;
+    const py = Number.isFinite(tapClientY) ? tapClientY : margins.t + st.size * 0.35;
+    const now = performance.now();
+    if (now - lastPatComboAt > 4500) {
+      patComboCount = 0;
+    }
+    const quoteVoiceEnabled = Boolean(
+      !isQuietActive() &&
+      config?.voice?.enabled &&
+      config?.voice?.quoteVoiceEnabled !== false &&
+      typeof api.speakQuote === 'function'
+    );
+
+    if (tapRes.absorbed) {
+      // Rapid same-tier combo absorption: responsive squash + off-center nudge tilt + hearts without resetting video to 0.00s!
+      patComboCount = Math.min(6, patComboCount + 1);
+      lastPatComboAt = now;
+      const squashDepth = Math.max(0.85, 0.90 - (patComboCount - 1) * 0.015);
+      physics.triggerSquash(squashDepth, 180);
+      const bodyCx = margins.l + st.size / 2;
+      const relOff = Math.max(-1, Math.min(1, (px - bodyCx) / Math.max(30, st.size * 0.45)));
+      tapNudgeTiltDeg = (Math.abs(relOff) < 0.15 ? (patComboCount % 2 === 0 ? 1 : -1) * 0.6 : relOff) * 3.5;
+      particles.spawn('heart', px, py, 2);
+      particles.spawn('sparkle', px, py - 4, 2, { scale: 0.78 });
+      playSfx('pat', { combo: patComboCount, volumeScale: 0.56 });
+      return;
+    }
+
+    if (tapRes.kind === 'shy_blush') {
+      patComboCount = Math.min(6, patComboCount + 1);
+      lastPatComboAt = now;
+      markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: tapRes.action });
+      physics.triggerSquash(0.84, 200);
+      particles.spawn('heart', px, py, 6);
+      playSfx('pat', { combo: patComboCount, volumeScale: 0.72 });
+      const forceSwap = tapRes.streak >= 3 || tapRes.zone === 'cheek' || (!bubble.hidden && activeBubbleKind && activeBubbleKind !== 'shy_blush');
+      inst.sayQuote('shy_blush', { force: forceSwap, hasAnimation: true });
+    } else if (tapRes.kind === 'pat') {
+      patComboCount = Math.min(6, patComboCount + 1);
+      lastPatComboAt = now;
+      markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: tapRes.action });
+      physics.triggerSquash(0.84, 200);
+      particles.spawn('heart', px, py, 3);
+      playSfx('pat', { combo: patComboCount, volumeScale: 0.62 });
+      const targetKind = tapRes.action === 'idle_wave' ? 'idle_wave' : 'pat';
+      const forceSwap = Boolean(!bubble.hidden && activeBubbleKind && activeBubbleKind !== targetKind);
+      inst.sayQuote(targetKind, { force: forceSwap, hasAnimation: true });
+    } else if (tapRes.kind === 'pout') {
+      patComboCount = 0;
+      markNextTransition({ blendMode: 'kinetic', useInteractStart: true, targetAct: 'pout' });
+      physics.triggerSquash(0.84, 200);
+      particles.spawn('anger', px + 26, py - 10, 2);
+      const said = inst.sayQuote('pout', { force: true, hasAnimation: true });
+      if (!said?.spokeVoice && !quoteVoiceEnabled) {
+        playSfx('pout');
+      }
+    } else if (tapRes.kind === 'sleep_stir') {
+      if (inst.skin?.actions?.sleep_loop?.mode === 'video') {
+        physics.triggerSquash(0.94, 240);
+        particles.spawn('sparkle', px + 10, py - 6, 2, { scale: 0.78, color: '#FFF0B8' });
+      } else {
+        physics.triggerSquash(0.92, 240);
+        particles.spawn('zzz', px + 14, py - 8, 2);
+      }
+      inst.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
+    } else if (tapRes.kind === 'sleep_cancel') {
+      markNextTransition({ blendMode: 'live', targetAct: 'idle' });
+      // Gently cancel falling asleep without wake quote or wake SFX
+    } else if (tapRes.kind === 'sleep_wake') {
+      markNextTransition({ blendMode: 'live', targetAct: 'sleep_wake' });
+      particles.spawn('sparkle', px, py, 6);
+      const said = inst.sayQuote('wake', { force: true, hasAnimation: true });
+      if (!said?.spokeVoice && !quoteVoiceEnabled) {
+        playSfx('wake');
+      }
+    }
+  }
 
   function finishPointer(e) {
     if (!pointerDown || (e && e.pointerId !== undefined && e.pointerId !== pointerDown.id)) return;
+    clearLostCaptureTimer();
     const wasMoved = pointerDown.moved;
     const wasSlingshot = pointerDown.slingshotMode;
     const anchorX = pointerDown.anchorX;
     const anchorY = pointerDown.anchorY;
+    const downClientX = pointerDown.downClientX;
+    const downClientY = pointerDown.downClientY;
     const catchFired = pointerDown.catchFired;
     const pointerId = pointerDown.id;
     pointerDown = null;
@@ -1679,6 +2677,7 @@ function createPetActor(petCfg, initialPosition) {
     }
     hitbox.classList.remove('dragging', 'slingshot');
     slingshot = null;
+    lastSlingTensionBucket = -1;
     animPlayer.setHoldLoop(null);
     reportHitRegionsNow();
 
@@ -1690,11 +2689,11 @@ function createPetActor(petCfg, initialPosition) {
       const st = physics.getState();
       const pullX = (st.x + st.size / 2) - anchorX;
       const pullY = (st.y + st.size / 2) - anchorY;
-      const v = slingshotVelocity(pullX, pullY, st.size, config?.physics?.throwPower ?? 1.0);
+      const v = slingshotVelocity(pullX, pullY, st.size, config?.physics?.throwPower ?? 1.0, SLINGSHOT_MAX_SPEED);
       if (v.speed >= 120) {
         physics.launch(v.vx, v.vy, { uncapped: true });
         sm.onDragEnd({ thrown: true, dangleRemainingMs: 0 });
-        sfx.play('cheer');
+        playSfx('cheer');
         particles.spawn('sparkle', margins.l + st.size / 2, margins.t + st.size * 0.3, 8);
         return;
       }
@@ -1707,25 +2706,52 @@ function createPetActor(petCfg, initialPosition) {
       dangleTouchdownSquashed = false;
       dangleLandingSeeked = false;
       dangleLandingStartedAt = 0;
-      const endRes = physics.endDrag(performance.now());
+      const sleepingNow = isSleepingState();
       const prog = animPlayer.getCurrentAction() === 'dangle' ? animPlayer.getVideoProgress('dangle') : null;
-      let dangleRemainingMs = prog ? Math.max(0, (prog.duration - prog.currentTime) * 1000) : 0;
-      if (!endRes.thrown && endRes.shouldEdgePeek && !isSleepingState() && typeof physics.enterEdgePeek === 'function') {
+      const dangleSpec = inst.skin?.actions?.dangle;
+      const holdEnd = Array.isArray(dangleSpec?.holdLoop) ? Number(dangleSpec.holdLoop[1]) : 6.0;
+      const dangleVideoActive = Boolean(!sleepingNow && prog && Number.isFinite(prog.currentTime) && Number.isFinite(prog.duration));
+      const curDangleT = dangleVideoActive
+        ? (animPlayer.getPresentedMediaTime?.('dangle') ?? prog.currentTime)
+        : 0;
+      const mappedLandingSec = dangleVideoActive
+        ? (curDangleT >= holdEnd ? curDangleT : mapDangleReleaseSec(curDangleT, holdEnd, prog.duration))
+        : null;
+      const willPlayDangleLanding = Boolean(dangleVideoActive && mappedLandingSec !== null);
+      const endRes = physics.endDrag(performance.now(), {
+        deferDropSettle: willPlayDangleLanding,
+        sleeping: sleepingNow
+      });
+      let dangleRemainingMs = prog ? Math.max(0, (prog.duration - curDangleT) * 1000) : 0;
+      if (!endRes.thrown && endRes.shouldEdgePeek && !sleepingNow && typeof physics.enterEdgePeek === 'function') {
         clearEdgePeekNear();
         physics.enterEdgePeek(endRes.shouldEdgePeek);
         sm.onDragEnd({ ...endRes, thrown: false, dangleRemainingMs: 0, edgePeekSide: endRes.shouldEdgePeek });
-        inst.sayQuote('edge_peek');
+        if (!isQuietActive() && !isFocusActive()) {
+          playSfx('edge_peek');
+          inst.sayQuote('edge_peek', { force: true, hasAnimation: true });
+        }
         reportHitRegionsNow();
       } else {
-        if (!endRes.thrown && !endRes.shouldEdgePeek && !isSleepingState()) {
-          if (prog && Number.isFinite(prog.currentTime) && Number.isFinite(prog.duration)) {
-            const dangleSpec = inst.skin?.actions?.dangle;
-            const holdEnd = Array.isArray(dangleSpec?.holdLoop) ? Number(dangleSpec.holdLoop[1]) : 6.0;
-            dangleLandingStartedAt = performance.now();
-            if (Number.isFinite(holdEnd) && holdEnd < prog.duration - 0.1 && prog.currentTime < holdEnd) {
-              animPlayer.seekCurrentTo?.(holdEnd);
-              dangleLandingSeeked = true;
-              dangleRemainingMs = Math.max(400, (prog.duration - holdEnd) * 1000);
+        if (!endRes.thrown && !endRes.shouldEdgePeek && !sleepingNow) {
+          if (dangleVideoActive) {
+            if (mappedLandingSec === null) {
+              // Released before feet even lifted off ground (< 1.40s) -> exit cleanly to idle without upward teleport!
+              dangleRemainingMs = 0;
+              physics.triggerSquash(0.93, 180);
+              const stDrop = physics.getState();
+              particles.spawn('brake_dust', margins.l + stDrop.size / 2, margins.t + stDrop.size * 0.90, 2, { scale: 0.85 });
+              markNextTransition({ blendMode: 'kinetic', targetAct: 'idle' });
+            } else {
+              dangleLandingStartedAt = performance.now();
+              if (Number.isFinite(holdEnd) && holdEnd < prog.duration - 0.1 && curDangleT < holdEnd) {
+                animPlayer.seekCurrentTo?.(mappedLandingSec);
+                dangleLandingSeeked = true;
+                dangleRemainingMs = Math.max(400, (prog.duration - mappedLandingSec) * 1000);
+              } else {
+                dangleLandingSeeked = true;
+                dangleRemainingMs = Math.max(0, (prog.duration - curDangleT) * 1000);
+              }
             }
           } else {
             dangleRemainingMs = 0;
@@ -1747,69 +2773,63 @@ function createPetActor(petCfg, initialPosition) {
           physics.setPosition(stNow.x, stNow.y);
         }
       }
+      const clickX = Number.isFinite(e?.clientX) ? e.clientX : downClientX;
+      const clickY = Number.isFinite(e?.clientY) ? e.clientY : downClientY;
+      const zone = resolveTapZone(clickY);
+      if (catchFired && !physics.getState().grounded) {
+        // Mid-air catch without dragging: let Kotone softly descend back to desktop under gravity instead of floating!
+        physics.launch(0, 0, { uncapped: true });
+        return;
+      }
       if (!catchFired && !e?.forced && isEdgePeeking()) {
         // VPet SideHide single-click pull-out UX: click peeking pet to smoothly step back onto desktop directly into reaction!
         lastClickAt = 0;
+        pendingFocusEdgeSide = null;
+        pendingWalkAfterEdgeExit = null;
+        clearPendingSayAction({ clearDeferredThinking: true });
         clearEdgePeekNear();
         physics.exitEdgePeek?.({ pullToDesktop: true });
         const st = physics.getState();
         const cx = margins.l + st.size / 2;
         const cy = margins.t + st.size * 0.35;
         particles.spawn('sparkle', cx, cy, 5);
-        sm.onTap(inst.skin?.pools?.clicks);
-        const quoteVoiceEnabled = Boolean(
-          config?.voice?.enabled &&
-          config?.voice?.quoteVoiceEnabled !== false &&
-          typeof api.speakQuote === 'function'
-        );
-        const said = inst.sayQuote('pat');
-        if (!said?.spokeVoice && !(quoteVoiceEnabled && inst.isVoiceBusy())) {
-          sfx.play('pat');
-        }
+        const tapRes = sm.onTap(inst.skin?.pools?.clicks, { zone, sleepStartElapsedMs: getSleepStartElapsedMs() });
+        handleTapReaction(tapRes, clickX, clickY);
         reportHitRegionsNow();
         return;
       }
       if (!catchFired && !e?.forced) {
-        const tapRes = sm.onTap(inst.skin?.pools?.clicks);
-        if (!tapRes || tapRes.ignored) return;
-        const st = physics.getState();
-        const cx = margins.l + st.size / 2;
-        const cy = margins.t + st.size * 0.35;
-
-        const quoteVoiceEnabled = Boolean(
-          config?.voice?.enabled &&
-          config?.voice?.quoteVoiceEnabled !== false &&
-          typeof api.speakQuote === 'function'
-        );
-
-        if (tapRes.kind === 'pat') {
-          particles.spawn('heart', cx, cy, 3);
-          const said = inst.sayQuote('pat');
-          if (!said?.spokeVoice && !(quoteVoiceEnabled && inst.isVoiceBusy())) {
-            sfx.play('pat');
-          }
-        } else if (tapRes.kind === 'pout') {
-          particles.spawn('anger', cx + 32, cy - 10, 2);
-          const said = inst.sayQuote('pout', { force: true });
-          if (!said?.spokeVoice && !quoteVoiceEnabled) {
-            sfx.play('pout');
-          }
-        } else if (tapRes.kind === 'sleep_cancel') {
-          // Gently cancel falling asleep without wake quote or wake SFX
-        } else if (tapRes.kind === 'sleep_wake') {
-          particles.spawn('sparkle', cx, cy, 5);
-          const said = inst.sayQuote('wake', { force: true });
-          if (!said?.spokeVoice && !quoteVoiceEnabled) {
-            sfx.play('wake');
-          }
-        }
+        pendingFocusEdgeSide = null;
+        pendingWalkAfterEdgeExit = null;
+        clearPendingSayAction({ clearDeferredThinking: true });
+        brakeVideoWalkIfActive({ withDust: true });
+        const tapRes = sm.onTap(inst.skin?.pools?.clicks, { zone, sleepStartElapsedMs: getSleepStartElapsedMs() });
+        handleTapReaction(tapRes, clickX, clickY);
       }
     }
   }
 
   hitbox.addEventListener('pointerup', finishPointer);
   hitbox.addEventListener('pointercancel', (e) => finishPointer({ pointerId: e.pointerId, forced: true }));
-  hitbox.addEventListener('lostpointercapture', finishPointer);
+  hitbox.addEventListener('lostpointercapture', (e) => {
+    if (!pointerDown || (e && e.pointerId !== undefined && e.pointerId !== pointerDown.id)) return;
+    pointerDown.captureLost = true;
+    // On Windows WS_EX_NOACTIVATE (focusable: false) windows, Win32/Chromium can drop SetCapture
+    // spontaneously (e.g. after lock/unlock, native Menu.popup, or long uptime) while LMB is still held.
+    // Never abort drag if LMB is still pressed; otherwise defer briefly (140ms) so incoming
+    // window-level pointermove/mousemove cancels the drop while genuine missed pointerup still cleans up.
+    if (e && typeof e.buttons === 'number' && (e.buttons & 1) !== 0) {
+      return;
+    }
+    const lostId = pointerDown.id;
+    clearLostCaptureTimer();
+    lostCaptureTimer = setTimeout(() => {
+      lostCaptureTimer = null;
+      if (pointerDown && pointerDown.id === lostId) {
+        finishPointer({ pointerId: lostId, forced: true });
+      }
+    }, 140);
+  });
 
   return inst;
 }
@@ -1852,16 +2872,30 @@ function reportHitRegionsNow() {
   const rects = [];
 
   if (sz > 0) {
-    const peeking = Boolean(actor.isEdgePeeking?.(st));
-    const insetX = peeking ? 0 : sz * 0.12;
-    const insetY = sz * 0.08;
-    rects.push({
-      x: margins.l + insetX,
-      y: margins.t + insetY,
-      width: sz - insetX * 2,
-      height: sz - insetY,
-      cornerRadius: Math.round(sz * 0.25)
+    const edgePeekSide = actor.getEdgePeekSide?.(st) || null;
+    const posture = edgePeekSide
+      ? 'edge_peek'
+      : actor.sm.getFlags().sleeping
+        ? 'sleep'
+        : st.mode === 'drag'
+          ? 'dangle'
+          : 'stand';
+    const petRect = computePetHitRect({
+      margins,
+      size: sz,
+      posture,
+      edgePeekSide,
+      x: st.x,
+      area: actor.physics.getCurrentArea(),
+      alphaTest: Boolean(actor.animPlayer.isCurrentVideoActive?.() && !edgePeekSide)
     });
+    if (petRect) rects.push(petRect);
+  }
+  if (actor.deferredBadge && !actor.deferredBadge.hidden) {
+    const dRect = actor.deferredBadge.getBoundingClientRect();
+    if (dRect.width > 0 && dRect.height > 0) {
+      rects.push({ x: dRect.left, y: dRect.top, width: dRect.width, height: dRect.height, cornerRadius: 14 });
+    }
   }
   if (
     !actor.bubble.hidden &&
@@ -1873,22 +2907,22 @@ function reportHitRegionsNow() {
       rects.push({ x: bRect.left, y: bRect.top, width: bRect.width, height: bRect.height, cornerRadius: 16 });
     }
   }
-  if (!els.todoPanelEl.hidden) {
-    const tRect = els.todoPanelEl.getBoundingClientRect();
-    if (tRect.width > 0 && tRect.height > 0) {
-      rects.push({ x: tRect.left, y: tRect.top, width: tRect.width, height: tRect.height, cornerRadius: 16 });
-    }
-  }
   if (!els.quickChatHost.hidden) {
     const qRect = els.quickChatHost.getBoundingClientRect();
     if (qRect.width > 0 && qRect.height > 0) {
       rects.push({ x: qRect.left, y: qRect.top, width: qRect.width, height: qRect.height, cornerRadius: 15 });
     }
   }
+  if (starRing.isOpen()) {
+    const srRects = starRing.getInteractiveRects();
+    for (const r of srRects) {
+      if (r && r.width > 0 && r.height > 0) rects.push(r);
+    }
+  }
 
   currentHitRects = rects;
   const dragging = actor.isDragging();
-  const busyUi = todoPanel.isOpen() || quickChat.isOpen();
+  const busyUi = quickChat.isOpen() || starRing.isOpen();
   const edgePeekSide = actor.getEdgePeekSide?.(st) || null;
   const key = `${dragging ? 1 : 0}|${busyUi ? 1 : 0}|${edgePeekSide || ''}|` +
     rects.map((r) => `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`).join('|');
@@ -1902,22 +2936,44 @@ function reportHitRegionsNow() {
 // Electron forwards mousemove even while click-through is enabled, letting us flip interactivity in <1ms
 // instead of waiting up to 60ms for the main-process fallback poll.
 window.addEventListener('mousemove', (e) => {
+  lastLocalCursor = { x: e.clientX, y: e.clientY, at: performance.now() };
   if (!actor || typeof api.setInteractive !== 'function') return;
   if (actor.isDragging()) {
+    if (actor.isMiddleDragging?.()) {
+      if (typeof e.buttons === 'number' && (e.buttons & 4) === 0) {
+        actor.handleWindowPointerEnd(e);
+        return;
+      }
+    } else if (typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
+      actor.handleWindowPointerEnd(e);
+      return;
+    }
     if (!lastSentInteractive) {
       lastSentInteractive = true;
       api.setInteractive({ petId, interactive: true });
     }
+    actor.handleWindowDragFallbackMove(e);
     return;
   }
-  const hit = hitsInteractiveRegion({ x: e.clientX, y: e.clientY }, { x: 0, y: 0 }, currentHitRects, 1);
+  const hit = hitsInteractiveRegion(
+    { x: e.clientX, y: e.clientY },
+    { x: 0, y: 0 },
+    currentHitRects,
+    1,
+    { sampleAlpha: (cx, cy) => actor.samplePetBodyAlpha?.(cx, cy) }
+  );
   if (hit !== lastSentInteractive) {
     lastSentInteractive = hit;
     api.setInteractive({ petId, interactive: hit });
   }
 });
 
-// Window-level pointer release & slingshot right-click cancel fallbacks
+// Window-level pointer move/release & slingshot right-click cancel fallbacks
+window.addEventListener('pointermove', (e) => {
+  if (actor?.isDragging()) {
+    actor.handleWindowPointerMove(e);
+  }
+});
 window.addEventListener('pointerup', (e) => {
   actor?.handleWindowPointerEnd(e);
 });
@@ -1925,7 +2981,7 @@ window.addEventListener('pointercancel', (e) => {
   actor?.handleWindowPointerEnd({ pointerId: e.pointerId, forced: true });
 });
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 0 || e.buttons === 0) {
+  if (e.button === 0 || e.button === 1 || e.buttons === 0) {
     actor?.handleWindowPointerEnd({});
   }
 });
@@ -1958,7 +3014,7 @@ window.addEventListener('dragend', () => {
 window.addEventListener('blur', () => {
   actor?.forceEndDrag();
   actor?.hitbox?.classList.remove('drop-active');
-  todoPanel.setOpen(false);
+  starRing.close({ immediate: true });
   if (!quickChat.isPickingFile()) {
     quickChat.close();
     setPetFocusable(false, { force: true });
@@ -1973,50 +3029,42 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (!hovered || !actor) return;
+  lastUserActivityAt = performance.now();
   const k = e.key.toLowerCase();
   if (k === 't' || k === 'l') {
     e.preventDefault();
     if (actor.sm.getFlags().sleeping) {
-      actor.sayQuote('sleep_mumble', { force: true });
+      actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
       return;
     }
     quickChat.toggle();
-    positionFloatingPanel(els.quickChatHost, 292);
-  } else if (k === 'd') {
-    e.preventDefault();
-    if (!todoPanel.isOpen() && actor.sm.getFlags().sleeping) {
-      return;
-    }
-    todoPanel.toggle();
-    positionFloatingPanel(els.todoPanelEl, 274);
+    positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
   } else if (k === 's' || k === 'z') {
     e.preventDefault();
-    actor.stopVideoWalk();
-    const res = actor.sm.toggleSleep();
+    actor.clearPendingFocusEdgeSide?.();
+    actor.clearPendingWalkAfterEdgeExit?.();
+    actor.brakeVideoWalkIfActive?.({ withDust: false });
+    const res = actor.sm.toggleSleep({ sleepStartElapsedMs: actor.getSleepStartElapsedMs?.() || 0 });
     actor.physics.stopWalk();
     if (res.sleeping) {
+      actor.markSleepStartBegan?.();
       if (actor.isEdgePeeking?.()) {
         actor.clearEdgePeekNear?.();
         actor.physics.exitEdgePeek?.({ pullToDesktop: true });
       }
       quickChat.close();
-      todoPanel.setOpen(false);
-      if (activeToy !== 'none') {
-        activeToy = 'none';
-        actor.sm.setToy('none');
-        api.setToy('none');
-      }
-      sfx.play('sleep');
-      actor.sayQuote('sleep', { force: true });
+      playSfx('sleep');
+      actor.sayQuote('sleep', { force: true, hasAnimation: true });
     } else if (res.kind !== 'sleep_cancel' && res.quoteKind !== null) {
-      const said = actor.sayQuote('wake', { force: true });
+      const said = actor.sayQuote('wake', { force: true, hasAnimation: true });
       const quoteVoiceEnabled = Boolean(
+        !isQuietActive() &&
         config?.voice?.enabled &&
         config?.voice?.quoteVoiceEnabled !== false &&
         typeof api.speakQuote === 'function'
       );
       if (!said?.spokeVoice && !quoteVoiceEnabled) {
-        sfx.play('wake');
+        playSfx('wake');
       }
     }
   }
@@ -2033,20 +3081,20 @@ function videoSafeDurationMs(actionId, fallbackMs) {
 
 function handleCommand(cmd) {
   if (!cmd || !actor) return;
-  if (cmd.petId && cmd.petId !== petId && cmd.type !== 'work-status' && cmd.type !== 'set-toy') return;
+  if (cmd.petId && cmd.petId !== petId) return;
 
   switch (cmd.type) {
     case 'open-quick-chat': {
       if (actor.sm.getFlags().sleeping) {
-        actor.sayQuote('sleep_mumble', { force: true });
+        actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
         return;
       }
       quickChat.open({ initialImageDataUrl: cmd.imageDataUrl || null });
-      positionFloatingPanel(els.quickChatHost, 292);
+      positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
       break;
     }
     case 'quiet-report': {
-      if (actor.sm.getFlags().sleeping || todoPanel.isOpen() || quickChat.isOpen()) {
+      if (actor.sm.getFlags().sleeping || quickChat.isOpen()) {
         break;
       }
       const reportText = cmd.text || '';
@@ -2063,7 +3111,7 @@ function handleCommand(cmd) {
           audioDataUrl: cmd.audioDataUrl || null,
           audioVolume: vol,
           voiceFailed: Boolean(cmd.voiceFailed),
-          slot: 'work-terminal',
+          slot: 'notice',
           forceShow: true
         });
         shown = (actor.getBubbleSeq?.() ?? 0) !== seqBefore && !actor.bubble.hidden;
@@ -2073,75 +3121,105 @@ function handleCommand(cmd) {
       }
       break;
     }
+    case 'quiet-deferred-badge': {
+      const items = Array.isArray(cmd.items) ? cmd.items : [];
+      const count = Number.isFinite(cmd.count) ? Math.max(0, cmd.count) : items.length;
+      deferredDigest = {
+        count,
+        items,
+        voiceText: cmd.voiceText || '',
+        style: cmd.style || 'Warm'
+      };
+      actor.syncDeferredBadge?.();
+      break;
+    }
     case 'recovery-hint': {
       const hintText = cmd.text || '';
       if (hintText) {
         actor.showBubble(hintText, {
-          durationMs: Math.max(6500, Number(cmd.durationMs) || 6500),
-          slot: 'work-terminal',
+          durationMs: Math.max(1800, Number(cmd.durationMs) || 3200),
+          slot: 'notice',
           forceShow: true
         });
       }
       break;
     }
     case 'action': {
+      lastUserActivityAt = performance.now();
+      actor.clearPendingFocusEdgeSide?.();
+      if (cmd.action === 'walk') {
+        if (actor.sm.getFlags().sleeping) {
+          actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
+          return;
+        }
+        const mp = actor.skin?.pools?.moves?.default || {};
+        const leadSec = Number.isFinite(mp.leadSec) ? mp.leadSec : DEFAULT_WALK_LEAD_SEC;
+        const tailSec = Number.isFinite(mp.tailSec) ? mp.tailSec : DEFAULT_WALK_TAIL_SEC;
+        const area = actor.physics.getCurrentArea();
+        const st = actor.physics.getState();
+        if (actor.isEdgePeeking?.()) {
+          // Wait for 360ms edgeExitAnim hop-out before starting walk (prevents setPosition killing edgeExitAnim!)
+          actor.clearEdgePeekNear?.();
+          const exitRes = actor.physics.exitEdgePeek?.({ pullToDesktop: true });
+          const startAfterX = Number.isFinite(exitRes?.targetX) ? exitRes.targetX : st.x;
+          const dir = exitRes?.side === 'left' ? 1 : (exitRes?.side === 'right' ? -1 : ((startAfterX - area.x) > area.width * 0.5 ? -1 : 1));
+          const targetX = Math.max(area.x + 12, Math.min(area.x + area.width - st.size - 12, startAfterX + dir * (150 + Math.random() * 140)));
+          actor.setPendingWalkAfterEdgeExit?.({ action: 'walk', targetX, leadSec, tailSec });
+          break;
+        }
+        const dir = (st.x - area.x) > area.width * 0.5 ? -1 : 1;
+        const targetX = Math.max(area.x + 12, Math.min(area.x + area.width - st.size - 12, st.x + dir * (150 + Math.random() * 120)));
+        actor.startVideoWalk({
+          action: 'walk',
+          targetX,
+          leadSec,
+          tailSec
+        });
+        break;
+      }
+      actor.clearPendingWalkAfterEdgeExit?.();
+      actor.brakeVideoWalkIfActive?.({ withDust: true });
+      actor.markNextTransition?.({ blendMode: 'kinetic', useInteractStart: true, targetAct: cmd.action });
       const res = actor.sm.triggerExternalAction({
         action: cmd.action,
         oneShot: cmd.oneShot,
         durationMs: videoSafeDurationMs(cmd.action, cmd.durationMs)
       });
       if (res?.refused === 'sleeping') {
-        actor.sayQuote('sleep_mumble', { force: true });
+        actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
         return;
       }
-      if (cmd.action === 'walk') {
-        if (actor.isEdgePeeking?.()) {
-          actor.clearEdgePeekNear?.();
-          actor.physics.exitEdgePeek?.({ pullToDesktop: true });
-        }
-        const area = actor.physics.getCurrentArea();
-        const st = actor.physics.getState();
-        const dir = (st.x - area.x) > area.width * 0.5 ? -1 : 1;
-        const targetX = Math.max(area.x + 12, Math.min(area.x + area.width - st.size - 12, st.x + dir * (160 + Math.random() * 200)));
-        actor.startVideoWalk({ action: cmd.action, targetX });
-      } else if (cmd.action === 'idol_cheer' || cmd.action === 'wave_glowstick') {
-        const st = actor.physics.getState();
-        particles.spawn('sparkle', margins.l + st.size / 2, margins.t + st.size * 0.3, 6);
-        sfx.play('cheer');
-      } else if (cmd.action === 'coin_sparkle') {
-        const st = actor.physics.getState();
-        particles.spawn('sparkle', margins.l + st.size / 2, margins.t + st.size * 0.3, 6);
-        sfx.play('coin');
+      actor.triggerActionTheater?.(cmd.action, { isManual: true });
+      if (cmd.action === 'idol_cheer' || cmd.action === 'wave_glowstick' || cmd.action === 'coin_sparkle') {
+        playSfx('cheer');
       }
       break;
     }
     case 'toggle-sleep': {
-      actor.stopVideoWalk();
-      const res = actor.sm.toggleSleep();
+      actor.clearPendingFocusEdgeSide?.();
+      actor.clearPendingWalkAfterEdgeExit?.();
+      actor.brakeVideoWalkIfActive?.({ withDust: false });
+      const res = actor.sm.toggleSleep({ sleepStartElapsedMs: actor.getSleepStartElapsedMs?.() || 0 });
       actor.physics.stopWalk();
       if (res.sleeping) {
+        actor.markSleepStartBegan?.();
         if (actor.isEdgePeeking?.()) {
           actor.clearEdgePeekNear?.();
           actor.physics.exitEdgePeek?.({ pullToDesktop: true });
         }
         quickChat.close();
-        todoPanel.setOpen(false);
-        if (activeToy !== 'none') {
-          activeToy = 'none';
-          actor.sm.setToy('none');
-          api.setToy('none');
-        }
-        sfx.play('sleep');
-        actor.sayQuote('sleep', { force: true });
+        playSfx('sleep');
+        actor.sayQuote('sleep', { force: true, hasAnimation: true });
       } else if (res.kind !== 'sleep_cancel' && res.quoteKind !== null) {
-        const said = actor.sayQuote('wake', { force: true });
+        const said = actor.sayQuote('wake', { force: true, hasAnimation: true });
         const quoteVoiceEnabled = Boolean(
+          !isQuietActive() &&
           config?.voice?.enabled &&
           config?.voice?.quoteVoiceEnabled !== false &&
           typeof api.speakQuote === 'function'
         );
         if (!said?.spokeVoice && !quoteVoiceEnabled) {
-          sfx.play('wake');
+          playSfx('wake');
         }
       }
       break;
@@ -2149,43 +3227,58 @@ function handleCommand(cmd) {
     case 'set-sleep': {
       const wantSleep = Boolean(cmd.sleeping);
       if (wantSleep) {
+        actor.clearPendingFocusEdgeSide?.();
+        actor.clearPendingWalkAfterEdgeExit?.();
         const changed = actor.sm.startSleep();
         if (!changed) break;
-        actor.stopVideoWalk();
+        actor.markSleepStartBegan?.();
+        actor.brakeVideoWalkIfActive?.({ withDust: false });
         actor.physics.stopWalk();
         if (actor.isEdgePeeking?.()) {
           actor.clearEdgePeekNear?.();
           actor.physics.exitEdgePeek?.({ pullToDesktop: true });
         }
         quickChat.close();
-        todoPanel.setOpen(false);
-        if (activeToy !== 'none') {
-          activeToy = 'none';
-          actor.sm.setToy('none');
-          api.setToy('none');
-        }
-        sfx.play('sleep');
-        actor.sayQuote('sleep', { force: true });
+        playSfx('sleep');
+        actor.sayQuote('sleep', { force: true, hasAnimation: true });
       } else {
-        const changed = actor.sm.wakeUp();
+        const changed = actor.sm.wakeUp({ sleepStartElapsedMs: actor.getSleepStartElapsedMs?.() || 0 });
         if (!changed) break;
         actor.stopVideoWalk();
-        const said = actor.sayQuote('wake', { force: true });
-        const quoteVoiceEnabled = Boolean(
-          config?.voice?.enabled &&
-          config?.voice?.quoteVoiceEnabled !== false &&
-          typeof api.speakQuote === 'function'
-        );
-        if (!said?.spokeVoice && !quoteVoiceEnabled) {
-          sfx.play('wake');
+        if (actor.sm.getFlags().waking) {
+          actor.markNextTransition?.({ blendMode: 'live', targetAct: 'sleep_wake' });
+          const said = actor.sayQuote('wake', { force: true, hasAnimation: true });
+          const quoteVoiceEnabled = Boolean(
+            !isQuietActive() &&
+            config?.voice?.enabled &&
+            config?.voice?.quoteVoiceEnabled !== false &&
+            typeof api.speakQuote === 'function'
+          );
+          if (!said?.spokeVoice && !quoteVoiceEnabled) {
+            playSfx('wake');
+          }
+        } else {
+          actor.markNextTransition?.({ blendMode: 'live', targetAct: 'idle' });
         }
       }
       break;
     }
-    case 'set-lock':
-      actor.sm.setLocked(cmd.lockId);
+    case 'thinking-start': {
+      if (!actor.sm.getFlags().sleeping) {
+        actor.sm.setThinking?.(true, Number(cmd.durationMs) || 30_000);
+      }
       break;
+    }
+    case 'thinking-end': {
+      actor.sm.clearThinking?.();
+      if (!actor.bubble.hidden && actor.getBubbleSlot?.() === 'thinking') {
+        actor.hideBubble();
+      }
+      break;
+    }
     case 'throw':
+      actor.clearPendingFocusEdgeSide?.();
+      actor.clearPendingWalkAfterEdgeExit?.();
       actor.stopVideoWalk();
       if (actor.isEdgePeeking?.()) {
         actor.clearEdgePeekNear?.();
@@ -2193,170 +3286,82 @@ function handleCommand(cmd) {
       }
       actor.physics.launch(cmd.vx ?? 600, cmd.vy ?? -800);
       break;
-    case 'toggle-todo':
-      if (!todoPanel.isOpen() && actor.sm.getFlags().sleeping) {
-        break;
-      }
-      todoPanel.toggle();
-      positionFloatingPanel(els.todoPanelEl, 274);
-      break;
-    case 'set-toy': {
-      activeToy = ['coin', 'glowstick'].includes(cmd.toy) ? cmd.toy : 'none';
-      toyWaveEnergy = 0;
-      if (activeToy === 'none') toyCursor = null;
-      else if (actor.isEdgePeeking?.()) {
-        actor.clearEdgePeekNear?.();
-        actor.physics.exitEdgePeek?.({ pullToDesktop: true });
-      }
-      actor.sm.setToy(activeToy);
-      const primaryId = config?.pets?.[0]?.id || 'main';
-      if (petId === primaryId) {
-        if (activeToy === 'coin') {
-          sfx.play('coin');
-          actor.sayQuote('coin', { force: true });
-        } else if (activeToy === 'glowstick') {
-          sfx.play('cheer');
-          actor.sayQuote('glowstick', { force: true });
-        }
-      }
-      break;
-    }
     case 'say': {
       if (actor.sm.getFlags().sleeping && !cmd.allowWhileSleeping) {
+        actor.sm.clearThinking?.();
         break;
       }
-      if (cmd.action) {
+      const smFlagsNow = actor.sm.getFlags();
+      const isAutoWhisper = Boolean(cmd.isAutoWhisper);
+      const deferAutoWhisperAction = Boolean(
+        isAutoWhisper &&
+        (
+          actor.getVideoWalk() ||
+          smFlagsNow.ambientAction ||
+          smFlagsNow.oneShot ||
+          actor.isDragging() ||
+          actor.physics.getState().mode === 'throw'
+        )
+      );
+      const actionDurMs = (cmd.action && !deferAutoWhisperAction)
+        ? videoSafeDurationMs(cmd.action, cmd.durationMs || 6000)
+        : 0;
+      const shouldDeferAction = Boolean(
+        cmd.action &&
+        !deferAutoWhisperAction &&
+        cmd.voicePending &&
+        !cmd.audioDataUrl &&
+        cmd.bubbleId
+      );
+      // Zero-gap thinking -> speaking handoff: when deferring cmd.action for TTS arrival, KEEP work_thinking running
+      // until firePendingSayAction() clears thinking and launches the speaking action on the exact same frame!
+      if (!shouldDeferAction) {
+        actor.sm.clearThinking?.();
+      }
+      if (cmd.action && !deferAutoWhisperAction && !shouldDeferAction) {
+        actor.brakeVideoWalkIfActive?.({ withDust: false });
+        actor.markNextTransition?.({ blendMode: 'kinetic', useInteractStart: true, targetAct: cmd.action });
         const res = actor.sm.triggerExternalAction({
           action: cmd.action,
           oneShot: true,
-          durationMs: videoSafeDurationMs(cmd.action, cmd.durationMs || 6000)
+          durationMs: actionDurMs
         });
         if (res?.ok === false || res?.refused === 'sleeping') {
           break;
         }
+        actor.triggerActionTheater?.(cmd.action, { particlesOnly: true });
       }
       const vol = Number.isFinite(cmd.audioVolume)
         ? cmd.audioVolume
         : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
+      if (shouldDeferAction) {
+        actor.deferSayAction?.({
+          bubbleId: cmd.bubbleId,
+          action: cmd.action,
+          durationMs: actionDurMs,
+          maxWaitMs: 1800
+        });
+      }
       actor.showBubble(cmd.text, {
-        durationMs: cmd.durationMs || 4400,
+        durationMs: cmd.durationMs || estimateReadingTimeMs(cmd.text),
         memeUrl: cmd.memeUrl || null,
+        inner: cmd.inner || null,
         bubbleId: cmd.bubbleId || null,
         voicePending: Boolean(cmd.voicePending),
         audioDataUrl: cmd.audioDataUrl || null,
         audioVolume: vol,
         voiceFailed: Boolean(cmd.voiceFailed),
-        weather: cmd.weather || null,
-        balance: cmd.balance || null,
-        slot: cmd.slot || (cmd.weather ? 'env' : cmd.balance ? 'balance' : 'whisper')
+        actions: cmd.actions || null,
+        style: cmd.style || null,
+        kind: cmd.kind || (cmd.action || 'say'),
+        hasAnimation: Boolean(cmd.action || cmd.hasAnimation || cmd.allowWhileSleeping || deferAutoWhisperAction),
+        forceShow: Boolean(cmd.forceShow),
+        slot: cmd.slot || 'whisper'
       });
-      break;
-    }
-    case 'work-status': {
-      if (actor.cfg.workStatusEnabled === false) return;
-      const isIdle = !cmd.level || cmd.level === 'idle';
-      const isTerminal = ['success', 'error'].includes(cmd.level);
-      const primaryId = config?.pets?.[0]?.id || 'main';
-      const isAudioTarget = cmd.petId ? cmd.petId === petId : petId === primaryId;
-      const vol = Number.isFinite(cmd.audioVolume)
-        ? cmd.audioVolume
-        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
-      if (isIdle) {
-        if (typeof actor.sm.stopWorkStatusGracefully === 'function') {
-          actor.sm.stopWorkStatusGracefully();
-        } else {
-          actor.sm.clearWorkStatus?.();
-          actor.sm.setWorkStatus({ action: null, level: 'idle' });
-        }
-        actor.setOngoingWorkBubble(null);
-        if (actor.getBubbleSlot?.() === 'work') {
-          actor.hideBubble({ suppressRestore: true });
-        }
-        break;
-      }
-      if (actor.sm.getFlags().sleeping) {
-        break;
-      }
-      const accepted = actor.sm.setWorkStatus({
-        action: cmd.action,
-        level: cmd.level,
-        durationMs: videoSafeDurationMs(cmd.action, cmd.durationMs)
-      });
-      if (!accepted) {
-        break;
-      }
-      if (isTerminal) {
-        actor.setOngoingWorkBubble(null);
-      } else if (cmd.text) {
-        const extraOpts = isAudioTarget && (cmd.audioDataUrl || cmd.voicePending || cmd.voiceFailed || cmd.bubbleId)
-          ? {
-              bubbleId: cmd.bubbleId || null,
-              voicePending: Boolean(cmd.voicePending),
-              audioDataUrl: cmd.audioDataUrl || null,
-              voiceFailed: Boolean(cmd.voiceFailed),
-              audioVolume: vol
-            }
-          : {};
-        actor.setOngoingWorkBubble({ text: cmd.text, level: cmd.level }, extraOpts);
-      }
-      if (isTerminal && cmd.text && (!cmd.petId || cmd.petId === petId)) {
-        actor.showBubble(cmd.text, {
-          slot: 'work-terminal',
-          durationMs: 10000,
-          bubbleId: isAudioTarget ? (cmd.bubbleId || null) : null,
-          voicePending: isAudioTarget ? Boolean(cmd.voicePending) : false,
-          audioDataUrl: isAudioTarget ? (cmd.audioDataUrl || null) : null,
-          voiceFailed: isAudioTarget ? Boolean(cmd.voiceFailed) : false,
-          audioVolume: vol
-        });
-      }
-      break;
-    }
-    case 'hook': {
-      const isReset = cmd.level === 'idle' || cmd.level === 'reset' || cmd.action === 'idle';
-      if (isReset) {
-        let gracefulStopped = false;
-        if (typeof actor.sm.stopWorkStatusGracefully === 'function') {
-          gracefulStopped = Boolean(actor.sm.stopWorkStatusGracefully());
-        } else {
-          actor.sm.clearWorkStatus?.();
-        }
-        actor.setOngoingWorkBubble(null);
-        actor.hideBubble({ suppressRestore: true });
-        if (!actor.sm.getFlags().sleeping && cmd.action && !(gracefulStopped && cmd.action === 'idle')) {
-          actor.sm.triggerExternalAction({
-            action: cmd.action,
-            oneShot: cmd.oneShot,
-            durationMs: videoSafeDurationMs(cmd.action, cmd.durationMs)
-          });
-        }
-        break;
-      }
-      if (actor.sm.getFlags().sleeping) {
-        break;
-      }
-      const res = actor.sm.triggerExternalAction({
-        action: cmd.action,
-        oneShot: cmd.oneShot,
-        durationMs: videoSafeDurationMs(cmd.action, cmd.durationMs)
-      });
-      if (res?.ok === false || res?.refused === 'sleeping') {
-        break;
-      }
-      if (cmd.text) {
-        actor.showBubble(cmd.text, { durationMs: Math.min(5500, cmd.durationMs || 4200) });
-      } else {
-        if (cmd.action === 'idol_cheer' || cmd.action === 'wave_glowstick' || cmd.level === 'success') {
-          actor.sayQuote('hook_done');
-        } else if (cmd.action === 'pout') {
-          actor.sayQuote('hook_error');
-        } else if (cmd.action === 'work_focus') {
-          actor.sayQuote('work_focus');
-        }
-      }
       break;
     }
     case 'set-position':
+      actor.clearPendingFocusEdgeSide?.();
       actor.stopVideoWalk();
       if (actor.isEdgePeeking?.()) {
         actor.clearEdgePeekNear?.();
@@ -2383,169 +3388,75 @@ function drawSlingshotBand(st) {
   const pull = Math.hypot(dx, dy);
   if (pull < 14) return;
 
+  particles.markDirty?.();
+  const maxPull = Math.min(margins.l, 175);
+  const tension = Math.max(0, Math.min(1, pull / Math.max(40, maxPull)));
+  const tensionBucket = Math.min(5, Math.floor(tension * 5.2));
+  if (tensionBucket > lastSlingTensionBucket && tensionBucket >= 1) {
+    lastSlingTensionBucket = tensionBucket;
+    playSfx('sling_pull', { tension, throttleMs: 120 });
+  } else if (tensionBucket < lastSlingTensionBucket) {
+    lastSlingTensionBucket = tensionBucket;
+  }
+
+  const bandColor = tension >= 0.78
+    ? 'rgba(255, 94, 138, 0.92)'
+    : tension >= 0.45
+      ? 'rgba(255, 155, 74, 0.9)'
+      : 'rgba(249, 200, 98, 0.88)';
+  const jitter = tension > 0.75 ? (Math.random() - 0.5) * 3.0 : 0;
+  const jitterY = tension > 0.75 ? (Math.random() - 0.5) * 3.0 : 0;
+
   fxCtx.save();
-  fxCtx.strokeStyle = 'rgba(249, 200, 98, 0.85)';
-  fxCtx.lineWidth = 3.5;
+  fxCtx.strokeStyle = bandColor;
+  fxCtx.lineWidth = 3.2 + tension * 1.4;
   fxCtx.lineCap = 'round';
   fxCtx.setLineDash([7, 5]);
   fxCtx.beginPath();
-  fxCtx.moveTo(curX, curY);
+  fxCtx.moveTo(curX + jitter, curY + jitterY);
   fxCtx.lineTo(anchorX, anchorY);
   fxCtx.stroke();
 
+  // Parabolic gravity launch trajectory preview (10 fading dots clipped to canvas)
+  const v = slingshotVelocity(-dx, -dy, sz, config?.physics?.throwPower ?? 1.0, SLINGSHOT_MAX_SPEED);
+  const g = Number.isFinite(config?.physics?.gravity) ? config.physics.gravity : 1400;
+  const cw = els.fxCanvas.width || 1200;
+  const ch = els.fxCanvas.height || 1200;
   fxCtx.setLineDash([]);
-  fxCtx.strokeStyle = 'rgba(136, 235, 220, 0.9)';
-  fxCtx.lineWidth = 3;
-  const tipX = anchorX + dx * 0.72;
-  const tipY = anchorY + dy * 0.72;
+  for (let i = 1; i <= 10; i++) {
+    const t = i * 0.042;
+    const px = anchorX + v.vx * t;
+    const py = anchorY + v.vy * t + 0.5 * g * t * t;
+    if (px < 6 || px > cw - 6 || py < 6 || py > ch - 6) break;
+    const alpha = Math.max(0.14, 0.92 - i * 0.08);
+    const radius = Math.max(2.2, 5.2 - i * 0.28);
+    fxCtx.fillStyle = tension >= 0.78
+      ? `rgba(255, 114, 152, ${alpha.toFixed(2)})`
+      : `rgba(136, 235, 220, ${alpha.toFixed(2)})`;
+    fxCtx.beginPath();
+    fxCtx.arc(px, py, radius, 0, Math.PI * 2);
+    fxCtx.fill();
+  }
+
+  // Anchor ring
+  fxCtx.strokeStyle = bandColor;
+  fxCtx.lineWidth = 2.2;
   fxCtx.beginPath();
-  fxCtx.moveTo(anchorX, anchorY);
-  fxCtx.lineTo(tipX, tipY);
+  fxCtx.arc(anchorX, anchorY, 6, 0, Math.PI * 2);
   fxCtx.stroke();
-  fxCtx.fillStyle = '#88EBDC';
-  fxCtx.beginPath();
-  fxCtx.arc(tipX, tipY, 5, 0, Math.PI * 2);
-  fxCtx.fill();
   fxCtx.restore();
-}
-
-function stepToyInteraction(dt, now, p, sz) {
-  if (activeToy === 'none' || !toyCursor) {
-    actor.sm.setToyEngaged(false);
-    return;
-  }
-  // Decay cursor velocity smoothly every frame and zero it out when pointer stops moving
-  if (now - toyCursor.t > 120) {
-    toyCursor.vx = 0;
-    toyCursor.vy = 0;
-  } else {
-    const decay = Math.exp(-dt * 12);
-    toyCursor.vx *= decay;
-    toyCursor.vy *= decay;
-  }
-
-  const petCx = p.x + sz / 2;
-  const petCy = p.y + sz / 2;
-  const dist = Math.hypot(toyCursor.x - petCx, toyCursor.y - petCy);
-
-  if (activeToy === 'coin') {
-    const engaged = dist < 520;
-    actor.sm.setToyEngaged(engaged);
-    if (engaged && dist > 46 && p.mode !== 'drag' && p.mode !== 'throw' && !actor.cfg.fixedEnabled) {
-      actor.stopVideoWalk();
-      actor.physics.chaseTargetX(toyCursor.x, 235);
-    } else if (!engaged && p.mode === 'chase') {
-      actor.physics.stopWalk();
-    }
-    if (dist <= 56 && now - lastCoinCatchAt > 1800) {
-      lastCoinCatchAt = now;
-      particles.spawn('sparkle', margins.l + sz / 2, margins.t + sz * 0.32, 9);
-      actor.physics.impulseSquash(4.2);
-      sfx.play('coin');
-      actor.sayQuote('coin');
-    }
-  } else if (activeToy === 'glowstick') {
-    const engaged = dist < 420;
-    actor.sm.setToyEngaged(engaged);
-    const speed = Math.hypot(toyCursor.vx || 0, toyCursor.vy || 0);
-    if (engaged && speed > 260) {
-      toyWaveEnergy = Math.min(2.0, toyWaveEnergy + dt * 2.8);
-    } else {
-      toyWaveEnergy = Math.max(0, toyWaveEnergy - dt * 1.4);
-    }
-    if (toyWaveEnergy >= 1.0 && now - lastGlowWaveAt > 1600) {
-      lastGlowWaveAt = now;
-      toyWaveEnergy = 0.2;
-      particles.spawn('sparkle', margins.l + sz / 2, margins.t + sz * 0.25, 8);
-      actor.physics.impulseSquash(-2.4);
-      sfx.play('cheer');
-      actor.sayQuote('glowstick');
-    }
-  }
-}
-
-function applyPetCollision(vx, vy, dx, dy, impactSpeed) {
-  const fixedEnabled = Boolean(actor?.cfg?.fixedEnabled);
-  if (typeof actor.physics.applyCollisionImpulse === 'function') {
-    actor.physics.applyCollisionImpulse(vx, vy, dx, dy, { impactSpeed, fixedEnabled });
-  } else if (!fixedEnabled) {
-    actor.physics.applyCollision(vx, vy, dx, dy);
-  }
-}
-
-function stepCrossWindowCollision(now, p) {
-  if (config?.physics?.petCollision === false || p.mode === 'drag' || p.mode === 'edge_peek') return;
-  const st = actor.physics.getState();
-  const mySpeed = Math.hypot(st.vx, st.vy);
-  const isActivelyMoving =
-    p.mode === 'throw' ||
-    p.mode === 'walk' ||
-    p.mode === 'chase' ||
-    Boolean(actor.getVideoWalk()) ||
-    mySpeed > 40;
-  if (!isActivelyMoving) return;
-
-  const boxA = petBodyBox(st);
-
-  for (const [otherId, other] of Object.entries(otherPets)) {
-    if (otherId === petId || !other) continue;
-    const lastAt = lastCollideAtByTarget.get(otherId) || 0;
-    if (now - lastAt < 120) continue;
-
-    const boxB = petBodyBox(other);
-    if (!rectsOverlap(boxA, boxB)) continue;
-
-    const otherSpeed = Math.hypot(other.vx || 0, other.vy || 0);
-    // Avoid double-triggering from both windows: faster pet initiates, or lexicographical tie-breaker
-    if (mySpeed < otherSpeed - 15) continue;
-    if (Math.abs(mySpeed - otherSpeed) <= 15 && petId > otherId) continue;
-
-    const push = overlapPush(boxA, boxB);
-    const sepX = (push?.dx || 0) * 2;
-    const sepY = (push?.dy || 0) * 2;
-    const otherCfg = (config?.pets || []).find((c) => c.id === otherId);
-    const hit = collidePets(
-      { ...st, fixedEnabled: Boolean(actor.cfg.fixedEnabled) },
-      { ...other, fixedEnabled: Boolean(otherCfg?.fixedEnabled) }
-    );
-    if (hit && hit.impactSpeed > 60) {
-      lastCollideAtByTarget.set(otherId, now);
-      actor.stopVideoWalk();
-      applyPetCollision(hit.fvx, hit.fvy, sepX, sepY, hit.impactSpeed);
-      api.reportCollide({
-        targetPetId: otherId,
-        sourcePetId: petId,
-        vx: hit.hvx,
-        vy: hit.hvy,
-        dx: -sepX,
-        dy: -sepY,
-        impactSpeed: hit.impactSpeed
-      });
-      sfx.play('bounce', { intensity: Math.max(0.15, Math.min(1, (hit.impactSpeed - 60) / 1340)) });
-      if (hit.impactSpeed > PET_COLLISION_DIZZY_SPEED) {
-        actor.sm.onImpact(
-          hit.impactSpeed,
-          actor.skin?.pools?.impacts,
-          config?.physics?.impactAnimEnabled !== false,
-          PET_COLLISION_DIZZY_SPEED
-        );
-      }
-    } else if (push && p.mode === 'throw' && !actor.cfg.fixedEnabled) {
-      actor.physics.setPosition(st.x + sepX, st.y + sepY);
-    }
-  }
 }
 
 async function boot() {
   const data = await api.getBootstrap(petId);
   config = data.config;
-  skinsById = data.skinsById || { [data.skin.id]: data.skin };
+  casualSkin = data.skin || null;
   desktop = data.desktop || desktop;
 
   const myPetCfg = data.petConfig || (config.pets || []).find((p) => p.id === petId) || config.pets?.[0] || {
     id: petId,
     name: '藤田ことね',
-    skin: config.skin || 'casual',
+    skin: 'casual',
     size: BASE_PET_SIZE
   };
 
@@ -2557,17 +3468,9 @@ async function boot() {
   api.onCommand(handleCommand);
 
   api.onCursor((pt) => {
-    const now = performance.now();
-    let vx = 0;
-    let vy = 0;
-    if (toyCursor) {
-      const dt = Math.max(0.008, (now - toyCursor.t) / 1000);
-      if (dt < 0.25) {
-        vx = (pt.x - toyCursor.x) / dt;
-        vy = (pt.y - toyCursor.y) / dt;
-      }
+    if (pt?.dragging && actor?.isDragging()) {
+      actor.handleMainDragCursor(pt);
     }
-    toyCursor = { x: pt.x, y: pt.y, vx, vy, t: now };
   });
 
   api.onPointerLeft(() => {
@@ -2577,6 +3480,7 @@ async function boot() {
       actor?.clearEdgePeekNear?.();
     }
     actor?.hideTip();
+    starRing.onPointerLeft?.();
   });
 
   api.onEdgeProximity?.(({ near } = {}) => {
@@ -2588,71 +3492,16 @@ async function boot() {
     }
   });
 
-  api.onFlightStates((states) => {
-    otherPets = states || {};
-  });
-
-  api.onPetHit((payload = {}) => {
-    if (!actor || actor.physics.getState().mode === 'drag' || actor.cfg.fixedEnabled) return;
-    const now = performance.now();
-    const { vx = 0, vy = 0, impactSpeed = 0, sourcePetId } = payload;
-    let dx = Number.isFinite(payload.dx) ? payload.dx : 0;
-    let dy = Number.isFinite(payload.dy) ? payload.dy : 0;
-
-    if (sourcePetId) {
-      lastCollideAtByTarget.set(sourcePetId, now);
-    }
-
-    const myBox = petBodyBox(actor.physics.getState());
-    for (const [otherId, other] of Object.entries(otherPets)) {
-      if (otherId === petId || !other) continue;
-      const otherBox = petBodyBox(other);
-      if (rectsOverlap(myBox, otherBox)) {
-        lastCollideAtByTarget.set(otherId, now);
-        if (dx === 0 && dy === 0) {
-          const push = overlapPush(myBox, otherBox);
-          if (push) {
-            dx = push.dx * 2;
-            dy = push.dy * 2;
-          }
-        }
-      }
-    }
-
-    actor.stopVideoWalk();
-    applyPetCollision(vx, vy, dx, dy, impactSpeed);
-    if (impactSpeed > PET_COLLISION_DIZZY_SPEED) {
-      actor.sm.onImpact(
-        impactSpeed,
-        actor.skin?.pools?.impacts,
-        config?.physics?.impactAnimEnabled !== false,
-        PET_COLLISION_DIZZY_SPEED
-      );
-    }
-  });
-
   api.onConfigUpdate((nextCfg) => {
     config = nextCfg;
     applyFontAndTheme();
     sfx.configure(config);
-    const mine = (config.pets || []).find((p) => p.id === petId);
+    const mine = (config.pets || []).find((p) => p.id === petId) || config.pets?.[0];
     if (mine && actor) {
       actor.updateConfig(mine);
     }
     if (!config.showBubbles) {
-      actor?.hideBubble({ suppressRestore: true, immediate: true });
-    }
-  });
-
-  api.onSkinUpdate((payload) => {
-    if (payload?.skin) {
-      skinsById[payload.skin.id] = payload.skin;
-      if (actor && (!payload.petId || payload.petId === petId || actor.cfg.skin === payload.skin.id)) {
-        actor.skin = payload.skin;
-        actor.applySkinGroundOffset?.(payload.skin);
-        actor.animPlayer.setSkin(payload.skin);
-        sfx.setCustomSfx(payload.skin.customSfx);
-      }
+      actor?.hideBubble({ immediate: true });
     }
   });
 
@@ -2669,9 +3518,114 @@ async function boot() {
     }
   });
 
+  function applyPresenceAndQuiet(nextQuiet, explicitMode = null) {
+    const wasQuiet = isQuietActive();
+    const wasFocus = isFocusActive();
+    if (nextQuiet && typeof nextQuiet === 'object') {
+      quietState = { ...quietState, ...nextQuiet };
+    }
+    const resolvedMode = explicitMode || nextQuiet?.presenceMode || (quietState.active ? 'quiet' : (presenceMode === 'quiet' ? 'active' : presenceMode));
+    if (['active', 'focus', 'quiet'].includes(resolvedMode)) {
+      presenceMode = resolvedMode;
+    }
+    const nowQuiet = isQuietActive();
+    const nowFocus = isFocusActive();
+
+    if (Number.isFinite(nextQuiet?.deferredCount)) {
+      if (nextQuiet.deferredCount === 0) {
+        deferredDigest = { count: 0, items: [], voiceText: '', style: 'Warm' };
+      } else if (nextQuiet.deferredCount > deferredDigest.count) {
+        deferredDigest = { ...deferredDigest, count: nextQuiet.deferredCount };
+      }
+    }
+
+    actor?.updateStatusBadge?.();
+    syncStarRingState();
+
+    if (nowQuiet && !wasQuiet) {
+      actor?.interruptActiveAudio?.();
+      if (actor && !actor.bubble.hidden && actor.getBubbleSlot?.() !== 'notice') {
+        actor.hideBubble();
+      }
+    }
+
+    if (nowFocus && !wasFocus && actor && !actor.isEdgePeeking?.() && !actor.sm.getFlags().sleeping && !actor.cfg.fixedEnabled) {
+      const st = actor.physics.getState();
+      if (st.mode === 'idle') {
+        const area = actor.physics.getCurrentArea();
+        const side = (st.x + st.size / 2) < (area.x + area.width / 2) ? 'left' : 'right';
+        const distToEdge = side === 'left'
+          ? Math.max(0, st.x - area.x)
+          : Math.max(0, (area.x + area.width - st.size) - st.x);
+        actor.stopVideoWalk();
+        actor.physics.stopWalk();
+        if (distToEdge > 240) {
+          // Graceful walk-to-edge before tucking into Focus edge_peek (eliminates 4000px/s paper-slide teleport!)
+          const mp = actor.skin?.pools?.moves?.default || {};
+          const nearEdgeX = side === 'left'
+            ? area.x + 24
+            : Math.max(area.x + 12, area.x + area.width - st.size - 24);
+          actor.setPendingFocusEdgeSide?.(side);
+          actor.startVideoWalk({
+            action: 'walk',
+            targetX: nearEdgeX,
+            leadSec: Number.isFinite(mp.leadSec) ? mp.leadSec : DEFAULT_WALK_LEAD_SEC,
+            tailSec: Number.isFinite(mp.tailSec) ? mp.tailSec : DEFAULT_WALK_TAIL_SEC
+          });
+        } else {
+          actor.clearPendingFocusEdgeSide?.();
+          actor.physics.enterEdgePeek?.(side);
+          focusTuckedEdge = true;
+          reportHitRegionsNow();
+        }
+      }
+    } else if (!nowFocus && wasFocus) {
+      actor?.clearPendingFocusEdgeSide?.();
+      if (focusTuckedEdge) {
+        focusTuckedEdge = false;
+        if (actor?.isEdgePeeking?.()) {
+          actor.clearEdgePeekNear?.();
+          actor.physics.exitEdgePeek?.({ pullToDesktop: true });
+          reportHitRegionsNow();
+        }
+      }
+    }
+
+    actor?.syncDeferredBadge?.();
+  }
+
+  api.onQuietState?.((state) => {
+    applyPresenceAndQuiet(state);
+  });
+
+  api.onPresenceMode?.((payload) => {
+    const mode = typeof payload === 'string' ? payload : (payload?.mode || payload?.presenceMode || null);
+    const nextQuiet = payload && typeof payload === 'object' ? (payload.quietState || payload) : null;
+    applyPresenceAndQuiet(nextQuiet, mode);
+  });
+
+  if (Array.isArray(data.deferred) && data.deferred.length > 0) {
+    deferredDigest = {
+      count: data.deferred.length,
+      items: data.deferred,
+      voiceText: quotesMod.STATIC_SYSTEM_VOICES?.quiet_report?.ja || '',
+      style: 'Warm'
+    };
+  }
+  if (data.quietState) {
+    applyPresenceAndQuiet(data.quietState);
+  } else {
+    api.getQuietState?.().then((initialQuiet) => {
+      if (initialQuiet) applyPresenceAndQuiet(initialQuiet);
+    }).catch(() => {});
+  }
+
   api.onDesktopGeometry((geo) => {
     if (!geo) return;
+    starRing.close({ immediate: true });
     const prevHull = desktop?.hull;
+    const prevScale = desktop?.scale || 1;
+    const nextScale = geo.scale || 1;
     desktop = geo;
     lastSentBoundsKey = '';
     lastSentFlightKey = '';
@@ -2682,36 +3636,152 @@ async function boot() {
         panels: geo.panels,
         confineToScreen: Boolean(config?.confineToScreen)
       });
-      // Rebase hull-relative coords when monitor hotplug shifts hull origin (dsh-pet rebaseCenter parity)
-      if (
-        prevHull &&
-        geo.hull &&
-        st.mode !== 'drag' &&
-        st.mode !== 'throw' &&
-        (prevHull.x !== geo.hull.x || prevHull.y !== geo.hull.y)
-      ) {
-        actor.physics.setPosition(
-          st.x + (prevHull.x - geo.hull.x),
-          st.y + (prevHull.y - geo.hull.y),
-          { clampToScreen: true }
-        );
+      // Rebase hull-relative coords on monitor hotplug & rescale on DPI change (never clobber active edge_peek!)
+      if (st.mode !== 'drag' && st.mode !== 'throw' && st.mode !== 'edge_peek') {
+        let nx = st.x;
+        let ny = st.y;
+        let dirty = false;
+        if (Math.abs(prevScale - nextScale) > 0.001) {
+          const ratio = prevScale / nextScale;
+          nx *= ratio;
+          ny *= ratio;
+          dirty = true;
+        }
+        if (prevHull && geo.hull && (prevHull.x !== geo.hull.x || prevHull.y !== geo.hull.y)) {
+          nx += (prevHull.x - geo.hull.x);
+          ny += (prevHull.y - geo.hull.y);
+          dirty = true;
+        }
+        if (dirty) {
+          actor.physics.setPosition(nx, ny, { clampToScreen: true });
+        }
       }
     }
   });
 
-  api.onTodosUpdated((todos) => todoPanel.setTodos(todos));
+  const teardownRenderer = () => {
+    try { actor?.stopActiveAudio?.(); } catch {}
+    try { actor?.animPlayer?.destroy?.(); } catch {}
+    try { sfx.dispose?.(); } catch {}
+  };
+  window.addEventListener('pagehide', teardownRenderer, { once: true });
+  window.addEventListener('beforeunload', teardownRenderer, { once: true });
 
   if (petId === 'main') {
-    setTimeout(() => actor?.sayQuote('welcome', { force: true, durationMs: 4800 }), 450);
+    setTimeout(() => {
+      if (!actor || isQuietActive() || actor.sm.getFlags().sleeping) return;
+      const welcome = quotesMod.pickWelcomeQuote?.({
+        date: new Date(),
+        userBirthday: config?.ai?.userBirthday,
+        language: config?.language || 'zh'
+      });
+      if (welcome?.text) {
+        const isBirthday = welcome.special === 'kotone_birthday' || welcome.special === 'user_birthday';
+        if (isBirthday) {
+          actor.sm.triggerExternalAction({
+            action: 'idol_wink_kiss',
+            oneShot: true,
+            durationMs: videoSafeDurationMs('idol_wink_kiss', 8000)
+          });
+        }
+        actor.sayPair(welcome, {
+          kind: welcome.special || 'welcome',
+          force: true,
+          hasAnimation: isBirthday,
+          durationMs: Math.max(4800, estimateReadingTimeMs(welcome.text))
+        });
+        if (isBirthday) {
+          const st = actor.physics.getState();
+          const cx = margins.l + st.size / 2;
+          const cy = margins.t + st.size * 0.28;
+          particles.spawn('cake', cx, cy, 6);
+          particles.spawn('heart', cx, cy, 5);
+          particles.spawn('sparkle', cx, cy, 8);
+          playSfx('cheer');
+        }
+      } else {
+        actor.sayQuote('welcome', { force: true, durationMs: 4800 });
+      }
+    }, 450);
   }
 
   let lastFrame = performance.now();
+  let lastRenderAt = 0;
   let rafId = null;
   let powerPaused = false;
   let lastOneShotToken = null;
+  let lastAutonomousAct = 'idle';
   let lastPlaybackRate = 1.0;
+  let smoothedPlaybackRate = 1.0;
+  let idleCycleRate = 1.0;
+  let lastIdleBeatEpoch = -1;
+  let voiceSyncedClipKey = '';
+  let lastRateAction = 'idle';
   let breathPhase = 0;
   let smoothedBreathAmp = 0;
+  let gazeTiltDeg = 0;
+  let gazeShiftX = 0;
+  let lastShadowKey = '';
+  let prevPhysicsMode = 'idle';
+  let activeBeatKey = '';
+  let firedBeatIndices = new Set();
+  let lastBeatMediaTime = -1;
+
+  function stepActionBeats(actionId, szNow) {
+    if (!actionId || !actor) return;
+    const spec = actor.skin?.actions?.[actionId];
+    const beats = spec?.beats;
+    if (!Array.isArray(beats) || beats.length === 0) {
+      activeBeatKey = '';
+      firedBeatIndices.clear();
+      lastBeatMediaTime = -1;
+      return;
+    }
+    const key = `${actionId}|${actor.getBeatClipEpoch?.() ?? 0}`;
+    if (key !== activeBeatKey) {
+      activeBeatKey = key;
+      firedBeatIndices.clear();
+      lastBeatMediaTime = -1;
+    }
+    const t = actor.animPlayer.getPresentedMediaTime?.(actionId) ?? actor.animPlayer.getVideoProgress?.(actionId)?.currentTime;
+    if (!Number.isFinite(t)) return;
+    if (lastBeatMediaTime >= 0 && t + 0.35 < lastBeatMediaTime) {
+      firedBeatIndices.clear();
+    }
+    lastBeatMediaTime = t;
+    for (let i = 0; i < beats.length; i++) {
+      if (firedBeatIndices.has(i)) continue;
+      const beat = beats[i];
+      if (!beat || !Number.isFinite(beat.t) || t < beat.t) continue;
+      firedBeatIndices.add(i);
+      const ax = Array.isArray(beat.anchor) && Number.isFinite(beat.anchor[0]) ? beat.anchor[0] : 0.5;
+      const ay = Array.isArray(beat.anchor) && Number.isFinite(beat.anchor[1]) ? beat.anchor[1] : 0.34;
+      const bx = margins.l + szNow * ax;
+      const by = margins.t + szNow * ay;
+      if (beat.fx) {
+        const beatOpts = {};
+        for (const optKey of ['durationMs', 'spread', 'scale', 'color', 'dir', 'stars', 'radius', 'maxRadius', 'orbitRx', 'orbitRy', 'orbitSpeed']) {
+          if (beat[optKey] !== undefined) beatOpts[optKey] = beat[optKey];
+        }
+        particles.spawn(beat.fx, bx, by, beat.count, beatOpts);
+      }
+      if (Number.isFinite(beat.squash) && beat.squash > 0) {
+        actor.physics.triggerSquash(beat.squash, 190);
+      }
+      if (typeof beat.sfx === 'string' && beat.sfx) {
+        playSfx(beat.sfx, { volumeScale: 0.65 });
+      }
+    }
+  }
+
+  function easeWalkLinearCore(t, edge = 0.08) {
+    const u = Math.max(0, Math.min(1, t));
+    const v = 1 / (1 - edge);
+    if (u < edge) return 0.5 * v * (u * u) / edge;
+    if (u <= 1 - edge) return 0.5 * v * edge + v * (u - edge);
+    const rem = 1 - u;
+    return 1 - 0.5 * v * (rem * rem) / edge;
+  }
 
   function startFrameLoop() {
     if (powerPaused || rafId !== null) return;
@@ -2733,6 +3803,7 @@ async function boot() {
     powerPaused = next;
     if (powerPaused) {
       stopFrameLoop();
+      starRing.close({ immediate: true });
       actor?.forceEndDrag();
       actor?.animPlayer?.pause?.();
     } else {
@@ -2744,59 +3815,90 @@ async function boot() {
   function frame(now) {
     rafId = null;
     if (powerPaused) return;
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
-    lastFrame = now;
 
     if (!actor) {
       rafId = requestAnimationFrame(frame);
       return;
     }
 
-    // 1. Step video-timeline-synced walking (smoothstep ease-in-out + degraded static PNG fallback) + physics
+    // Calm idle throttle (30fps) — ALWAYS exempt near transitions, active squash, non-idle clips, and edge exit!
+    const quickSt = actor.physics.getState();
+    const curPlayedActQuick = actor.animPlayer.getCurrentAction();
+    const isCalmIdle =
+      curPlayedActQuick === 'idle' &&
+      !actor.animPlayer.isNearTransition?.() &&
+      !actor.isDragging() &&
+      !slingshot?.active &&
+      !starRing.isOpen() &&
+      !actor.getVideoWalk() &&
+      !actor.getPendingWalkAfterEdgeExit?.() &&
+      !actor.getPendingFocusEdgeSide?.() &&
+      quickSt.mode === 'idle' &&
+      !quickSt.edgeExitSide &&
+      !hovered &&
+      particles.getActiveCount() === 0 &&
+      !actor.isVoicePlaying() &&
+      Math.abs((quickSt.scaleY ?? 1) - 1) < 0.002 &&
+      Math.abs(quickSt.tiltDeg || 0) < 0.05 &&
+      Math.abs(quickSt.hopY || 0) < 0.05 &&
+      Math.abs(gazeTiltDeg) < 0.05 &&
+      Math.abs(actor.getTapNudgeTiltDeg?.() || 0) < 0.05 &&
+      (now - lastLocalCursor.at > 2200);
+    if (isCalmIdle && now - lastRenderAt < IDLE_THROTTLE_MS) {
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+    lastRenderAt = now;
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+    lastFrame = now;
+
+    // 1. Step video-timeline-synced walking (presentedMediaTime + linear-core stride + 8% edge easing) + physics
     const vw = actor.getVideoWalk();
     if (vw) {
+      const presentedSec = actor.animPlayer.getPresentedMediaTime?.(vw.action);
+      const details = actor.animPlayer.getVideoProgress?.(vw.action);
       const rawProg = typeof actor.animPlayer.getVideoProgressFor === 'function'
         ? actor.animPlayer.getVideoProgressFor(vw.action)
-        : (actor.animPlayer.getCurrentAction() === vw.action ? actor.animPlayer.getVideoProgress() : null);
+        : (actor.animPlayer.getCurrentAction() === vw.action ? details : null);
       let frac = null;
       if (rawProg !== null && rawProg !== undefined) {
-        if (typeof rawProg === 'number' && Number.isFinite(rawProg)) {
-          const details = actor.animPlayer.getVideoProgress?.(vw.action);
-          if (details && Number.isFinite(details.duration) && details.duration > 0) {
-            const curTime = rawProg * details.duration;
-            // Only cut legacy mirrored `walk` early at 4.45s so hairpins never appear mirrored;
-            // dedicated unmirrored `walk_left.webm` plays all the way to its canonical 5.21s standing finish!
-            if (vw.action === 'walk' && vw.targetX < vw.startX && curTime >= 4.45) {
-              actor.physics.setPosition(vw.targetX, actor.physics.getState().y);
-              actor.stopVideoWalk();
-              actor.sm.onClipEnded(vw.action);
-              frac = null;
-            } else {
-              const travelWin = Math.max(0.2, details.duration - vw.leadSec - vw.tailSec);
-              if (curTime <= vw.leadSec) frac = 0;
-              else if (curTime >= details.duration - vw.tailSec) frac = 1;
-              else frac = (curTime - vw.leadSec) / travelWin;
-            }
+        if (details && Number.isFinite(details.duration) && details.duration > 0) {
+          const liveTime = Number.isFinite(details.currentTime)
+            ? details.currentTime
+            : (typeof rawProg === 'number' ? rawProg * details.duration : 0);
+          // Clamp 60Hz media clock to [presentedSec, presentedSec + 0.045] for phase-locked stride + silky 60Hz subCssX!
+          const curTime = Number.isFinite(presentedSec)
+            ? Math.max(presentedSec, Math.min(presentedSec + 0.045, liveTime))
+            : liveTime;
+          // Only cut legacy mirrored `walk` early at 4.45s so hairpins never appear mirrored;
+          // dedicated unmirrored `walk_left.webm` plays all the way to its canonical 5.21s standing finish!
+          if (vw.action === 'walk' && vw.targetX < vw.startX && curTime >= 4.45) {
+            actor.physics.setPosition(vw.targetX, actor.physics.getState().y, { vx: 0, vy: 0 });
+            actor.stopVideoWalk();
+            actor.sm.onClipEnded(vw.action);
+            frac = null;
           } else {
-            frac = Math.max(0, Math.min(1, rawProg));
+            const travelWin = Math.max(0.2, details.duration - vw.leadSec - vw.tailSec);
+            if (curTime <= vw.leadSec) frac = 0;
+            else if (curTime >= details.duration - vw.tailSec) frac = 1;
+            else frac = (curTime - vw.leadSec) / travelWin;
           }
-        } else if (typeof rawProg === 'object' && Number.isFinite(rawProg.duration) && rawProg.duration > 0) {
-          const travelWin = Math.max(0.2, rawProg.duration - vw.leadSec - vw.tailSec);
-          if (rawProg.currentTime <= vw.leadSec) frac = 0;
-          else if (rawProg.currentTime >= rawProg.duration - vw.tailSec) frac = 1;
-          else frac = (rawProg.currentTime - vw.leadSec) / travelWin;
+        } else if (typeof rawProg === 'number' && Number.isFinite(rawProg)) {
+          frac = Math.max(0, Math.min(1, rawProg));
         }
       } else if (!actor.animPlayer.isCurrentVideoActive() && actor.animPlayer.getCurrentAction() === vw.action) {
-        // Degraded static PNG / procedural fallback: travel smoothly over duration instead of freezing 6s and teleporting
-        const dur = Math.max(800, Number(vw.durationMs) || 6000);
+        // Degraded static PNG / procedural fallback: travel smoothly over duration instead of freezing and teleporting
+        const dur = Math.max(800, Number(vw.durationMs) || 5210);
         const elapsed = Math.max(0, now - (vw.startedAt || now));
         frac = Math.max(0, Math.min(1, elapsed / dur));
       }
       if (frac !== null) {
-        const t = Math.max(0, Math.min(1, frac));
-        const eased = t * t * (3 - 2 * t);
+        const eased = easeWalkLinearCore(frac, 0.08);
+        const curSt = actor.physics.getState();
         const nextX = vw.startX + (vw.targetX - vw.startX) * eased;
-        actor.physics.setPosition(nextX, actor.physics.getState().y);
+        const walkVx = (nextX - curSt.x) / dt;
+        actor.physics.setPosition(nextX, curSt.y, { vx: walkVx, vy: 0 });
       }
     }
 
@@ -2804,56 +3906,106 @@ async function boot() {
     const sz = actor.physics.getState().size;
     const flightSpeed = Math.hypot(p.vx, p.vy);
 
+    // Start deferred walk once 360ms edgeExitAnim hop-out finishes cleanly
+    const pendingWalk = actor.getPendingWalkAfterEdgeExit?.();
+    if (pendingWalk && !p.edgeExitSide && !p.edgePeekSide && p.mode === 'idle') {
+      actor.clearPendingWalkAfterEdgeExit?.();
+      actor.startVideoWalk(pendingWalk);
+    }
+
+    if (p.mode === 'drag') {
+      const sustained = actor.sm.onDragSustained?.();
+      if (sustained?.triggered && sustained.quoteKind) {
+        actor.sayQuote(sustained.quoteKind, { force: true, hasAnimation: true });
+      }
+    }
+
     if (p.events.impactSpeed > 260) {
       const intensity = Math.max(0, Math.min(1, (p.events.impactSpeed - 260) / 1340));
       if (now - lastBounceSfxAt > 90) {
         lastBounceSfxAt = now;
-        sfx.play('bounce', { intensity });
+        playSfx('bounce', { intensity });
       }
       const dizzy = actor.sm.onImpact(
         p.events.impactSpeed,
         actor.skin?.pools?.impacts,
-        config?.physics?.impactAnimEnabled !== false
+        {
+          enabled: config?.physics?.impactAnimEnabled !== false,
+          airborne: p.mode === 'throw'
+        }
       );
-      if (dizzy) {
+      if (dizzy?.deferred) {
+        // Airborne high-energy wall/ceiling impact: emit sparks & keep flying dangle until settled on desktop!
+        particles.spawn('sparkle', margins.l + sz / 2, margins.t + sz * 0.42, 6);
+      } else if (dizzy) {
+        actor.markNextTransition?.({ blendMode: 'kinetic', useInteractStart: true, targetAct: dizzy.action });
+        const hasDizzyBeats = Boolean(actor.skin?.actions?.[dizzy.action]?.beats?.length);
+        if (!hasDizzyBeats) {
+          particles.spawn('dizzy_star', margins.l + sz / 2, margins.t + sz * 0.16, 4, { durationMs: 3200 });
+        }
         particles.spawn('sparkle', margins.l + sz / 2, margins.t + 40, 5);
+        if (dizzy.quoteKind) {
+          actor.sayQuote(dizzy.quoteKind, { force: true, hasAnimation: true });
+        }
       }
     }
 
-    // 2. Cross-window multi-pet elastic collision
-    stepCrossWindowCollision(now, p);
-
-    // 3. Per-pet interactive toys
-    stepToyInteraction(dt, now, p, sz);
-
-    // 4. Resolve state machine & apply transforms
+    // 2. Resolve state machine & apply transforms
     const isVideoWalking = Boolean(actor.getVideoWalk());
     const curPlayedAct = actor.animPlayer.getCurrentAction();
-    const hasIdleVideo =
-      actor.skin?.actions?.idle?.mode === 'video' &&
-      (curPlayedAct !== 'idle' || actor.animPlayer.isCurrentVideoActive());
+    const hasIdleVideo = Boolean(actor.skin?.actions?.idle?.mode === 'video');
 
     const edgePeekSide = actor.getEdgePeekSide(p);
-    if (!edgePeekSide && actor.isEdgePeekHover?.()) {
-      actor.clearEdgePeekNear?.();
+    if (!edgePeekSide) {
+      if (actor.isEdgePeekHover?.() || actor.getEffectiveEdgePeekHover?.()) {
+        actor.clearEdgePeekNear?.();
+      }
+    } else if (!actor.isEdgePeekHover?.() && actor.getEffectiveEdgePeekHover?.()) {
+      // Phase-gated hover exit: keep leaned-out pose until retract tilt drops < 5 deg before switching to edge_cling_open!
+      if (Math.abs(p.tiltDeg || 0) < 5) {
+        actor.setEffectiveEdgePeekHover?.(false);
+      }
     }
-    const edgePeekHover = Boolean(edgePeekSide && actor.isEdgePeekHover?.());
+    const edgePeekHover = Boolean(edgePeekSide && actor.getEffectiveEdgePeekHover?.());
     const resolved = actor.sm.resolve({
-      walking: isVideoWalking || p.mode === 'walk' || p.mode === 'chase',
+      walking: isVideoWalking || p.mode === 'walk',
+      activeMoveAction: actor.getVideoWalk()?.action || null,
       thrown: p.mode === 'throw',
       flightSpeed,
       nearEdge: p.edge,
       edgePeekSide,
       edgePeekHover,
       speaking: actor.isVoicePlaying(),
-      enableWander: Boolean(config?.enableWander),
+      speakingStyle: actor.getActiveBubbleStyle?.() || null,
+      suppressSpeakingGesture: Boolean(actor.getActiveBubbleHasAnim?.()),
+      enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isFocusActive(),
       fixedEnabled: Boolean(actor.cfg.fixedEnabled),
       facing: p.facing,
+      mirrored: lastAppliedFlipX < 0,
       actions: actor.skin?.actions,
       pools: actor.skin?.pools,
-      weights: config?.animationWeights,
+      weights: actor.effectiveAnimationWeights?.(),
+      context: actor.buildScheduleContext?.(),
       hasIdleVideo
     });
+
+    if (resolved.flushedImpact) {
+      const fi = resolved.flushedImpact;
+      actor.markNextTransition?.({ blendMode: 'kinetic', useInteractStart: true, targetAct: fi.action });
+      const hasDizzyBeats = Boolean(actor.skin?.actions?.[fi.action]?.beats?.length);
+      if (!hasDizzyBeats) {
+        particles.spawn('dizzy_star', margins.l + sz / 2, margins.t + sz * 0.16, 4, { durationMs: 3200 });
+      }
+      particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.95 });
+      if (fi.quoteKind) {
+        actor.sayQuote(fi.quoteKind, { force: true, hasAnimation: true });
+      }
+    } else if (prevPhysicsMode === 'throw' && p.mode === 'idle') {
+      // Gentle throw touchdown without dizzy impact: tactile foot dust + kinetic handoff into standing idle
+      actor.markNextTransition?.({ blendMode: 'kinetic', targetAct: 'idle' });
+      particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.9 });
+    }
+    prevPhysicsMode = p.mode;
 
     const prevActiveVidAct = actor.animPlayer.getActiveVideoAction?.();
     if (resolved.shouldFlip) {
@@ -2878,39 +4030,106 @@ async function boot() {
     lastOneShotToken = nextOneShotToken;
 
     const targetAct = actor.getVideoWalk()?.action || resolved.action;
+    if (targetAct !== lastAutonomousAct) {
+      if (
+        !resolved.sleeping &&
+        p.mode === 'idle' &&
+        nextOneShotToken === null &&
+        DAILY_MICRO_THEATER_ACTIONS.has(targetAct)
+      ) {
+        actor.triggerActionTheater?.(targetAct, { isManual: false });
+      }
+      lastAutonomousAct = targetAct;
+    }
+
     const fromTurn = (curPlayedAct === 'turn' || prevActiveVidAct === 'turn') && targetAct !== 'turn';
-    const videoToVideo = Boolean(prevActiveVidAct && targetAct !== prevActiveVidAct && actor.skin?.actions?.[targetAct]?.mode === 'video');
     const dangleSpec = actor.skin?.actions?.dangle;
+    const targetSpec = actor.skin?.actions?.[targetAct] || null;
     const inAirDangle = targetAct === 'dangle' && (p.mode === 'drag' || p.mode === 'throw');
     const shouldContinueCurrent = Boolean(resolved.continueCurrent) || (targetAct === 'dangle' && curPlayedAct === 'dangle');
+    const targetFlipX = actor.resolveVisualFlipX({ targetAct, edgePeekSide, pivotSide: edgePeekSide || p.edgeExitSide || null }, curFacing);
+    const isSwitchingAct = targetAct !== curPlayedAct || (oneShotChanged && !shouldContinueCurrent);
+    const transitionMeta = isSwitchingAct ? actor.consumeNextTransition?.(targetAct) : null;
+    const isCrossFlip = targetFlipX !== lastAppliedFlipX;
+    const blendMode = transitionMeta?.blendMode || resolveSeamBlendMode(curPlayedAct, targetAct, {
+      isInterrupt: Boolean(oneShotChanged && !shouldContinueCurrent),
+      isCrossFlip,
+      spec: targetSpec
+    });
+    let resolvedStartSec;
+    if (targetAct === 'dangle' && !shouldContinueCurrent) {
+      resolvedStartSec = dangleSpec?.startSec;
+    } else if (targetAct === 'walk' && curFacing < 0 && curPlayedAct !== 'walk') {
+      resolvedStartSec = 0.25;
+    } else if (
+      isSwitchingAct &&
+      (transitionMeta?.useInteractStart || oneShotChanged) &&
+      Number.isFinite(targetSpec?.interactStartSec) &&
+      targetSpec.interactStartSec > 0
+    ) {
+      resolvedStartSec = targetSpec.interactStartSec;
+    }
+
     actor.animPlayer.setAction(targetAct, {
       forceLoop: actor.resolveExplicitForceLoop(targetAct, resolved.forceLoop),
       forceRestart: shouldContinueCurrent ? false : oneShotChanged,
       fastReveal: inAirDangle,
-      instantReveal: fromTurn || videoToVideo,
-      notifyReady: true,
-      startSec: (targetAct === 'dangle' && !shouldContinueCurrent)
-        ? dangleSpec?.startSec
-        : (targetAct === 'walk' && curFacing < 0 && curPlayedAct !== 'walk' ? 0.25 : undefined),
-      holdLoop: targetAct === 'dangle' ? (inAirDangle ? (dangleSpec?.holdLoop || null) : null) : null
+      instantReveal: fromTurn || blendMode === 'cut' || blendMode === 'kinetic',
+      blendMode,
+      flipX: targetFlipX,
+      notifyReady: actor.getHoldTurnFlip(),
+      startSec: resolvedStartSec,
+      holdLoop: targetAct === 'dangle'
+        ? (inAirDangle ? (dangleSpec?.holdLoop || null) : null)
+        : (targetSpec?.holdLoop || null)
     });
     actor.animPlayer.tickHoldLoop();
 
-    // Dynamic playback pacing:
+    // Hot-interrupt slot pre-parking:
+    //   - Calm idle pre-parks dangle@startSec (0ms pickup!)
+    //   - Active aerial drag pre-parks dangle@holdEnd (0ms gentle drop landing!)
+    const holdEndSec = Array.isArray(dangleSpec?.holdLoop) ? Number(dangleSpec.holdLoop[1]) : 6.0;
+    if (targetAct === 'idle' && p.mode === 'idle' && !resolved.sleeping && !edgePeekSide && !actor.animPlayer.isNearTransition?.()) {
+      actor.animPlayer.preParkHotAction?.('dangle', Number.isFinite(dangleSpec?.startSec) ? dangleSpec.startSec : 1.25);
+    } else if (targetAct === 'dangle' && inAirDangle) {
+      const airDangleProg = actor.animPlayer.getVideoProgress?.('dangle');
+      if (airDangleProg && Number.isFinite(airDangleProg.currentTime) && airDangleProg.currentTime >= 1.55) {
+        actor.animPlayer.preParkHotAction?.('dangle', Number.isFinite(holdEndSec) ? holdEndSec : 6.0);
+      }
+    }
+
+    // Dynamic playback pacing (all transitions exponentially smoothed to eliminate rate steps!):
+    //   - bounce_dizzy: locked strictly at 1.0x
     //   - Thrown flight: scale smoothly (1.0x -> 1.75x) with speed
+    //   - Video walking: linear stride lock (0.82x -> 1.32x) matching travel distance
     //   - Gentle-drop dangle landing & recovery:
-    //     * On release, finishPointer immediately seeks < holdEnd (6.00s I-frame) straight to downward descent
-    //     * Foot-down descent (< touchdownSec, 6.00s -> 6.92s) plays briskly at 1.35x (~0.68s touchdown!)
-    //     * Soft plush touchdown squash (0.915, 220ms) + 3 subtle foot sparkles fire right at touchdownSec (6.92s)
-    //     * Standing recovery (>= touchdownSec, 6.92s -> 8.00s) plays smoothly at 0.95x (~1.1s natural recovery)
-    //   - Everything else: crisp 1.0x
+    //     * Height-matched release seek into descent -> 1.35x brisk touchdown -> 0.95x smooth recovery
+    //     * Touchdown at touchdownSec (6.92s) fires deferred triggerDropSettle() + 0.915 squash + brake_dust + sparkles
+    //   - Idle: subtle per-cycle cadence variation (0.96x -> 1.04x) breaks 6.00s metronome fatigue
+    const videoActive = actor.animPlayer.isCurrentVideoActive();
+    const spec = actor.animPlayer.getActionSpec(targetAct);
+
     let desiredRate = 1.0;
-    if (p.mode === 'throw') {
+    let idleRateReset = false;
+    let isVoiceSyncedFrame = false;
+    if (targetAct === 'bounce_dizzy') {
+      desiredRate = 1.0;
+      actor.resetDangleLandingState?.();
+      voiceSyncedClipKey = '';
+    } else if (p.mode === 'throw') {
       desiredRate = 1.0 + Math.min(flightSpeed / 1400, 1) * 0.75;
       actor.resetDangleLandingState?.();
+      voiceSyncedClipKey = '';
+    } else if (isVideoWalking && vw) {
+      const distPx = Math.abs(vw.targetX - vw.startX);
+      const refDist = 185 * (sz / BASE_PET_SIZE);
+      desiredRate = Math.max(0.82, Math.min(1.32, distPx / Math.max(40, refDist)));
+      actor.resetDangleLandingState?.();
+      voiceSyncedClipKey = '';
     } else if (targetAct === 'dangle' && !inAirDangle) {
+      voiceSyncedClipKey = '';
       const dProg = actor.animPlayer.getVideoProgress?.('dangle');
-      const holdEnd = Array.isArray(dangleSpec?.holdLoop) ? Number(dangleSpec.holdLoop[1]) : 6.0;
+      const holdEnd = Number.isFinite(holdEndSec) ? holdEndSec : 6.0;
       const touchdownSec = holdEnd + 0.92;
       let landingStartedAt = actor.getDangleLandingStartedAt?.() || 0;
       if (!landingStartedAt) {
@@ -2935,52 +4154,155 @@ async function boot() {
           holdEnd < dProg.duration - 0.1
         ) {
           actor.markDangleLandingSeeked?.();
-          actor.animPlayer.seekCurrentTo?.(holdEnd);
-          desiredRate = 1.35;
+          const targetLandingSec = mapDangleReleaseSec(dProg.currentTime, holdEnd, dProg.duration);
+          if (targetLandingSec === null) {
+            actor.resetDangleLandingState?.();
+            actor.physics.triggerDropSettle?.();
+            actor.physics.triggerSquash(0.93, 180);
+            actor.sm.onClipEnded('dangle');
+          } else {
+            actor.animPlayer.seekCurrentTo?.(targetLandingSec);
+            desiredRate = 1.35;
+          }
         } else if (dProg.currentTime < touchdownSec) {
           desiredRate = 1.35;
         } else {
           desiredRate = 0.95;
           if (!actor.isDangleTouchdownSquashed?.()) {
             actor.markDangleTouchdownSquashed?.();
-            // Soft 8.5% plush touchdown compression (scaleY -> 0.915, 220ms) + 3 subtle sparkles at her feet
+            // Deferred plush drop settle + 8.5% touchdown squash (scaleY -> 0.915, 220ms) + foot dust & sparkles
+            actor.physics.triggerDropSettle?.();
             actor.physics.triggerSquash(0.915, 220);
+            particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.9 });
             particles.spawn('sparkle', margins.l + sz / 2, margins.t + sz * 0.88, 3);
           }
         }
       }
     } else {
       actor.resetDangleLandingState?.();
+      if (targetAct === 'idle' && videoActive) {
+        const curEpoch = actor.getBeatClipEpoch?.() ?? 0;
+        if (curEpoch !== lastIdleBeatEpoch || lastRateAction !== 'idle') {
+          lastIdleBeatEpoch = curEpoch;
+          idleCycleRate = (isQuietActive() || isFocusActive()) ? 1.0 : (0.96 + Math.random() * 0.08);
+          idleRateReset = true;
+        }
+        desiredRate = idleCycleRate;
+        voiceSyncedClipKey = '';
+      } else {
+        const canVoiceSync =
+          videoActive &&
+          !NON_VOICE_SYNC_ACTIONS.has(targetAct) &&
+          !spec?.loop &&
+          !edgePeekSide;
+        if (canVoiceSync) {
+          const clipKey = `${targetAct}|${nextOneShotToken ?? ''}`;
+          const sameSyncClip = voiceSyncedClipKey === clipKey && !oneShotChanged;
+          const aProg = actor.getActiveAudioProgress?.();
+          if (aProg || sameSyncClip) {
+            const vProg = actor.animPlayer.getVideoProgress?.(targetAct);
+            desiredRate = computeVoiceSyncPlaybackRate({
+              videoDuration: vProg?.duration ?? ((spec?.durationMs || 6000) / 1000),
+              videoTime: vProg?.currentTime ?? 0,
+              audioDuration: aProg?.duration ?? NaN,
+              audioTime: aProg?.currentTime ?? 0,
+              prevRate: sameSyncClip ? smoothedPlaybackRate : 1.0,
+              wasVoiceSynced: sameSyncClip
+            });
+            isVoiceSyncedFrame = true;
+            if (aProg) {
+              voiceSyncedClipKey = clipKey;
+            }
+          } else {
+            voiceSyncedClipKey = '';
+          }
+        } else {
+          voiceSyncedClipKey = '';
+        }
+      }
     }
-    if (Math.abs(desiredRate - lastPlaybackRate) > 0.015 || (desiredRate === 1.0 && lastPlaybackRate !== 1.0)) {
-      lastPlaybackRate = desiredRate;
-      actor.animPlayer.setPlaybackRate?.(desiredRate);
+    if (idleRateReset) {
+      // Snap immediately on idle entry / cycle rollover so anim-player's 1.0x reset never causes a speed rebound
+      smoothedPlaybackRate = desiredRate;
+      lastPlaybackRate = -1;
+    } else if (
+      isVoiceSyncedFrame ||
+      (targetAct !== lastRateAction && (targetAct === 'walk' || targetAct === 'walk_left' || targetAct === 'bounce_dizzy'))
+    ) {
+      // Voice sync already smooths internally in computeVoiceSyncPlaybackRate (avoid double-filtering!)
+      smoothedPlaybackRate = desiredRate;
+    } else {
+      const rateEase = 1 - Math.exp(-dt * 9);
+      smoothedPlaybackRate += (desiredRate - smoothedPlaybackRate) * rateEase;
+      if (Math.abs(desiredRate - smoothedPlaybackRate) < 0.004) {
+        smoothedPlaybackRate = desiredRate;
+      }
+    }
+    lastRateAction = targetAct;
+    if (Math.abs(smoothedPlaybackRate - lastPlaybackRate) > 0.012 || (smoothedPlaybackRate === 1.0 && lastPlaybackRate !== 1.0)) {
+      lastPlaybackRate = smoothedPlaybackRate;
+      actor.animPlayer.setPlaybackRate?.(smoothedPlaybackRate);
     }
 
-    const videoActive = actor.animPlayer.isCurrentVideoActive();
-    const spec = actor.animPlayer.getActionSpec(targetAct);
+    const displayedAct = actor.animPlayer.getDisplayedAction?.() || targetAct;
+    const displayedSpec = actor.skin?.actions?.[displayedAct] || spec;
+    stepActionBeats(displayedAct, sz);
+
     const isVideoIdle = videoActive && targetAct === 'idle';
     const breathSpeed = resolved.sleeping
       ? 1.55
       : (targetAct === 'idol_cheer' || targetAct === 'wave_glowstick')
         ? 5.8
-        : (targetAct === 'edge_peek_rest' || targetAct === 'edge_peek_rest_left' || targetAct === 'edge_cling_open' || targetAct === 'edge_cling_blink')
+        : (targetAct === 'edge_peek_rest' || targetAct === 'edge_peek_rest_left' || targetAct === 'edge_cling_open' || targetAct === 'edge_cling_blink' || targetAct === 'edge_cling_left_open' || targetAct === 'edge_cling_left_blink')
           ? 1.9
           : isVideoIdle
             ? 2.15
             : 2.7;
     breathPhase = (breathPhase + dt * breathSpeed) % (Math.PI * 2);
     const breathAmp = videoActive
-      ? (isVideoIdle ? 0.006 : 0)
-      : (spec.breathAmp ?? 0.024);
-    // Smoothly ramp breath amplitude so switching idle <-> action NEVER causes an instantaneous scale pop!
+      ? (isVideoIdle ? 0.006 : (displayedAct === 'sleep_loop' ? 0.004 : 0))
+      : (displayedSpec.breathAmp ?? 0.024);
+    // Smoothly ramp breath amplitude WITHOUT hard-resetting breathPhase so phase never jumps across transitions!
     const breathEase = 1 - Math.exp(-dt * 5.5);
     smoothedBreathAmp += (breathAmp - smoothedBreathAmp) * breathEase;
     if (smoothedBreathAmp < 0.00015 && breathAmp === 0) {
       smoothedBreathAmp = 0;
-      breathPhase = 0;
     }
     const breath = Math.sin(breathPhase) * smoothedBreathAmp;
+
+    // Cursor proximity micro-gaze lean (strictly locked to 0 on seated/prop/walking/edge actions via spec.lockGaze!)
+    const gazeLocked = typeof displayedSpec?.lockGaze === 'boolean'
+      ? displayedSpec.lockGaze
+      : PROP_OR_SEATED_ACTIONS.has(displayedAct);
+    let targetGazeTilt = 0;
+    let targetGazeShift = 0;
+    if (!gazeLocked && !resolved.sleeping && !edgePeekSide && !p.edgeExitSide && p.mode === 'idle' && !isVideoWalking && (now - lastLocalCursor.at < 2000)) {
+      const headCx = margins.l + sz / 2;
+      const headCy = margins.t + sz * 0.35;
+      const gx = lastLocalCursor.x - headCx;
+      const gy = lastLocalCursor.y - headCy;
+      if (Math.hypot(gx, gy) < sz * 1.55) {
+        const normX = Math.max(-1, Math.min(1, gx / (sz * 1.1)));
+        targetGazeTilt = normX * 2.4;
+        targetGazeShift = normX * 2.0;
+      }
+    }
+    const gazeEase = 1 - Math.exp(-dt * 6.5);
+    gazeTiltDeg += (targetGazeTilt - gazeTiltDeg) * gazeEase;
+    gazeShiftX += (targetGazeShift - gazeShiftX) * gazeEase;
+    if (Math.abs(gazeTiltDeg) < 0.02 && targetGazeTilt === 0) gazeTiltDeg = 0;
+    if (Math.abs(gazeShiftX) < 0.02 && targetGazeShift === 0) gazeShiftX = 0;
+
+    // Smoothly decay combo tap / walk-brake nudge tilt back to upright 0 deg
+    let curNudgeTilt = actor.getTapNudgeTiltDeg?.() || 0;
+    if (Math.abs(curNudgeTilt) > 0.02) {
+      curNudgeTilt *= Math.exp(-dt * 11);
+      if (Math.abs(curNudgeTilt) <= 0.02) curNudgeTilt = 0;
+      actor.setTapNudgeTiltDeg?.(curNudgeTilt);
+    } else if (curNudgeTilt !== 0) {
+      curNudgeTilt = 0;
+      actor.setTapNudgeTiltDeg?.(0);
+    }
 
     let slingScaleX = 1;
     let slingScaleY = 1;
@@ -2998,23 +4320,77 @@ async function boot() {
     const sy = p.scaleY * slingScaleY * (1 + breath);
     const poutJitter = (targetAct === 'pout' && !videoActive) ? Math.sin(now / 28) * 2.5 : 0;
     const cheerBounce = (targetAct === 'idol_cheer' && !videoActive) ? -Math.abs(Math.sin(now / 145)) * 7 : 0;
+    const visualHopY = p.hopY;
 
     const tiltDeg = Number.isFinite(p.tiltDeg) ? p.tiltDeg : (Number.isFinite(p.tilt) ? p.tilt : 0);
 
-    // Pet stays anchored at (margins.l, margins.t) inside its own local window; OS window moves in hull-CSS space!
-    // Use the ACTUALLY displayed action (video or image) for flipX so horizontal mirroring NEVER flips before reveal!
-    const displayedAct = actor.animPlayer.getDisplayedAction?.() || targetAct;
-    actor.root.style.transform = `translate3d(${(margins.l + poutJitter).toFixed(1)}px, ${(margins.t + p.hopY + cheerBounce).toFixed(1)}px, 0)`;
-    actor.applyVisualTransform({ tiltDeg, baseScaleX, scaleY: sy, targetAct: displayedAct, edgePeekSide }, curFacing);
+    // Dynamic ground contact shadow + locked side-peek pivot origin (keeps peek-left/right active through edgeExitSide!)
+    const pivotSide = edgePeekSide || p.edgeExitSide || null;
+    actor.visual.classList.toggle('peek-left', pivotSide === 'left');
+    actor.visual.classList.toggle('peek-right', pivotSide === 'right');
+    if (actor.shadow) {
+      const areaNow = actor.physics.getCurrentArea();
+      const heightAboveFloor = Math.max(0, (areaNow.y + areaNow.height - sz) - p.y);
+      const heightAirFactor = Math.max(0, Math.min(1, heightAboveFloor / (sz * 1.4)));
+      let dangleLiftFactor = 0;
+      if (targetAct === 'dangle' && videoActive) {
+        const dTime = actor.animPlayer.getPresentedMediaTime?.('dangle') ?? actor.animPlayer.getVideoProgress?.('dangle')?.currentTime;
+        if (Number.isFinite(dTime)) {
+          if (dTime < 1.35) dangleLiftFactor = 0;
+          else if (dTime < 3.00) dangleLiftFactor = Math.min(1, (dTime - 1.35) / 1.65);
+          else if (dTime < 6.45) dangleLiftFactor = 1;
+          else if (dTime < 6.92) dangleLiftFactor = Math.max(0, 1 - (dTime - 6.45) / 0.47);
+          else dangleLiftFactor = 0;
+        } else if (p.mode === 'drag') {
+          dangleLiftFactor = 1;
+        }
+      } else if (p.mode === 'drag') {
+        dangleLiftFactor = 1;
+      }
+      const airFactor = Math.max(heightAirFactor, dangleLiftFactor);
+      const hideShadow = Boolean(edgePeekSide) || airFactor >= 0.96;
+      actor.shadow.classList.toggle('is-hidden', hideShadow);
+      if (!hideShadow) {
+        const shX = Math.max(0.38, (1 - airFactor * 0.52) * p.scaleX);
+        const shY = Math.max(0.45, 1 - airFactor * 0.45);
+        const shOp = (1 - airFactor * 0.88) * (resolved.sleeping ? 0.28 : 0.24);
+        const shKey = `${shX.toFixed(2)}|${shY.toFixed(2)}|${shOp.toFixed(2)}`;
+        if (shKey !== lastShadowKey) {
+          lastShadowKey = shKey;
+          actor.shadow.style.setProperty('--shadow-scale-x', shX.toFixed(3));
+          actor.shadow.style.setProperty('--shadow-scale-y', shY.toFixed(3));
+          actor.shadow.style.setProperty('--shadow-opacity', shOp.toFixed(3));
+        }
+      }
+    }
 
     const s = desktop?.scale || 1;
     const hull = desktop?.hull || { x: 0, y: 0 };
     const { winCssW, winCssH } = getWinCssDims(sz);
-    const winX = (p.x + hull.x - margins.l) * s;
-    const winY = (p.y + hull.y - margins.t) * s;
+    const exactWinX = (p.x + hull.x - margins.l) * s;
+    const exactWinY = (p.y + hull.y - margins.t) * s;
+    const floorWinX = Math.floor(exactWinX);
+    const floorWinY = Math.floor(exactWinY);
+    // Sub-pixel remainder compensation keeps slow walking silk-smooth with zero 1px OS window step stutter!
+    const subCssX = (exactWinX - floorWinX) / s;
+    const subCssY = (exactWinY - floorWinY) / s;
     const winW = winCssW * s;
     const winH = winCssH * s;
-    const boundsKey = `${Math.round(winX)},${Math.round(winY)},${Math.round(winW)},${Math.round(winH)}`;
+
+    // Pet stays anchored at (margins.l + subCssX, margins.t + subCssY) inside its local window; OS window moves in integer pixels!
+    actor.root.style.transform = `translate3d(${(margins.l + subCssX + poutJitter + gazeShiftX).toFixed(2)}px, ${(margins.t + subCssY + visualHopY + cheerBounce).toFixed(2)}px, 0)`;
+    actor.applyVisualTransform({
+      tiltDeg,
+      gazeTiltDeg,
+      tapNudgeTiltDeg: curNudgeTilt,
+      baseScaleX,
+      scaleY: sy,
+      targetAct: displayedAct,
+      edgePeekSide,
+      pivotSide
+    }, curFacing);
+
+    const boundsKey = `${floorWinX},${floorWinY},${Math.round(winW)},${Math.round(winH)}`;
     const flightKey = `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.vx)},${Math.round(p.vy)},${sz}`;
     const boundsChanged = boundsKey !== lastSentBoundsKey;
     if (boundsChanged || flightKey !== lastSentFlightKey) {
@@ -3022,8 +4398,8 @@ async function boot() {
       lastSentFlightKey = flightKey;
       api.setWindowBounds({
         petId,
-        winX,
-        winY,
+        winX: floorWinX,
+        winY: floorWinY,
         winW,
         winH,
         bodyX: p.x,
@@ -3034,36 +4410,34 @@ async function boot() {
       });
     }
 
-    if (!actor.bubble.hidden && (boundsChanged || p.mode === 'drag' || p.mode === 'throw' || p.mode === 'walk' || p.mode === 'chase' || p.mode === 'edge_peek' || isVideoWalking)) {
+    if (!actor.bubble.hidden && (boundsChanged || p.mode === 'drag' || p.mode === 'throw' || p.mode === 'walk' || p.mode === 'edge_peek' || isVideoWalking)) {
       actor.alignBubble();
     }
 
-    positionFloatingPanel(els.todoPanelEl, 274);
-    positionFloatingPanel(els.quickChatHost, 292);
+    positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
     particles.stepAndRender(dt);
     drawSlingshotBand({ ...p, size: sz });
 
-    const hitStructKey = `${sz}|${actor.isDragging() ? 1 : 0}|${edgePeekSide || ''}|${actor.bubble.hidden ? 0 : 1}|${els.todoPanelEl.hidden ? 0 : 1}|${els.quickChatHost.hidden ? 0 : 1}|${boundsKey}`;
+    const hitStructKey = `${sz}|${actor.isDragging() ? 1 : 0}|${edgePeekSide || ''}|${actor.bubble.hidden ? 0 : 1}|${actor.deferredBadge?.hidden === false ? 1 : 0}|${els.quickChatHost.hidden ? 0 : 1}|${starRing.isOpen() ? 1 : 0}|${boundsKey}`;
     if (hitStructKey !== lastHitStructKey || now - lastHitReportAt >= 200) {
       lastHitStructKey = hitStructKey;
       reportHitRegionsNow();
     }
 
-    // 5. Report per-pet runtime state to main process
+    // 3. Report runtime state to main process
     const flags = actor.sm.getFlags();
     const curAction = actor.animPlayer.getCurrentAction() || 'idle';
     const isDrag = actor.isDragging();
-    const stateKey = `${curAction}|${flags.sleeping}|${isDrag}|${activeToy}|${actor.getBubbleText()}|${todoPanel.isOpen()}`;
+    const stateKey = `${curAction}|${flags.sleeping}|${isDrag}|${actor.getBubbleText()}`;
     if (stateKey !== lastReportedStateKey) {
       lastReportedStateKey = stateKey;
+      syncStarRingState();
       api.reportRuntimeState({
         petId,
         action: curAction,
         sleeping: flags.sleeping,
         dragging: isDrag,
-        activeToy,
-        bubbleText: actor.getBubbleText(),
-        todoOpen: todoPanel.isOpen()
+        bubbleText: actor.getBubbleText()
       });
     }
 

@@ -19,7 +19,7 @@
     "clicks": ["happy_pat", "shy_blush", "idle_wave", "pout"],
     "impacts": ["bounce_dizzy"],
     "moves": {
-      "default": { "minDist": 90, "maxDist": 260, "margin": 20, "leadSec": 1.25, "tailSec": 1.05 },
+      "default": { "minDist": 135, "maxDist": 240, "margin": 20, "leadSec": 1.38, "tailSec": 0.88 },
       "actions": [
         { "name": "walk" }
       ]
@@ -38,7 +38,7 @@
       {
         "id": "小动作",
         "weight": 18,
-        "actions": ["fix_hairpin", "big_stretch", "shy_blush", "happy_pat", "pout"]
+        "actions": ["fix_hairpin", "big_stretch"]
       },
       {
         "id": "吃什么",
@@ -52,23 +52,7 @@
       }
     ],
     "events": {
-      "balance": [
-        "balance_0",
-        "balance_1",
-        "balance_2",
-        "balance_3",
-        "balance_4",
-        "balance_5"
-      ],
-      "whisper": ["whisper_1", "whisper_2", "idle_wave"],
-      "workStatus": [
-        "work_thinking",
-        "work_focus",
-        "work_result",
-        "work_waiting",
-        "wave_glowstick",
-        "work_error"
-      ]
+      "whisper": ["whisper_1", "whisper_2", "idle_wave"]
     },
     "sleep": [
       {
@@ -88,49 +72,448 @@
     "work_focus": "藤田ことね握拳元气加油，适合鼓励制作人、开始排练或认真努力"
   },
   "actions": {
-    "idle": { "image": "idle.png", "video": "idle.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.024 },
-    "idle_blink": { "image": "idle_blink.png", "loop": false, "durationMs": 160, "breathAmp": 0.024 },
-    "idle_wave": { "image": "idle_wave.png", "video": "idle_wave.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.028 },
-    "walk": { "image": "walk.png", "video": "walk.webm", "loop": false, "durationMs": 5210, "breathAmp": 0.03 },
-    "walk_left": { "image": "walk.png", "video": "walk_left.webm", "loop": false, "durationMs": 5210, "breathAmp": 0.03 },
-    "happy_pat": { "image": "happy_pat.png", "video": "happy_pat.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.032 },
-    "shy_blush": { "image": "happy_pat.png", "video": "shy_blush.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.028 },
-    "pout": { "image": "pout.png", "video": "pout.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "dangle": { "image": "dangle.png", "video": "dangle.webm", "loop": false, "startSec": 1.25, "holdLoop": [4.0, 6.0], "durationMs": 8040, "breathAmp": 0.015 },
-    "bounce_dizzy": { "image": "bounce_dizzy.png", "video": "bounce_dizzy.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "turn": { "image": "idle.png", "video": "turn.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "edge_peek": { "image": "edge_peek.png", "video": "edge_peek.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.018 },
-    "edge_cling": { "image": "edge_cling_open.png", "video": "edge_cling.webm", "aspect": "16:9", "loop": false, "durationMs": 5000, "breathAmp": 0.014 },
-    "edge_cling_open": { "image": "edge_cling_open.png", "aspect": "16:9", "loop": true, "durationMs": 6000, "breathAmp": 0.014 },
-    "edge_cling_blink": { "image": "edge_cling_blink.png", "aspect": "16:9", "loop": false, "durationMs": 160, "breathAmp": 0.014 },
-    "edge_peek_rest": { "image": "edge_peek_rest.png", "aspect": "16:9", "loop": true, "durationMs": 6000, "breathAmp": 0.014 },
-    "edge_peek_rest_left": { "image": "edge_peek_rest_left.png", "aspect": "16:9", "loop": true, "durationMs": 6000, "breathAmp": 0.014 },
-    "sleep_start": { "image": "sleep_loop.png", "video": "sleep_start.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.015 },
-    "sleep_loop": { "image": "sleep_loop.png", "video": "sleep_loop.webm", "loop": true, "durationMs": 8000, "breathAmp": 0.035 },
-    "sleep_wake": { "image": "idle_wave.png", "video": "sleep_wake.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.025 },
-    "coin_sparkle": { "image": "coin_sparkle.png", "video": "coin_sparkle.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.034 },
-    "work_thinking": { "image": "work_focus.png", "video": "work_thinking.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.018 },
-    "work_focus": { "image": "work_focus.png", "video": "work_focus.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.018 },
-    "work_result": { "image": "idle_wave.png", "video": "work_result.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
-    "work_waiting": { "image": "edge_peek.png", "video": "work_waiting.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "work_error": { "image": "pout.png", "video": "work_error.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
-    "whisper_1": { "image": "idle_wave.png", "video": "whisper_1.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
-    "whisper_2": { "image": "edge_peek.png", "video": "whisper_2.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
-    "balance_0": { "image": "coin_sparkle.png", "video": "balance_0.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.03 },
-    "balance_1": { "image": "idol_cheer.png", "video": "balance_1.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.028 },
-    "balance_2": { "image": "idle.png", "video": "balance_2.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.022 },
-    "balance_3": { "image": "work_focus.png", "video": "balance_3.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "balance_4": { "image": "pout.png", "video": "balance_4.webm", "loop": false, "durationMs": 8000, "breathAmp": 0.02 },
-    "balance_5": { "image": "bounce_dizzy.png", "video": "balance_5.webm", "loop": false, "durationMs": 6000, "breathAmp": 0.02 },
-    "idol_wink_kiss": { "image": "idol_cheer.png", "video": "idol_wink_kiss.webm", "loop": false, "durationMs": 6000 },
-    "wave_glowstick": { "image": "idol_cheer.png", "video": "wave_glowstick.webm", "loop": false, "durationMs": 8000 },
-    "peek_passbook": { "image": "coin_sparkle.png", "video": "peek_passbook.webm", "loop": false, "durationMs": 8000 },
-    "fix_hairpin": { "image": "idle.png", "video": "fix_hairpin.webm", "loop": false, "durationMs": 6000 },
-    "big_stretch": { "image": "happy_pat.png", "video": "big_stretch.webm", "loop": false, "durationMs": 6000 },
-    "music_groove": { "image": "idle_wave.png", "video": "music_groove.webm", "loop": false, "durationMs": 8000 },
-    "eat_pudding": { "image": "happy_pat.png", "video": "eat_pudding.webm", "loop": false, "durationMs": 8000 },
-    "eat_onigiri": { "image": "idle.png", "video": "eat_onigiri.webm", "loop": false, "durationMs": 8000 },
-    "caught_snacking": { "image": "pout.png", "video": "caught_snacking.webm", "loop": false, "durationMs": 8000 },
-    "wrap_gift": { "image": "happy_pat.png", "video": "wrap_gift.webm", "loop": false, "durationMs": 8000 }
+    "idle": {
+      "image": "idle.png",
+      "video": "idle.webm",
+      "loop": false,
+      "durationMs": 6000,
+      "breathAmp": 0.024,
+      "blendPolicy": "cut",
+      "lockGaze": false
+    },
+    "idle_blink": {
+      "image": "idle_blink.png",
+      "loop": false,
+      "durationMs": 160,
+      "breathAmp": 0.024,
+      "blendPolicy": "cut",
+      "lockGaze": false
+    },
+    "idle_wave": {
+      "image": "idle_wave.png",
+      "video": "idle_wave.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.38,
+      "interactStartSec": 0.5,
+      "breathAmp": 0.028,
+      "blendPolicy": "kinetic",
+      "lockGaze": false,
+      "beats": [
+        { "t": 1.65, "fx": "sparkle", "count": 3, "anchor": [0.64, 0.34], "scale": 0.85 }
+      ]
+    },
+    "walk": {
+      "image": "walk.png",
+      "video": "walk.webm",
+      "loop": false,
+      "durationMs": 5209,
+      "breathAmp": 0.03,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "walk_left": {
+      "image": "walk.png",
+      "video": "walk_left.webm",
+      "loop": false,
+      "durationMs": 5209,
+      "breathAmp": 0.03,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "happy_pat": {
+      "image": "happy_pat.png",
+      "video": "happy_pat.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.33,
+      "interactStartSec": 0.25,
+      "breathAmp": 0.032,
+      "blendPolicy": "kinetic",
+      "lockGaze": false,
+      "beats": [
+        { "t": 2.85, "fx": "heart", "count": 3, "anchor": [0.5, 0.24], "scale": 0.95 }
+      ]
+    },
+    "shy_blush": {
+      "image": "happy_pat.png",
+      "video": "shy_blush.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.12,
+      "interactStartSec": 0.5,
+      "breathAmp": 0.028,
+      "blendPolicy": "kinetic",
+      "lockGaze": false,
+      "beats": [
+        { "t": 1.95, "fx": "heart", "count": 4, "anchor": [0.5, 0.28], "scale": 0.95 }
+      ]
+    },
+    "pout": {
+      "image": "pout.png",
+      "video": "pout.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 4.5,
+      "interactStartSec": 0.25,
+      "breathAmp": 0.02,
+      "blendPolicy": "kinetic",
+      "lockGaze": false,
+      "beats": [
+        { "t": 2.15, "fx": "anger", "count": 2, "anchor": [0.64, 0.22], "scale": 1 }
+      ]
+    },
+    "dangle": {
+      "image": "dangle.png",
+      "video": "dangle.webm",
+      "loop": false,
+      "startSec": 1.25,
+      "holdLoop": [4.0, 6.0],
+      "durationMs": 8042,
+      "breathAmp": 0.015,
+      "blendPolicy": "kinetic",
+      "lockGaze": true
+    },
+    "bounce_dizzy": {
+      "image": "bounce_dizzy.png",
+      "video": "bounce_dizzy.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.67,
+      "interactStartSec": 0.5,
+      "breathAmp": 0.02,
+      "blendPolicy": "kinetic",
+      "lockGaze": true,
+      "beats": [
+        { "t": 0.78, "fx": "dizzy_star", "count": 4, "anchor": [0.5, 0.34], "durationMs": 3200, "scale": 1 },
+        { "t": 5.05, "fx": "brake_dust", "count": 3, "anchor": [0.5, 0.88], "scale": 0.85 }
+      ]
+    },
+    "turn": {
+      "image": "idle.png",
+      "video": "turn.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.67,
+      "breathAmp": 0.02,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "edge_peek": {
+      "image": "edge_peek.png",
+      "video": "edge_peek.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.38,
+      "breathAmp": 0.018,
+      "blendPolicy": "live",
+      "lockGaze": true
+    },
+    "edge_cling": {
+      "image": "edge_cling_open.png",
+      "video": "edge_cling.webm",
+      "aspect": "16:9",
+      "loop": false,
+      "durationMs": 5042,
+      "breathAmp": 0.014,
+      "blendPolicy": "live",
+      "lockGaze": true
+    },
+    "edge_cling_open": {
+      "image": "edge_cling_open.png",
+      "aspect": "16:9",
+      "loop": true,
+      "durationMs": 6000,
+      "breathAmp": 0.014,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "edge_cling_blink": {
+      "image": "edge_cling_blink.png",
+      "aspect": "16:9",
+      "loop": false,
+      "durationMs": 160,
+      "breathAmp": 0.014,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "edge_cling_left": {
+      "image": "edge_cling_left_open.png",
+      "video": "edge_cling_left.webm",
+      "aspect": "16:9",
+      "loop": false,
+      "durationMs": 5042,
+      "breathAmp": 0.014,
+      "blendPolicy": "live",
+      "lockGaze": true
+    },
+    "edge_cling_left_open": {
+      "image": "edge_cling_left_open.png",
+      "aspect": "16:9",
+      "loop": true,
+      "durationMs": 6000,
+      "breathAmp": 0.014,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "edge_cling_left_blink": {
+      "image": "edge_cling_left_blink.png",
+      "aspect": "16:9",
+      "loop": false,
+      "durationMs": 160,
+      "breathAmp": 0.014,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "edge_peek_rest": {
+      "image": "edge_peek_rest.png",
+      "aspect": "16:9",
+      "loop": true,
+      "durationMs": 6000,
+      "breathAmp": 0.014,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "edge_peek_rest_left": {
+      "image": "edge_peek_rest_left.png",
+      "aspect": "16:9",
+      "loop": true,
+      "durationMs": 6000,
+      "breathAmp": 0.014,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "sleep_start": {
+      "image": "sleep_loop.png",
+      "video": "sleep_start.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 4.96,
+      "breathAmp": 0.015,
+      "blendPolicy": "live",
+      "lockGaze": true
+    },
+    "sleep_loop": {
+      "image": "sleep_loop.png",
+      "video": "sleep_loop.webm",
+      "loop": true,
+      "durationMs": 8042,
+      "trimOutSec": 6.88,
+      "breathAmp": 0.035,
+      "blendPolicy": "cut",
+      "lockGaze": true
+    },
+    "sleep_wake": {
+      "image": "idle_wave.png",
+      "video": "sleep_wake.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "breathAmp": 0.025,
+      "blendPolicy": "live",
+      "lockGaze": true
+    },
+    "idol_cheer": {
+      "image": "idol_cheer.png",
+      "video": "idol_wink_kiss.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.5,
+      "interactStartSec": 0.5,
+      "breathAmp": 0.032,
+      "blendPolicy": "live",
+      "lockGaze": false,
+      "beats": [
+        { "t": 3.02, "fx": "heart", "count": 5, "anchor": [0.46, 0.34], "scale": 1, "squash": 0.94 },
+        { "t": 3.12, "fx": "sparkle", "count": 4, "anchor": [0.5, 0.3], "scale": 0.9 }
+      ]
+    },
+    "coin_sparkle": {
+      "image": "coin_sparkle.png",
+      "video": "coin_sparkle.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 6.42,
+      "interactStartSec": 0.5,
+      "breathAmp": 0.034,
+      "blendPolicy": "kinetic",
+      "lockGaze": false,
+      "beats": [
+        { "t": 1.2, "fx": "yen", "count": 4, "anchor": [0.5, 0.3] },
+        { "t": 4.3, "fx": "yen", "count": 4, "anchor": [0.5, 0.28] },
+        { "t": 4.35, "fx": "sparkle", "count": 5, "anchor": [0.5, 0.3] }
+      ]
+    },
+    "work_thinking": {
+      "image": "work_focus.png",
+      "video": "work_thinking.webm",
+      "loop": false,
+      "holdLoop": [2.75, 4.75],
+      "durationMs": 6250,
+      "trimOutSec": 6.0,
+      "breathAmp": 0.018,
+      "blendPolicy": "live",
+      "lockGaze": true
+    },
+    "whisper_1": {
+      "image": "idle_wave.png",
+      "video": "whisper_1.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.54,
+      "interactStartSec": 0.5,
+      "breathAmp": 0.022,
+      "blendPolicy": "live",
+      "lockGaze": false
+    },
+    "whisper_2": {
+      "image": "edge_peek.png",
+      "video": "whisper_2.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.71,
+      "interactStartSec": 0.25,
+      "breathAmp": 0.022,
+      "blendPolicy": "live",
+      "lockGaze": false
+    },
+    "idol_wink_kiss": {
+      "image": "idol_cheer.png",
+      "video": "idol_wink_kiss.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.5,
+      "interactStartSec": 0.5,
+      "blendPolicy": "live",
+      "lockGaze": false,
+      "beats": [
+        { "t": 3.02, "fx": "heart", "count": 5, "anchor": [0.46, 0.34], "scale": 1, "squash": 0.94 },
+        { "t": 3.12, "fx": "sparkle", "count": 4, "anchor": [0.5, 0.3], "scale": 0.9 }
+      ]
+    },
+    "wave_glowstick": {
+      "image": "idol_cheer.png",
+      "video": "wave_glowstick.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.75,
+      "blendPolicy": "live",
+      "lockGaze": false,
+      "beats": [
+        { "t": 0.42, "fx": "prop_pop", "count": 4, "anchor": [0.5, 0.48], "scale": 1, "squash": 0.94 },
+        { "t": 2.2, "fx": "note", "count": 2, "anchor": [0.5, 0.26], "scale": 0.9 },
+        { "t": 4.1, "fx": "sparkle", "count": 4, "anchor": [0.5, 0.32], "scale": 0.95 },
+        { "t": 5.52, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.54], "scale": 0.85 }
+      ]
+    },
+    "peek_passbook": {
+      "image": "coin_sparkle.png",
+      "video": "peek_passbook.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 7.5,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 1.5, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.56], "scale": 0.85 },
+        { "t": 6.1, "fx": "yen", "count": 4, "anchor": [0.5, 0.3], "scale": 0.95, "squash": 0.93 },
+        { "t": 6.18, "fx": "sparkle", "count": 4, "anchor": [0.5, 0.34], "scale": 0.9 },
+        { "t": 7.15, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.56], "scale": 0.78 }
+      ]
+    },
+    "fix_hairpin": {
+      "image": "idle.png",
+      "video": "fix_hairpin.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.62,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 0.42, "fx": "prop_pop", "count": 3, "anchor": [0.62, 0.48], "scale": 0.85 },
+        { "t": 3.05, "fx": "sparkle", "count": 3, "anchor": [0.42, 0.24], "scale": 0.85 },
+        { "t": 4.55, "fx": "prop_pop", "count": 3, "anchor": [0.6, 0.5], "scale": 0.78 }
+      ]
+    },
+    "big_stretch": {
+      "image": "happy_pat.png",
+      "video": "big_stretch.webm",
+      "loop": false,
+      "durationMs": 6042,
+      "trimOutSec": 5.12,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 2.85, "fx": "sparkle", "count": 3, "anchor": [0.5, 0.22], "scale": 0.9, "squash": 1.06 }
+      ]
+    },
+    "music_groove": {
+      "image": "idle_wave.png",
+      "video": "music_groove.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 7.04,
+      "blendPolicy": "live",
+      "lockGaze": false,
+      "beats": [
+        { "t": 1.3, "fx": "note", "count": 2, "anchor": [0.5, 0.22], "scale": 0.95 },
+        { "t": 3.8, "fx": "note", "count": 3, "anchor": [0.5, 0.24], "scale": 0.95 }
+      ]
+    },
+    "eat_pudding": {
+      "image": "happy_pat.png",
+      "video": "eat_pudding.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 7.5,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 0.58, "fx": "prop_pop", "count": 4, "anchor": [0.5, 0.58], "scale": 0.95, "squash": 0.95 },
+        { "t": 6.2, "fx": "sparkle", "count": 4, "anchor": [0.5, 0.28], "scale": 0.95, "squash": 0.94 },
+        { "t": 7.25, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.54], "scale": 0.8 }
+      ]
+    },
+    "eat_onigiri": {
+      "image": "idle.png",
+      "video": "eat_onigiri.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 7.5,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 0.58, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.56], "scale": 0.9, "squash": 0.95 },
+        { "t": 4.0, "fx": "sparkle", "count": 3, "anchor": [0.5, 0.3], "scale": 0.85 },
+        { "t": 6.45, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.52], "scale": 0.8 }
+      ]
+    },
+    "caught_snacking": {
+      "image": "pout.png",
+      "video": "caught_snacking.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 7.21,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 0.65, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.56], "scale": 0.82 },
+        { "t": 3.95, "fx": "sweat", "count": 2, "anchor": [0.64, 0.24], "scale": 1, "squash": 1.08 },
+        { "t": 6.35, "fx": "prop_pop", "count": 3, "anchor": [0.5, 0.52], "scale": 0.8 }
+      ]
+    },
+    "wrap_gift": {
+      "image": "happy_pat.png",
+      "video": "wrap_gift.webm",
+      "loop": false,
+      "durationMs": 8042,
+      "trimOutSec": 7.5,
+      "blendPolicy": "live",
+      "lockGaze": true,
+      "beats": [
+        { "t": 1.52, "fx": "prop_pop", "count": 4, "anchor": [0.5, 0.54], "scale": 0.95, "squash": 0.95 },
+        { "t": 5.1, "fx": "sparkle", "count": 3, "anchor": [0.5, 0.46], "scale": 0.85 },
+        { "t": 6.38, "fx": "prop_pop", "count": 4, "anchor": [0.5, 0.52], "scale": 0.95 }
+      ]
+    }
   }
 }

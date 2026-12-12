@@ -1,0 +1,411 @@
+/**
+ * Gakuen Idolmaster (学マス) × Fujita Kotone Unified Design System
+ * Grounded in unpacked game UI sprites (UI/Sprites/core) & official site tokens (share7b0a.css).
+ * Zero backdrop-filter / blur animations — guaranteed crisp under Windows software compositing.
+ */
+
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("./fonts/BarlowCondensed-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("./fonts/BarlowCondensed-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "ShangshouSoftCandy";
+  src: url("./fonts/ShangshouSoftCandy.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Daylight Gakumas surfaces (pure white + cool ice-mist, zero muddy cream) */
+  --gk-bg: #F4F6FA;
+  --gk-surface: #FFFFFF;
+  --gk-surface-sub: #F7F8FB;
+  --gk-surface-hover: #F0F4F9;
+  --gk-border: #D8E2EC;
+  --gk-border-strong: #C2D0DF;
+  --gk-rule: #EDF1F6;
+
+  /* Crisp charcoal typography */
+  --gk-ink: #242830;
+  --gk-ink-sub: #5A6270;
+  --gk-ink-muted: #848D9C;
+
+  /* Tri-role color authority: System Orange-Gold × Kotone Yellow × Producer Navy-Charcoal */
+  --gk-orange-deep: #FF633B;
+  --gk-orange: #FF8A1F;
+  --gk-orange-gold: #FFA71F;
+  --gk-cta-grad: linear-gradient(90deg, #FF633B 0%, #FF8A1F 55%, #FFA71F 100%);
+  --gk-cta-sweep: linear-gradient(90deg, #FF633B 0%, #FF8A1F 28%, #FFA71F 52%, #FF7600 78%, #FF633B 100%);
+
+  --ktn-yellow: #F8C112;
+  --ktn-yellow-bright: #FAD428;
+  --ktn-yellow-deep: #D99B00;
+  --ktn-yellow-soft: #FFF4C4;
+  --ktn-yellow-tint: #FFF9DF;
+
+  --gk-producer: #2B3548;
+  --gk-producer-hover: #384359;
+  --gk-producer-soft: #E9EEF6;
+
+  /* Restrained semantic casual-outfit accents */
+  --ktn-mint: #5CCEB8;
+  --ktn-mint-light: #8AE8DC;
+  --ktn-mint-deep: #248F7C;
+  --ktn-mint-tint: #EBFAF6;
+  --ktn-lilac: #CFA0E6;
+  --ktn-lilac-soft: #F7F1FC;
+  --ktn-coral: #FF8A75;
+  --ktn-danger: #D94B4B;
+  --ktn-danger-tint: #FEF1F1;
+
+  /* Typography */
+  --gk-font-ui: "IBM Plex Sans JP", "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
+  --gk-font-display: "Barlow Condensed", "Arial Narrow", "Segoe UI", sans-serif;
+  --gk-font-serif: "Zen Antique Soft", "Noto Serif JP", "Songti SC", "SimSun", Georgia, serif;
+  --gk-font-candy: "ShangshouSoftCandy", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+
+  /* Elevation & radii (software-compositing friendly crisp shadows) */
+  --gk-shadow-sm: 0 2px 8px rgba(36, 40, 48, 0.08);
+  --gk-shadow-md: 0 6px 18px rgba(36, 40, 48, 0.12);
+  --gk-shadow-lg: 0 10px 28px rgba(36, 40, 48, 0.16);
+  --gk-radius-leaf: 0 14px 0 14px;
+  --gk-radius-leaf-inv: 14px 0 14px 0;
+
+  /* Crisp short motion curves */
+  --gk-ease-pop: cubic-bezier(0.22, 1.28, 0.36, 1);
+  --gk-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --gk-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Shared scrollbar (lightweight ice-silver -> Kotone gold hover) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(154, 168, 184, 0.45);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ktn-yellow);
+}
+
+/* Uppercase tracked Gakumas micro eyebrow */
+.gk-eyebrow {
+  font-family: var(--gk-font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gk-ink-muted);
+  line-height: 1.1;
+}
+
+/* Official separator_sparkle_twin motif: • ✦ ──── */
+.gk-sparkle-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  color: var(--ktn-yellow);
+  font-size: 10px;
+  line-height: 1;
+  user-select: none;
+}
+.gk-sparkle-divider::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ktn-yellow);
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+.gk-sparkle-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(248, 193, 18, 0.7) 0%, var(--gk-border) 48%, rgba(216, 226, 236, 0.2) 100%);
+}
+.gk-sparkle-divider .gk-star {
+  display: inline-block;
+  color: var(--ktn-yellow);
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+/* Official loose-leaf dossier card with 45-deg bottom-right chamfer */
+.gk-dossier-card {
+  position: relative;
+  background: var(--gk-surface);
+  border: 1px solid var(--gk-border);
+  border-radius: 12px 12px 0 12px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
+  box-shadow: var(--gk-shadow-sm);
+}
+.gk-dossier-card::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13px;
+  height: 13px;
+  background: linear-gradient(135deg, transparent 46%, var(--gk-border-strong) 48%, var(--gk-border-strong) 54%, #EBF0F6 56%);
+  pointer-events: none;
+}
+
+/* Official double-ring air-gap sweeping primary CTA (.idol-info__btn + bg_button_important) */
+.gk-btn-primary {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 2px;
+  border: 1.5px solid #F39800;
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: #FFFFFF;
+  font-family: var(--gk-font-ui);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s var(--gk-ease-pop), box-shadow 0.16s var(--gk-ease-out), border-color 0.16s;
+  box-shadow: 0 3px 10px rgba(255, 118, 0, 0.22);
+}
+.gk-btn-primary > .gk-btn-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background-image: var(--gk-cta-sweep);
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+  color: #FFFFFF;
+  text-shadow: 0 1px 1px rgba(130, 44, 0, 0.25);
+  transition: background-position 0.36s var(--gk-ease-out);
+  white-space: nowrap;
+}
+.gk-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(255, 118, 0, 0.32);
+}
+.gk-btn-primary:hover:not(:disabled) > .gk-btn-inner {
+  background-position: 92% 50%;
+}
+.gk-btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+.gk-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Official pure-white silver-rim secondary pill (bg_button_normal) */
+.gk-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1.5px solid var(--gk-border);
+  border-radius: 999px;
+  background: var(--gk-surface);
+  color: var(--gk-ink);
+  font-family: var(--gk-font-ui);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 5px rgba(36, 40, 48, 0.05);
+  transition: border-color 0.14s, background 0.14s, transform 0.14s var(--gk-ease-pop), color 0.14s;
+  white-space: nowrap;
+}
+.gk-btn-secondary:hover:not(:disabled) {
+  border-color: var(--ktn-yellow);
+  background: var(--ktn-yellow-tint);
+  transform: translateY(-1px);
+}
+.gk-btn-secondary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.gk-btn-secondary:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.gk-btn-danger {
+  border-color: #ECC2C2;
+  color: var(--ktn-danger);
+  background: #FFFFFF;
+}
+.gk-btn-danger:hover:not(:disabled) {
+  border-color: var(--ktn-danger);
+  background: var(--ktn-danger-tint);
+}
+
+/* Official btn_voice hollow ring speaker -> filled orange-gold hover */
+.gk-voice-ring {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid #F39800;
+  background: #FFFFFF;
+  color: #F39800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.16s, color 0.16s, border-color 0.16s, transform 0.15s var(--gk-ease-pop);
+}
+.gk-voice-ring:hover:not(:disabled),
+.gk-voice-ring.is-playing {
+  background: var(--gk-cta-grad);
+  border-color: #FF633B;
+  color: #FFFFFF;
+  transform: scale(1.06);
+}
+.gk-voice-ring:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Official Commu full-pill choice chip (accordion_img_3_1) */
+.gk-commu-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1.5px solid var(--gk-border);
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: var(--gk-ink);
+  font-family: var(--gk-font-ui);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(36, 40, 48, 0.06);
+  transition: border-color 0.15s, background 0.15s, transform 0.16s var(--gk-ease-pop), box-shadow 0.16s;
+}
+.gk-commu-chip .gk-chip-arrow {
+  font-family: var(--gk-font-display);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--ktn-yellow-deep);
+  transition: transform 0.16s var(--gk-ease-pop);
+}
+.gk-commu-chip:hover {
+  border-color: var(--ktn-yellow);
+  background: var(--ktn-yellow-tint);
+  box-shadow: 0 4px 12px rgba(248, 193, 18, 0.22);
+  transform: translateY(-1px);
+}
+.gk-commu-chip:hover .gk-chip-arrow {
+  transform: translateX(3px);
+  color: var(--gk-orange-deep);
+}
+
+/* Official orange-gold checkbox & white circular slider */
+input[type="checkbox"].gk-check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--gk-border-strong);
+  background: #FFFFFF;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: border-color 0.14s, background 0.14s, transform 0.14s var(--gk-ease-pop);
+}
+input[type="checkbox"].gk-check:hover {
+  border-color: var(--gk-orange);
+}
+input[type="checkbox"].gk-check:checked {
+  border-color: var(--gk-orange-deep);
+  background: var(--gk-cta-grad);
+}
+input[type="checkbox"].gk-check:checked::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid #FFFFFF;
+  border-bottom: 2px solid #FFFFFF;
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+
+input[type="range"].gk-range {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #E4EAF2;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].gk-range::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  border: 2px solid var(--gk-orange);
+  box-shadow: 0 2px 5px rgba(36, 40, 48, 0.18);
+  transition: transform 0.14s var(--gk-ease-pop), border-color 0.14s;
+}
+input[type="range"].gk-range::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  border-color: var(--gk-orange-deep);
+}
+
+/* Official Kotone handwritten signature tinted via CSS mask-image */
+.gk-sign-mask {
+  background: var(--ktn-yellow);
+  -webkit-mask: url("./assets/gakumas/fktn-sign.webp") center / contain no-repeat;
+  mask: url("./assets/gakumas/fktn-sign.webp") center / contain no-repeat;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Hatsuboshi Academy 45-deg vector crest watermark */
+.gk-crest-watermark {
+  background: url("./assets/gakumas/hatsuboshi-crest.svg") center / contain no-repeat;
+  opacity: 0.055;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

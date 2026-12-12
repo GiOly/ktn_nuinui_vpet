@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { listSkins, loadSkinPack } from '../src/core/skin-loader.mjs';
+import {
+  DEFAULT_SKIN_ID,
+  RETIRED_ACTION_IDS,
+  RETIRED_SKIN_IDS,
+  listSkins,
+  loadCasualSkinPack,
+  loadSkinPack
+} from '../src/core/skin-loader.mjs';
 
 test('skin-loader discovers skins and resolves dual-track priority (video > frames > image > procedural)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ktn-skins-'));
@@ -48,4 +55,30 @@ test('skin-loader discovers skins and resolves dual-track priority (video > fram
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('skin-loader locks runtime to casual outfit and prevents retired on-disk clips from polluting pools', () => {
+  assert.equal(DEFAULT_SKIN_ID, 'casual');
+  assert.ok(RETIRED_SKIN_IDS.has('plush'));
+  assert.ok(RETIRED_ACTION_IDS.has('balance_0') && RETIRED_ACTION_IDS.has('work_error'));
+
+  const skinsDir = resolve('skins');
+  const visibleSkins = listSkins(skinsDir);
+  assert.deepEqual(visibleSkins.map((s) => s.id), ['casual'], 'listSkins must hide retired plush skin by default');
+
+  const allSkins = listSkins(skinsDir, { includeRetired: true });
+  assert.ok(allSkins.some((s) => s.id === 'plush'), 'skins/plush remains preserved on disk');
+
+  const fallback = loadSkinPack(skinsDir, 'plush');
+  assert.equal(fallback.id, 'casual', 'requesting retired plush must fall back to casual');
+
+  const casual = loadCasualSkinPack(skinsDir);
+  assert.equal(casual.id, 'casual');
+  assert.equal(casual.hasRealAssets, true);
+  for (const retired of RETIRED_ACTION_IDS) {
+    assert.equal(retired in casual.actions, false, `retired clip ${retired} must not be auto-discovered`);
+  }
+  assert.ok(!casual.pools.categories.some((c) => c.id === '自定义动画'), 'retired clips must not create a custom category');
+  assert.ok(casual.actions.work_thinking?.videoUrl && casual.actions.work_thinking?.imageUrl);
+  assert.ok(casual.memes.work_focus?.url, 'memes.work_focus must keep resolving work_focus.png');
 });
