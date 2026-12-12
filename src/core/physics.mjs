@@ -40,6 +40,7 @@ export const EDGE_PEEK_MIN_VISIBLE_PX = 56;
 export const EDGE_PEEK_OVERHANG_TRIGGER_RATIO = 0.12;
 export const EDGE_PEEK_MAX_DRAG_OVERHANG_RATIO = 0.48;
 export const EDGE_PEEK_ENTER_MS = 300;
+export const EDGE_PEEK_POP_OUT_MS = 380;
 export const EDGE_PEEK_HOVER_MS = 220;
 export const EDGE_PEEK_EXIT_MS = 360;
 export const EDGE_PEEK_EXIT_HOP_PX = 14;
@@ -58,6 +59,11 @@ export const SLEEP_DRAG_MAX_TILT_DEG = 5;
 function easeOutCubic(t) {
   const u = clamp(t, 0, 1);
   return 1 - Math.pow(1 - u, 3);
+}
+
+function easeOutBack(t, overshoot = 0.95) {
+  const u = clamp(t, 0, 1) - 1;
+  return 1 + (overshoot + 1) * u * u * u + overshoot * u * u;
 }
 
 const REST_NORMAL = 40;
@@ -417,15 +423,104 @@ export function createPlushPhysics(initial = {}) {
     return y >= b.maxY - 2;
   }
 
+  function isOuterHorizontalEdge(areaIdx, side) {
+    if (side !== 'left' && side !== 'right') return false;
+    const idx = Math.max(0, Math.min(areas.length - 1, areaIdx));
+    if (confineToScreen || areas.length <= 1) return true;
+    const b = boundsOf(idx);
+    const pa = panels[idx] || b.area;
+    const seamTol = 8;
+    for (let j = 0; j < areas.length; j += 1) {
+      if (j === idx) continue;
+      const other = panels[j] || areas[j];
+      // Monitor-level vertical overlap handles mismatched-height side-by-side setups (e.g. 1440p + 1080p)
+      const overlapsY = other.y < pa.y + pa.height - 4 && pa.y < other.y + other.height - 4;
+      if (!overlapsY) continue;
+      if (side === 'left') {
+        if (Math.abs((other.x + other.width) - pa.x) <= seamTol || (other.x < pa.x && other.x + other.width >= pa.x - seamTol)) {
+          return false;
+        }
+      } else {
+        if (Math.abs(other.x - (pa.x + pa.width)) <= seamTol || (other.x <= pa.x + pa.width + seamTol && other.x + other.width > pa.x + pa.width)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Resolves the nearest TRUE outer horizontal desktop edge across all reachable monitors,
+   * strictly skipping interior seams shared between side-by-side displays.
+   * Returns `{ side, areaIdx, area, edgeX, offscreenX, dist, targetY }`.
+   */
+  function getNearestOuterHorizontalEdge({ preferredSide = null } = {}) {
+    const curIdx = screenOfBox();
+    const curPa = panels[curIdx] || boundsOf(curIdx).area;
+    const curGrounded = isGrounded();
+    const candidateIndices = confineToScreen || areas.length <= 1
+      ? [curIdx]
+      : areas.map((_, i) => i);
+
+    const buildCandidates = (requireRowOverlap) => {
+      const list = [];
+      for (const idx of candidateIndices) {
+        const b = boundsOf(idx);
+        const area = b.area;
+        const pa = panels[idx] || area;
+        if (requireRowOverlap && areas.length > 1 && !confineToScreen) {
+          const overlapsRow = pa.y < curPa.y + curPa.height - 4 && curPa.y < pa.y + pa.height - 4;
+          if (!overlapsRow) continue;
+        }
+        const targetY = curGrounded ? b.maxY : clamp(y, b.minY, b.maxY);
+        for (const side of ['left', 'right']) {
+          if (preferredSide && side !== preferredSide) continue;
+          if (!isOuterHorizontalEdge(idx, side)) continue;
+          const edgeX = side === 'left' ? area.x : area.x + Math.max(0, area.width - size);
+          const offscreenX = side === 'left'
+            ? area.x - size * 0.90
+            : area.x + area.width - size * 0.10;
+          const dist = Math.abs(edgeX - x);
+          list.push({ side, areaIdx: idx, area, edgeX, offscreenX, dist, targetY });
+        }
+      }
+      return list;
+    };
+
+    let candidates = buildCandidates(true);
+    if (candidates.length === 0) {
+      candidates = buildCandidates(false);
+    }
+    if (candidates.length === 0) {
+      const b = boundsOf(curIdx);
+      const area = b.area;
+      const side = preferredSide || ((x + size / 2) < (area.x + area.width / 2) ? 'left' : 'right');
+      const edgeX = side === 'left' ? area.x : area.x + Math.max(0, area.width - size);
+      const offscreenX = side === 'left'
+        ? area.x - size * 0.90
+        : area.x + area.width - size * 0.10;
+      return {
+        side,
+        areaIdx: curIdx,
+        area,
+        edgeX,
+        offscreenX,
+        dist: Math.abs(edgeX - x),
+        targetY: curGrounded ? b.maxY : clamp(y, b.minY, b.maxY)
+      };
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+    return candidates[0];
+  }
+
   function nearHorizontalEdge(threshold = 56) {
     const idx = screenOfBox();
     const b = boundsOf(idx);
-    const pa = panels[idx] || b.area;
-    const cy = clamp(y + size / 2, b.area.y, b.area.y + Math.max(1, b.area.height) - 1);
-    if (x <= b.minX + threshold && (confineToScreen || indexOfPanelAt(pa.x - 1, cy) < 0)) {
+    if (x <= b.minX + threshold && isOuterHorizontalEdge(idx, 'left')) {
       return 'left';
     }
-    if (x >= b.maxX - threshold && (confineToScreen || indexOfPanelAt(pa.x + pa.width + 1, cy) < 0)) {
+    if (x >= b.maxX - threshold && isOuterHorizontalEdge(idx, 'right')) {
       return 'right';
     }
     return null;
@@ -787,14 +882,12 @@ export function createPlushPhysics(initial = {}) {
     // (sleeping Kotone never enters edge_peek; gently pulls back inside bounds instead!)
     const idx = lockIdx >= 0 ? lockIdx : screenOfBox(x, y);
     const area = boundsOf(idx).area;
-    const pa = panels[idx] || area;
-    const cy = clamp(y + size / 2, area.y, area.y + Math.max(1, area.height) - 1);
     const triggerPx = size * EDGE_PEEK_OVERHANG_TRIGGER_RATIO;
     let shouldEdgePeek = null;
     if (!isSleeping) {
-      if (x < area.x - triggerPx && (confineToScreen || indexOfPanelAt(pa.x - 1, cy) < 0)) {
+      if (x < area.x - triggerPx && isOuterHorizontalEdge(idx, 'left')) {
         shouldEdgePeek = 'left';
-      } else if (x + size > area.x + area.width + triggerPx && (confineToScreen || indexOfPanelAt(pa.x + pa.width + 1, cy) < 0)) {
+      } else if (x + size > area.x + area.width + triggerPx && isOuterHorizontalEdge(idx, 'right')) {
         shouldEdgePeek = 'right';
       }
     }
@@ -848,16 +941,31 @@ export function createPlushPhysics(initial = {}) {
     return { thrown: false, speed: 0, shouldEdgePeek };
   }
 
-  function enterEdgePeek(side, { exposure = EDGE_PEEK_DEFAULT_EXPOSURE } = {}) {
+  function enterEdgePeek(side, {
+    exposure = EDGE_PEEK_DEFAULT_EXPOSURE,
+    areaIdx = -1,
+    startHidden = false,
+    durationMs = null
+  } = {}) {
     if (side !== 'left' && side !== 'right') return null;
     clearDropSettleState();
     clearEdgeExitState();
     softClampAnim = null;
     const startX = pendingEdgePeekFromX !== null ? pendingEdgePeekFromX : x;
     pendingEdgePeekFromX = null;
-    edgePeekAreaIdx = screenOfBox(startX, y);
+    let resolvedIdx = Number.isInteger(areaIdx) && areaIdx >= 0 && areaIdx < areas.length
+      ? areaIdx
+      : screenOfBox(startX, y);
+    // Never cling to a shared interior seam between multi-monitor displays; snap to the true outer monitor on that side.
+    if (!isOuterHorizontalEdge(resolvedIdx, side)) {
+      const outer = getNearestOuterHorizontalEdge({ preferredSide: side });
+      if (outer && Number.isInteger(outer.areaIdx)) {
+        resolvedIdx = outer.areaIdx;
+      }
+    }
+    edgePeekAreaIdx = resolvedIdx;
     const b = boundsOf(edgePeekAreaIdx);
-    x = startX;
+    const area = b.area;
     y = clamp(y, b.minY, b.maxY);
     mode = 'edge_peek';
     edgePeekSide = side;
@@ -876,15 +984,26 @@ export function createPlushPhysics(initial = {}) {
 
     const targetX = edgePeekTargetX(side, edgePeekBaseExposure, edgePeekAreaIdx);
     const targetTilt = side === 'left' ? EDGE_PEEK_TILT_DEG : -EDGE_PEEK_TILT_DEG;
+    const fromX = startHidden
+      ? (side === 'left' ? area.x - size : area.x + area.width)
+      : startX;
+    const fromTilt = startHidden ? targetTilt : tiltDeg;
+    x = fromX;
+    tiltDeg = fromTilt;
+    const animMs = Number.isFinite(durationMs) && durationMs > 0
+      ? durationMs
+      : (startHidden ? EDGE_PEEK_POP_OUT_MS : EDGE_PEEK_ENTER_MS);
     edgePeekAnim = {
       elapsedSec: 0,
-      durationSec: EDGE_PEEK_ENTER_MS / 1000,
-      fromX: x,
+      durationSec: animMs / 1000,
+      fromX,
       toX: targetX,
-      fromTilt: tiltDeg,
-      toTilt: targetTilt
+      fromTilt,
+      toTilt: targetTilt,
+      ease: startHidden ? 'outBack' : 'outCubic',
+      popOut: Boolean(startHidden)
     };
-    return { mode, edgePeekSide, edgePeekHover, targetX, targetTilt };
+    return { mode, edgePeekSide, edgePeekHover, targetX, targetTilt, areaIdx: edgePeekAreaIdx };
   }
 
   function setEdgePeekHover(hovered) {
@@ -1191,9 +1310,9 @@ export function createPlushPhysics(initial = {}) {
       if (edgePeekAnim) {
         edgePeekAnim.elapsedSec += dt;
         const t = clamp(edgePeekAnim.elapsedSec / Math.max(0.001, edgePeekAnim.durationSec), 0, 1);
-        const e = easeOutCubic(t);
+        const e = edgePeekAnim.ease === 'outBack' ? easeOutBack(t, 0.95) : easeOutCubic(t);
         x = edgePeekAnim.fromX + (edgePeekAnim.toX - edgePeekAnim.fromX) * e;
-        tiltDeg = edgePeekAnim.fromTilt + (edgePeekAnim.toTilt - edgePeekAnim.fromTilt) * e;
+        tiltDeg = edgePeekAnim.fromTilt + (edgePeekAnim.toTilt - edgePeekAnim.fromTilt) * easeOutCubic(t);
         if (t >= 1) {
           x = edgePeekAnim.toX;
           tiltDeg = edgePeekAnim.toTilt;
@@ -1333,6 +1452,7 @@ export function createPlushPhysics(initial = {}) {
       tilt: tiltDeg,
       edgePeekSide,
       edgePeekHover,
+      edgePeekPoppingOut: Boolean(edgePeekAnim?.popOut),
       edgeExitSide,
       changed,
       scaleX,
@@ -1366,6 +1486,8 @@ export function createPlushPhysics(initial = {}) {
     enterEdgePeek,
     setEdgePeekHover,
     exitEdgePeek,
+    getNearestOuterHorizontalEdge,
+    isOuterHorizontalEdge,
     launch,
     stopThrow,
     applyCollision,
@@ -1403,6 +1525,7 @@ export function createPlushPhysics(initial = {}) {
       size,
       edgePeekSide,
       edgePeekHover,
+      edgePeekPoppingOut: Boolean(edgePeekAnim?.popOut),
       edgeExitSide,
       grounded: isGrounded(),
       edge: nearHorizontalEdge()

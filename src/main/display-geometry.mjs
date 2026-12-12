@@ -211,7 +211,7 @@ export function projectPetBoundsToDisplay(
   const target = areas[idx] || areas[0];
 
   const maxOffscreenX = Math.max(0, Math.min(sz * maxOffscreenRatio, sz - minOnscreenPx));
-  const seamTol = 2;
+  const seamTol = 8;
 
   const hasLeftNeighbor = areas.some(
     (a, i) =>

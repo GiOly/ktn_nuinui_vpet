@@ -13,6 +13,7 @@ import { actionPercent, DEFAULT_WEIGHTS, rollNextWeightedAnimation } from '../sr
 import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
 import { getPrecacheQuoteEntries } from '../src/core/quotes.mjs';
 import { createVoiceService } from '../src/main/services/voice-service.mjs';
+import { projectPetBoundsToDisplay } from '../src/main/display-geometry.mjs';
 import {
   createPlushPhysics,
   DROP_SETTLE_DEPTH_PX,
@@ -1495,4 +1496,156 @@ test('#24 Portable voice reliability, quiet-mode anti-false-mute & slimmed asset
     assert.equal(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', retired)), false, `retired asset ${retired} must be pruned`);
   }
   assert.match(packagerSrc, /点我看使用说明\.txt/, 'build-portable.mjs must bundle a friendly Chinese user guide');
+});
+
+test('#25 Focus Mode multi-monitor outer-edge targeting & walk-into-bezel then pop-out peek choreography', () => {
+  const dualAreas = [
+    { x: 0, y: 0, width: 1920, height: 1040 },
+    { x: 1920, y: 0, width: 1920, height: 1040 }
+  ];
+  const dualPanels = [
+    { x: 0, y: 0, width: 1920, height: 1080 },
+    { x: 1920, y: 0, width: 1920, height: 1080 }
+  ];
+
+  // 1. Dual side-by-side monitors: Kotone on RIGHT half of Monitor 0 must NEVER target the shared seam x=1920!
+  const pLeftMonRightHalf = createPlushPhysics({
+    x: 1300,
+    y: 820,
+    size: 220,
+    areas: dualAreas,
+    panels: dualPanels,
+    confineToScreen: false
+  });
+  const target1 = pLeftMonRightHalf.getNearestOuterHorizontalEdge();
+  assert.equal(target1.areaIdx, 0, 'right half of left monitor should target outer left of Monitor 0 (dist 1300 < 2320)');
+  assert.equal(target1.side, 'left');
+  assert.equal(target1.edgeX, 0);
+  assert.ok(target1.offscreenX < 0, 'outer left offscreenX must extend behind left screen bezel');
+
+  // Kotone right next to the interior seam on Monitor 0 (x=1850): outer right of Monitor 1 (dist 1770) is closer than outer left of Monitor 0 (dist 1850)!
+  const pSeamLeft = createPlushPhysics({
+    x: 1850,
+    y: 820,
+    size: 220,
+    areas: dualAreas,
+    panels: dualPanels,
+    confineToScreen: false
+  });
+  const target2 = pSeamLeft.getNearestOuterHorizontalEdge();
+  assert.equal(target2.areaIdx, 1, 'near seam on left monitor must walk across to true outer right of Monitor 1, never stop at seam');
+  assert.equal(target2.side, 'right');
+  assert.equal(target2.edgeX, 3840 - 220);
+  assert.ok(target2.offscreenX > 3840 - 220, 'outer right offscreenX must extend behind right screen bezel');
+
+  // Kotone on LEFT half of Monitor 1 (x=2100): must target Monitor 1 outer right (dist 1520 < 2100), NEVER seam x=1920!
+  const pRightMonLeftHalf = createPlushPhysics({
+    x: 2100,
+    y: 820,
+    size: 220,
+    areas: dualAreas,
+    panels: dualPanels,
+    confineToScreen: false
+  });
+  const target3 = pRightMonLeftHalf.getNearestOuterHorizontalEdge();
+  assert.equal(target3.areaIdx, 1);
+  assert.equal(target3.side, 'right');
+
+  // 2. Mismatched-height dual monitors (2560x1440 left + 1920x1080 right, plus 3px DPI rounding seam):
+  // Kotone standing on bottom taskbar of taller 1440p monitor (y=1180) STILL skips the shared interior bezel x=2560!
+  const mixedAreas = [
+    { x: 0, y: 0, width: 2560, height: 1400 },
+    { x: 2563, y: 0, width: 1920, height: 1040 }
+  ];
+  const mixedPanels = [
+    { x: 0, y: 0, width: 2560, height: 1440 },
+    { x: 2563, y: 0, width: 1920, height: 1080 }
+  ];
+  const pMixed = createPlushPhysics({
+    x: 2200,
+    y: 1180,
+    size: 220,
+    areas: mixedAreas,
+    panels: mixedPanels,
+    confineToScreen: false
+  });
+  assert.equal(pMixed.isOuterHorizontalEdge(0, 'right'), false, 'mismatched-height shared interior seam must never count as outer edge');
+  assert.equal(pMixed.isOuterHorizontalEdge(1, 'left'), false, 'right monitor interior seam with 3px DPI gap must never count as outer edge');
+  const targetMixed = pMixed.getNearestOuterHorizontalEdge();
+  assert.equal(targetMixed.areaIdx, 1, 'should walk across to Monitor 1 outer right and clamp targetY to Monitor 1 taskbar');
+  assert.equal(targetMixed.side, 'right');
+  assert.equal(targetMixed.targetY, 1040 - 220, 'grounded pet crossing to shorter monitor should land on destination taskbar');
+
+  // 3. Triple side-by-side monitors: middle monitor has ZERO outer horizontal edges -> must pick Monitor 0 left or Monitor 2 right
+  const tripleAreas = [
+    { x: 0, y: 0, width: 1920, height: 1040 },
+    { x: 1920, y: 0, width: 1920, height: 1040 },
+    { x: 3840, y: 0, width: 1920, height: 1040 }
+  ];
+  const pTripleMid = createPlushPhysics({
+    x: 2500,
+    y: 820,
+    size: 220,
+    areas: tripleAreas,
+    panels: tripleAreas,
+    confineToScreen: false
+  });
+  const targetTriple = pTripleMid.getNearestOuterHorizontalEdge();
+  assert.equal(targetTriple.areaIdx, 0, 'left side of middle monitor should pick outer left of Monitor 0');
+  assert.equal(targetTriple.side, 'left');
+
+  // 4. confineToScreen=true respects current display boundaries even in dual-monitor mode
+  const pConfined = createPlushPhysics({
+    x: 1600,
+    y: 820,
+    size: 220,
+    areas: dualAreas,
+    panels: dualPanels,
+    confineToScreen: true
+  });
+  const targetConfined = pConfined.getNearestOuterHorizontalEdge();
+  assert.equal(targetConfined.areaIdx, 0);
+  assert.equal(targetConfined.side, 'right');
+
+  // 5. enterEdgePeek('right') from Monitor 0 in dual-monitor mode refuses interior seam and targets Monitor 1 outer right!
+  const pEnter = createPlushPhysics({
+    x: 1400,
+    y: 820,
+    size: 220,
+    areas: dualAreas,
+    panels: dualPanels,
+    confineToScreen: false
+  });
+  const enterRes = pEnter.enterEdgePeek('right', { startHidden: true, durationMs: 380 });
+  assert.equal(enterRes.areaIdx, 1, 'enterEdgePeek("right") must redirect from Monitor 0 seam to Monitor 1 outer right');
+  const st0 = pEnter.getState();
+  assert.equal(st0.x, 3840, 'startHidden=true on right outer edge must begin fully behind bezel at area.x + area.width');
+  assert.equal(st0.edgePeekPoppingOut, true, 'edgePeekPoppingOut must be true while popping out from bezel');
+
+  let sawOvershoot = false;
+  let lastSt = st0;
+  for (let i = 0; i < 30; i += 1) {
+    lastSt = pEnter.step(0.016);
+    if (lastSt.x < enterRes.targetX - 0.5) sawOvershoot = true;
+  }
+  assert.equal(sawOvershoot, true, 'startHidden pop-out should use subtle elastic easeOutBack overshoot before settling');
+  assert.equal(lastSt.edgePeekPoppingOut, false, 'edgePeekPoppingOut must clear once pop-out finishes');
+  assert.ok(Math.abs(lastSt.x - enterRes.targetX) < 0.01, 'pop-out must settle crisply at target edge_peek exposure');
+
+  // 6. projectPetBoundsToDisplay allows full horizontal walk-off only when explicit offscreen options are passed
+  const normalProj = projectPetBoundsToDisplay(-220, 820, 220, dualAreas);
+  assert.ok(normalProj.x > -220, 'normal bounds projection must clamp to minOnscreenPx=56');
+  const offscreenLeft = projectPetBoundsToDisplay(-220, 820, 220, dualAreas, { minOnscreenPx: 0, maxOffscreenRatio: 1.05 });
+  assert.equal(offscreenLeft.x, -220, 'allowOffscreen projection must permit full left bezel walk-out');
+  const offscreenRight = projectPetBoundsToDisplay(3840, 820, 220, dualAreas, { minOnscreenPx: 0, maxOffscreenRatio: 1.05 });
+  assert.equal(offscreenRight.x, 3840, 'allowOffscreen projection must permit full right bezel walk-out');
+
+  // 7. Renderer & window-manager wiring for Focus walk-into-bezel -> hidden beat -> pop-out peek
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+  assert.match(appSrc, /function startFocusWalkIntoEdge\(/, 'app.mjs must implement startFocusWalkIntoEdge');
+  assert.match(appSrc, /physics\.getNearestOuterHorizontalEdge\?\.\(/, 'app.mjs must resolve true outer multi-monitor edge');
+  assert.match(appSrc, /startHidden:\s*true/, 'app.mjs Focus peek must pop out from hidden behind bezel');
+  assert.match(appSrc, /allowOffscreen/, 'app.mjs must forward allowOffscreen during walk-into-bezel & pop-out');
+  assert.match(wmSrc, /allowOffscreen\s*=\s*false/, 'window-manager updatePetBounds must accept allowOffscreen');
 });

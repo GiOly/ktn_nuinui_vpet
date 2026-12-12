@@ -669,14 +669,207 @@ function createPetActor(petCfg, initialPosition) {
   const sm = createStateMachine({ initialNearEdge: physics.getState().edge, skin });
 
   // Video-timeline-synced walk state (dsh-pet leadSec/tailSec precision!)
-  let videoWalk = null; // { action, startX, targetX, leadSec, tailSec, startedAt, durationMs }
+  const FOCUS_WALK_SPEED_PX_S = 240;
+  const FOCUS_WALK_PLAYBACK_RATE = 1.28;
+  const FOCUS_WALK_MAX_LEG_PX = 680;
+  const FOCUS_EDGE_HIDE_MS = 200;
+  const FOCUS_EDGE_POP_OUT_MS = 380;
+
+  let videoWalk = null; // { action, startX, startY, targetX, targetY, leadSec, tailSec, startSec, allowOffscreen, enteringEdge, chainFocusWalk, easeIn, easeOut, playbackRate, preParkedChain, startedAt, durationMs }
   let prePlannedWander = null; // { action, effectiveAction, targetX, leadSec, tailSec, fromX, expiresAt }
   let pendingWalkAfterEdgeExit = null; // { targetX, leadSec, tailSec }
-  let pendingFocusEdgeSide = null; // 'left' | 'right' | null (graceful walk-to-edge on Focus entry)
+  let focusEdgeWalk = null; // { side, areaIdx, area, edgeX, offscreenX, targetY, phase: 'walking'|'hiding', hideTimer, hideAction }
+  let pendingFocusReveal = false;
   let sleepStartBeganAt = 0;
   let pendingTransitionMeta = null; // { blendMode, useInteractStart, targetAct }
   let beatClipEpoch = 0;
   let lastReadyActionId = null;
+
+  function setFocusWalkHidden(hidden) {
+    root.style.visibility = hidden ? 'hidden' : '';
+  }
+
+  function resolveFocusClingOpenAction(side) {
+    const acts = inst.skin?.actions || {};
+    if (side === 'left') {
+      if (acts.edge_cling_left_open) return 'edge_cling_left_open';
+      if (acts.edge_cling_left) return 'edge_cling_left';
+    }
+    if (acts.edge_cling_open) return 'edge_cling_open';
+    if (acts.edge_cling) return 'edge_cling';
+    return 'idle';
+  }
+
+  function clearFocusEdgeWalk({ rescueOffscreen = true } = {}) {
+    pendingFocusReveal = false;
+    if (!focusEdgeWalk) {
+      setFocusWalkHidden(false);
+      return false;
+    }
+    if (focusEdgeWalk.hideTimer) {
+      clearTimeout(focusEdgeWalk.hideTimer);
+      focusEdgeWalk.hideTimer = null;
+    }
+    focusEdgeWalk = null;
+    setFocusWalkHidden(false);
+    if (rescueOffscreen && !isEdgePeeking()) {
+      physics.clampToDisplays?.();
+    }
+    return true;
+  }
+
+  function beginFocusEdgeHideAndPeek() {
+    if (!focusEdgeWalk || !isFocusActive() || isSleepingState()) {
+      clearFocusEdgeWalk({ rescueOffscreen: true });
+      return false;
+    }
+    const { side, areaIdx, area, targetY } = focusEdgeWalk;
+    const szNow = physics.getState().size || BASE_PET_SIZE;
+    // Park the hidden window at exact enterEdgePeek(startHidden: true) origin (100% behind bezel) so pop-out has 0px jump!
+    const hiddenX = side === 'left' ? area.x - szNow : area.x + area.width;
+    videoWalk = null;
+    prePlannedWander = null;
+    setFocusWalkHidden(true);
+    physics.setPosition(hiddenX, targetY, { clampToScreen: false, vx: 0, vy: 0 });
+    physics.setKinematicVelocity?.(0, 0);
+    if (focusEdgeWalk.hideTimer) {
+      clearTimeout(focusEdgeWalk.hideTimer);
+      focusEdgeWalk.hideTimer = null;
+    }
+    const hideAction = resolveFocusClingOpenAction(side);
+    focusEdgeWalk.phase = 'hiding';
+    focusEdgeWalk.hideAction = hideAction;
+
+    // Pre-paint the edge_cling pose while cleanly hidden behind the outer bezel so pop-out has 0ms swap latency!
+    const peekFacing = side === 'left' ? 1 : -1;
+    const hideFlipX = resolveVisualFlipX({ targetAct: hideAction, edgePeekSide: side, pivotSide: side }, peekFacing);
+    animPlayer.setAction(hideAction, {
+      forceLoop: true,
+      instantReveal: true,
+      blendMode: 'cut',
+      flipX: hideFlipX
+    });
+
+    focusEdgeWalk.hideTimer = setTimeout(() => {
+      if (!focusEdgeWalk || focusEdgeWalk.phase !== 'hiding' || !isFocusActive() || isSleepingState()) {
+        clearFocusEdgeWalk({ rescueOffscreen: true });
+        return;
+      }
+      const tuckSide = focusEdgeWalk.side;
+      const tuckAreaIdx = focusEdgeWalk.areaIdx;
+      focusEdgeWalk.hideTimer = null;
+      focusEdgeWalk = null;
+      physics.enterEdgePeek?.(tuckSide, {
+        areaIdx: tuckAreaIdx,
+        startHidden: true,
+        durationMs: FOCUS_EDGE_POP_OUT_MS
+      });
+      // Reveal inside the next frame() AFTER peek-left/right class, tilt, and bounds are applied (zero 1-frame flash!)
+      pendingFocusReveal = true;
+      focusTuckedEdge = true;
+      reportHitRegionsNow();
+    }, FOCUS_EDGE_HIDE_MS);
+    return true;
+  }
+
+  function launchNextFocusWalkLeg({ skipLead = false } = {}) {
+    if (!focusEdgeWalk || !isFocusActive() || isSleepingState()) {
+      clearFocusEdgeWalk({ rescueOffscreen: true });
+      return false;
+    }
+    const st = physics.getState();
+    const szNow = st.size || BASE_PET_SIZE;
+    const scale = szNow / BASE_PET_SIZE;
+    const remX = focusEdgeWalk.offscreenX - st.x;
+    const absRem = Math.abs(remX);
+    if (absRem < 10) {
+      return beginFocusEdgeHideAndPeek();
+    }
+    const mp = inst.skin?.pools?.moves?.default || {};
+    const baseLeadSec = Number.isFinite(mp.leadSec) ? mp.leadSec : DEFAULT_WALK_LEAD_SEC;
+    const baseTailSec = Number.isFinite(mp.tailSec) ? mp.tailSec : DEFAULT_WALK_TAIL_SEC;
+    const walkingLeft = remX < 0;
+    const effectiveAction = (walkingLeft && inst.skin?.actions?.walk_left?.mode === 'video')
+      ? 'walk_left'
+      : 'walk';
+    const spec = inst.skin?.actions?.[effectiveAction];
+    if (spec?.mode !== 'video') {
+      return beginFocusEdgeHideAndPeek();
+    }
+    const clipDurSec = (Number.isFinite(spec.durationMs) && spec.durationMs > 0 ? spec.durationMs : 5209) / 1000;
+    const maxStrideSec = Math.max(0.6, clipDurSec - baseLeadSec - baseTailSec);
+    const speedMediaPxS = FOCUS_WALK_SPEED_PX_S * scale;
+    const maxLegPx = Math.min(FOCUS_WALK_MAX_LEG_PX * scale, maxStrideSec * speedMediaPxS);
+    const isFinalLeg = absRem <= maxLegPx;
+    const legDist = isFinalLeg ? absRem : maxLegPx;
+    const legFracTotal = Math.min(1, legDist / Math.max(1, absRem));
+    const legTargetX = isFinalLeg
+      ? focusEdgeWalk.offscreenX
+      : (st.x + Math.sign(remX) * legDist);
+    const legTargetY = st.y + (focusEdgeWalk.targetY - st.y) * legFracTotal;
+    const strideSec = Math.max(0.55, Math.min(maxStrideSec, legDist / Math.max(60, speedMediaPxS)));
+    const legTailSec = Math.max(baseTailSec, clipDurSec - (baseLeadSec + strideSec));
+
+    focusEdgeWalk.phase = 'walking';
+    focusEdgeWalk.hideAction = null;
+    inst.startVideoWalk({
+      action: 'walk',
+      targetX: legTargetX,
+      targetY: legTargetY,
+      leadSec: baseLeadSec,
+      tailSec: legTailSec,
+      startSec: skipLead ? baseLeadSec : 0,
+      allowOffscreen: isFinalLeg,
+      enteringEdge: isFinalLeg,
+      chainFocusWalk: !isFinalLeg,
+      easeIn: !skipLead,
+      easeOut: false,
+      playbackRate: FOCUS_WALK_PLAYBACK_RATE
+    });
+    return true;
+  }
+
+  function startFocusWalkIntoEdge() {
+    clearFocusEdgeWalk({ rescueOffscreen: false });
+    inst.stopVideoWalk();
+    physics.stopWalk();
+    const target = physics.getNearestOuterHorizontalEdge?.();
+    if (!target) {
+      const area = physics.getCurrentArea();
+      const st = physics.getState();
+      const fallbackSide = (st.x + st.size / 2) < (area.x + area.width / 2) ? 'left' : 'right';
+      physics.enterEdgePeek?.(fallbackSide, { startHidden: true, durationMs: FOCUS_EDGE_POP_OUT_MS });
+      focusTuckedEdge = true;
+      reportHitRegionsNow();
+      return true;
+    }
+    focusEdgeWalk = {
+      side: target.side,
+      areaIdx: target.areaIdx,
+      area: target.area,
+      edgeX: target.edgeX,
+      offscreenX: target.offscreenX,
+      targetY: target.targetY,
+      phase: 'walking',
+      hideTimer: null,
+      hideAction: null
+    };
+    return launchNextFocusWalkLeg({ skipLead: false });
+  }
+
+  function completeFocusEdgeWalkLeg() {
+    if (!videoWalk) return false;
+    const vwNow = videoWalk;
+    if (!vwNow.enteringEdge && !vwNow.chainFocusWalk) return false;
+    const endY = Number.isFinite(vwNow.targetY) ? vwNow.targetY : physics.getState().y;
+    physics.setPosition(vwNow.targetX, endY, { clampToScreen: !vwNow.allowOffscreen, vx: 0, vy: 0 });
+    physics.setKinematicVelocity?.(0, 0);
+    if (vwNow.enteringEdge) {
+      return beginFocusEdgeHideAndPeek();
+    }
+    videoWalk = null;
+    return launchNextFocusWalkLeg({ skipLead: true });
+  }
 
   function markNextTransition({ blendMode = null, useInteractStart = false, targetAct = null } = {}) {
     pendingTransitionMeta = {
@@ -1007,20 +1200,18 @@ function createPetActor(petCfg, initialPosition) {
     },
     onClipEnded: (endedId) => {
       if (videoWalk && videoWalk.action === endedId) {
+        if (videoWalk.enteringEdge || videoWalk.chainFocusWalk) {
+          completeFocusEdgeWalkLeg();
+          return;
+        }
         const finishedWalkLeft = videoWalk.action === 'walk_left';
-        physics.setPosition(videoWalk.targetX, physics.getState().y, { vx: 0, vy: 0 });
+        const endY = Number.isFinite(videoWalk.targetY) ? videoWalk.targetY : physics.getState().y;
+        physics.setPosition(videoWalk.targetX, endY, { clampToScreen: !videoWalk.allowOffscreen, vx: 0, vy: 0 });
         physics.setKinematicVelocity?.(0, 0);
         if (finishedWalkLeft) {
           physics.setFacing(1);
         }
         videoWalk = null;
-        if (pendingFocusEdgeSide && isFocusActive() && !isSleepingState()) {
-          const sideToTuck = pendingFocusEdgeSide;
-          pendingFocusEdgeSide = null;
-          physics.enterEdgePeek?.(sideToTuck);
-          focusTuckedEdge = true;
-          reportHitRegionsNow();
-        }
       }
       sm.onClipEnded(endedId, {
         remainingVoiceMs: getRemainingVoiceMs(),
@@ -1617,9 +1808,18 @@ function createPetActor(petCfg, initialPosition) {
     getPendingWalkAfterEdgeExit: () => pendingWalkAfterEdgeExit,
     setPendingWalkAfterEdgeExit: (w) => { pendingWalkAfterEdgeExit = w || null; },
     clearPendingWalkAfterEdgeExit: () => { pendingWalkAfterEdgeExit = null; },
-    getPendingFocusEdgeSide: () => pendingFocusEdgeSide,
-    setPendingFocusEdgeSide: (side) => { pendingFocusEdgeSide = side === 'left' || side === 'right' ? side : null; },
-    clearPendingFocusEdgeSide: () => { pendingFocusEdgeSide = null; },
+    getPendingFocusEdgeSide: () => focusEdgeWalk?.side || null,
+    isFocusEdgeHiding: () => focusEdgeWalk?.phase === 'hiding',
+    flushPendingFocusReveal() {
+      if (!pendingFocusReveal) return false;
+      pendingFocusReveal = false;
+      setFocusWalkHidden(false);
+      return true;
+    },
+    getFocusEdgeHideAction: () => (focusEdgeWalk?.phase === 'hiding' ? focusEdgeWalk.hideAction : null),
+    startFocusWalkIntoEdge,
+    completeFocusEdgeWalkLeg,
+    clearPendingFocusEdgeSide: (opts) => clearFocusEdgeWalk(opts),
     getEffectiveEdgePeekHover: () => effectiveEdgePeekHover,
     setEffectiveEdgePeekHover: (v) => { effectiveEdgePeekHover = Boolean(v); },
     getTapNudgeTiltDeg: () => tapNudgeTiltDeg,
@@ -1632,7 +1832,20 @@ function createPetActor(petCfg, initialPosition) {
       physics.setKinematicVelocity?.(0, 0);
       if (wasWalkLeft) physics.setFacing(1);
     },
-    startVideoWalk({ action, targetX, leadSec = DEFAULT_WALK_LEAD_SEC, tailSec = DEFAULT_WALK_TAIL_SEC }) {
+    startVideoWalk({
+      action,
+      targetX,
+      targetY = null,
+      leadSec = DEFAULT_WALK_LEAD_SEC,
+      tailSec = DEFAULT_WALK_TAIL_SEC,
+      startSec = 0,
+      allowOffscreen = false,
+      enteringEdge = false,
+      chainFocusWalk = false,
+      easeIn = true,
+      easeOut = true,
+      playbackRate = null
+    }) {
       const st = physics.getState();
       const walkingLeft = targetX < st.x;
       const effectiveAction = (walkingLeft && action === 'walk' && inst.skin?.actions?.walk_left?.mode === 'video')
@@ -1643,12 +1856,23 @@ function createPetActor(petCfg, initialPosition) {
         const nextFacing = targetX >= st.x ? 1 : -1;
         physics.setFacing(nextFacing);
         sm.setActiveMoveAction?.(effectiveAction);
+        const resolvedStartSec = Number.isFinite(startSec) && startSec > 0 ? startSec : 0;
         videoWalk = {
           action: effectiveAction,
           startX: st.x,
+          startY: st.y,
           targetX,
+          targetY: Number.isFinite(targetY) ? targetY : st.y,
           leadSec: Number.isFinite(leadSec) ? leadSec : DEFAULT_WALK_LEAD_SEC,
           tailSec: Number.isFinite(tailSec) ? tailSec : DEFAULT_WALK_TAIL_SEC,
+          startSec: resolvedStartSec,
+          allowOffscreen: Boolean(allowOffscreen),
+          enteringEdge: Boolean(enteringEdge),
+          chainFocusWalk: Boolean(chainFocusWalk),
+          easeIn: Boolean(easeIn),
+          easeOut: Boolean(easeOut),
+          playbackRate: Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : null,
+          preParkedChain: false,
           startedAt: performance.now(),
           durationMs: Number.isFinite(spec.durationMs) && spec.durationMs > 0 ? spec.durationMs : 5210
         };
@@ -1658,7 +1882,9 @@ function createPetActor(petCfg, initialPosition) {
           forceLoop: false,
           instantReveal: true,
           blendMode: 'cut',
-          flipX: walkFlipX
+          flipX: walkFlipX,
+          startSec: resolvedStartSec > 0 ? resolvedStartSec : undefined,
+          playbackRate: videoWalk.playbackRate ?? undefined
         });
       } else {
         physics.startWalk(targetX, 122);
@@ -2491,7 +2717,7 @@ function createPetActor(petCfg, initialPosition) {
       }
       pointerDown.moved = true;
       lastUserActivityAt = now;
-      pendingFocusEdgeSide = null;
+      clearFocusEdgeWalk({ rescueOffscreen: false });
       pendingWalkAfterEdgeExit = null;
       clearPendingSayAction({ clearDeferredThinking: true });
       brakeVideoWalkIfActive({ withDust: true });
@@ -2831,7 +3057,7 @@ function createPetActor(petCfg, initialPosition) {
       if (!catchFired && !e?.forced && isEdgePeeking()) {
         // VPet SideHide single-click pull-out UX: click peeking pet to smoothly step back onto desktop directly into reaction!
         lastClickAt = 0;
-        pendingFocusEdgeSide = null;
+        clearFocusEdgeWalk({ rescueOffscreen: false });
         pendingWalkAfterEdgeExit = null;
         clearPendingSayAction({ clearDeferredThinking: true });
         clearEdgePeekNear();
@@ -2846,7 +3072,7 @@ function createPetActor(petCfg, initialPosition) {
         return;
       }
       if (!catchFired && !e?.forced) {
-        pendingFocusEdgeSide = null;
+        clearFocusEdgeWalk({ rescueOffscreen: true });
         pendingWalkAfterEdgeExit = null;
         clearPendingSayAction({ clearDeferredThinking: true });
         brakeVideoWalkIfActive({ withDust: true });
@@ -3622,36 +3848,16 @@ async function boot() {
 
     if (nowFocus && !wasFocus && actor && !actor.isEdgePeeking?.() && !actor.sm.getFlags().sleeping && !actor.cfg.fixedEnabled) {
       const st = actor.physics.getState();
-      if (st.mode === 'idle') {
-        const area = actor.physics.getCurrentArea();
-        const side = (st.x + st.size / 2) < (area.x + area.width / 2) ? 'left' : 'right';
-        const distToEdge = side === 'left'
-          ? Math.max(0, st.x - area.x)
-          : Math.max(0, (area.x + area.width - st.size) - st.x);
-        actor.stopVideoWalk();
-        actor.physics.stopWalk();
-        if (distToEdge > 240) {
-          // Graceful walk-to-edge before tucking into Focus edge_peek (eliminates 4000px/s paper-slide teleport!)
-          const mp = actor.skin?.pools?.moves?.default || {};
-          const nearEdgeX = side === 'left'
-            ? area.x + 24
-            : Math.max(area.x + 12, area.x + area.width - st.size - 24);
-          actor.setPendingFocusEdgeSide?.(side);
-          actor.startVideoWalk({
-            action: 'walk',
-            targetX: nearEdgeX,
-            leadSec: Number.isFinite(mp.leadSec) ? mp.leadSec : DEFAULT_WALK_LEAD_SEC,
-            tailSec: Number.isFinite(mp.tailSec) ? mp.tailSec : DEFAULT_WALK_TAIL_SEC
-          });
-        } else {
-          actor.clearPendingFocusEdgeSide?.();
-          actor.physics.enterEdgePeek?.(side);
-          focusTuckedEdge = true;
-          reportHitRegionsNow();
-        }
+      if (st.mode === 'idle' || st.mode === 'walk') {
+        // Multi-monitor outer-edge targeting + walk-into-bezel -> hidden beat -> pop-out peek choreography
+        actor.startFocusWalkIntoEdge?.();
       }
     } else if (!nowFocus && wasFocus) {
-      actor?.clearPendingFocusEdgeSide?.();
+      const hadFocusWalk = Boolean(actor?.getPendingFocusEdgeSide?.() || actor?.isFocusEdgeHiding?.());
+      actor?.clearPendingFocusEdgeSide?.({ rescueOffscreen: true });
+      if (hadFocusWalk) {
+        actor?.stopVideoWalk?.();
+      }
       if (focusTuckedEdge) {
         focusTuckedEdge = false;
         if (actor?.isEdgePeeking?.()) {
@@ -3701,6 +3907,10 @@ async function boot() {
     lastSentBoundsKey = '';
     lastSentFlightKey = '';
     if (actor) {
+      if (actor.getPendingFocusEdgeSide?.() || actor.isFocusEdgeHiding?.()) {
+        actor.clearPendingFocusEdgeSide?.({ rescueOffscreen: true });
+        actor.stopVideoWalk?.();
+      }
       const st = actor.physics.getState();
       actor.physics.setDesktopGeometry({
         areas: geo.areas,
@@ -3731,6 +3941,7 @@ async function boot() {
   });
 
   const teardownRenderer = () => {
+    try { actor?.clearPendingFocusEdgeSide?.({ rescueOffscreen: false }); } catch {}
     try { actor?.stopActiveAudio?.(); } catch {}
     try { actor?.animPlayer?.destroy?.(); } catch {}
     try { sfx.dispose?.(); } catch {}
@@ -3846,8 +4057,20 @@ async function boot() {
     }
   }
 
-  function easeWalkLinearCore(t, edge = 0.08) {
+  function easeWalkLinearCore(t, edge = 0.08, { easeIn = true, easeOut = true } = {}) {
     const u = Math.max(0, Math.min(1, t));
+    if (!easeIn && !easeOut) return u;
+    if (easeIn && !easeOut) {
+      const v = 1 / (1 - 0.5 * edge);
+      if (u < edge) return 0.5 * v * (u * u) / edge;
+      return 0.5 * v * edge + v * (u - edge);
+    }
+    if (!easeIn && easeOut) {
+      const v = 1 / (1 - 0.5 * edge);
+      if (u <= 1 - edge) return v * u;
+      const rem = 1 - u;
+      return 1 - 0.5 * v * (rem * rem) / edge;
+    }
     const v = 1 / (1 - edge);
     if (u < edge) return 0.5 * v * (u * u) / edge;
     if (u <= 1 - edge) return 0.5 * v * edge + v * (u - edge);
@@ -3905,8 +4128,10 @@ async function boot() {
       !actor.getVideoWalk() &&
       !actor.getPendingWalkAfterEdgeExit?.() &&
       !actor.getPendingFocusEdgeSide?.() &&
+      !actor.isFocusEdgeHiding?.() &&
       quickSt.mode === 'idle' &&
       !quickSt.edgeExitSide &&
+      !quickSt.edgePeekPoppingOut &&
       !hovered &&
       particles.getActiveCount() === 0 &&
       !actor.isVoicePlaying() &&
@@ -3925,8 +4150,8 @@ async function boot() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
     lastFrame = now;
 
-    // 1. Step video-timeline-synced walking (presentedMediaTime + linear-core stride + 8% edge easing) + physics
-    const vw = actor.getVideoWalk();
+    // 1. Step video-timeline-synced walking (presentedMediaTime + linear-core stride + Focus walk-into-bezel chaining) + physics
+    let vw = actor.getVideoWalk();
     if (vw) {
       const presentedSec = actor.animPlayer.getPresentedMediaTime?.(vw.action);
       const details = actor.animPlayer.getVideoProgress?.(vw.action);
@@ -3939,17 +4164,20 @@ async function boot() {
           const liveTime = Number.isFinite(details.currentTime)
             ? details.currentTime
             : (typeof rawProg === 'number' ? rawProg * details.duration : 0);
-          // Clamp 60Hz media clock to [presentedSec, presentedSec + 0.045] for phase-locked stride + silky 60Hz subCssX!
-          const curTime = Number.isFinite(presentedSec)
+          // Guard against stale presentedMediaTime immediately after a chained-leg seek back to leadSec!
+          const usePresented = Number.isFinite(presentedSec) && !details.seeking && Math.abs(presentedSec - liveTime) <= 0.35;
+          const curTime = usePresented
             ? Math.max(presentedSec, Math.min(presentedSec + 0.045, liveTime))
             : liveTime;
           // Only cut legacy mirrored `walk` early at 4.45s so hairpins never appear mirrored;
           // dedicated unmirrored `walk_left.webm` plays all the way to its canonical 5.21s standing finish!
-          if (vw.action === 'walk' && vw.targetX < vw.startX && curTime >= 4.45) {
+          if (!vw.enteringEdge && !vw.chainFocusWalk && vw.action === 'walk' && vw.targetX < vw.startX && curTime >= 4.45) {
             actor.physics.setPosition(vw.targetX, actor.physics.getState().y, { vx: 0, vy: 0 });
             actor.stopVideoWalk();
             actor.sm.onClipEnded(vw.action);
             frac = null;
+          } else if (details.seeking && vw.startSec > 0 && Math.abs(liveTime - vw.startSec) > 0.35) {
+            frac = 0;
           } else {
             const travelWin = Math.max(0.2, details.duration - vw.leadSec - vw.tailSec);
             if (curTime <= vw.leadSec) frac = 0;
@@ -3966,11 +4194,26 @@ async function boot() {
         frac = Math.max(0, Math.min(1, elapsed / dur));
       }
       if (frac !== null) {
-        const eased = easeWalkLinearCore(frac, 0.08);
+        if (vw.chainFocusWalk && !vw.preParkedChain && frac >= 0.45) {
+          vw.preParkedChain = true;
+          actor.animPlayer.preParkHotAction?.(vw.action, vw.leadSec);
+        }
+        const eased = easeWalkLinearCore(frac, 0.08, {
+          easeIn: vw.easeIn !== false,
+          easeOut: vw.easeOut !== false
+        });
         const curSt = actor.physics.getState();
+        const startY = Number.isFinite(vw.startY) ? vw.startY : curSt.y;
+        const targetY = Number.isFinite(vw.targetY) ? vw.targetY : startY;
         const nextX = vw.startX + (vw.targetX - vw.startX) * eased;
+        const nextY = startY + (targetY - startY) * eased;
         const walkVx = (nextX - curSt.x) / dt;
-        actor.physics.setPosition(nextX, curSt.y, { vx: walkVx, vy: 0 });
+        const walkVy = (nextY - curSt.y) / dt;
+        actor.physics.setPosition(nextX, nextY, { clampToScreen: !vw.allowOffscreen, vx: walkVx, vy: walkVy });
+        if (frac >= 1 && (vw.enteringEdge || vw.chainFocusWalk)) {
+          actor.completeFocusEdgeWalkLeg?.();
+          vw = actor.getVideoWalk();
+        }
       }
     }
 
@@ -4101,7 +4344,8 @@ async function boot() {
     const oneShotChanged = nextOneShotToken !== null && nextOneShotToken !== lastOneShotToken;
     lastOneShotToken = nextOneShotToken;
 
-    const targetAct = actor.getVideoWalk()?.action || resolved.action;
+    const focusHideAct = actor.getFocusEdgeHideAction?.();
+    const targetAct = actor.getVideoWalk()?.action || focusHideAct || resolved.action;
     if (targetAct !== lastAutonomousAct) {
       if (
         !resolved.sleeping &&
@@ -4193,9 +4437,13 @@ async function boot() {
       actor.resetDangleLandingState?.();
       voiceSyncedClipKey = '';
     } else if (isVideoWalking && vw) {
-      const distPx = Math.abs(vw.targetX - vw.startX);
-      const refDist = 185 * (sz / BASE_PET_SIZE);
-      desiredRate = Math.max(0.82, Math.min(1.32, distPx / Math.max(40, refDist)));
+      if (Number.isFinite(vw.playbackRate) && vw.playbackRate > 0) {
+        desiredRate = vw.playbackRate;
+      } else {
+        const distPx = Math.abs(vw.targetX - vw.startX);
+        const refDist = 185 * (sz / BASE_PET_SIZE);
+        desiredRate = Math.max(0.82, Math.min(1.32, distPx / Math.max(40, refDist)));
+      }
       actor.resetDangleLandingState?.();
       voiceSyncedClipKey = '';
     } else if (targetAct === 'dangle' && !inAirDangle) {
@@ -4462,7 +4710,12 @@ async function boot() {
       pivotSide
     }, curFacing);
 
-    const boundsKey = `${floorWinX},${floorWinY},${Math.round(winW)},${Math.round(winH)}`;
+    const allowOffscreen = Boolean(
+      vw?.allowOffscreen ||
+      actor.isFocusEdgeHiding?.() ||
+      p.edgePeekPoppingOut
+    );
+    const boundsKey = `${floorWinX},${floorWinY},${Math.round(winW)},${Math.round(winH)},${allowOffscreen ? 1 : 0}`;
     const flightKey = `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.vx)},${Math.round(p.vy)},${sz}`;
     const boundsChanged = boundsKey !== lastSentBoundsKey;
     if (boundsChanged || flightKey !== lastSentFlightKey) {
@@ -4478,9 +4731,11 @@ async function boot() {
         bodyY: p.y,
         size: sz,
         vx: p.vx,
-        vy: p.vy
+        vy: p.vy,
+        allowOffscreen
       });
     }
+    actor.flushPendingFocusReveal?.();
 
     if (!actor.bubble.hidden && (boundsChanged || p.mode === 'drag' || p.mode === 'throw' || p.mode === 'walk' || p.mode === 'edge_peek' || isVideoWalking)) {
       actor.alignBubble();
@@ -4516,7 +4771,7 @@ async function boot() {
     // Persist position only when coordinates actually changed (zero idle disk thrashing)
     if (now - lastReportedPosAt > 3000) {
       lastReportedPosAt = now;
-      if (p.mode === 'idle') {
+      if (p.mode === 'idle' && !vw && !actor.isFocusEdgeHiding?.()) {
         const rx = Math.round(p.x);
         const ry = Math.round(p.y);
         if (!lastReportedPos || lastReportedPos.x !== rx || lastReportedPos.y !== ry) {

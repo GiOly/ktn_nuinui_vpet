@@ -273,20 +273,24 @@ export function createWindowManager({
     }
   }
 
-  function updatePetBounds({ winX, winY, winW, winH, bodyX, bodyY, size }) {
+  function updatePetBounds({ winX, winY, winW, winH, bodyX, bodyY, size, allowOffscreen = false }) {
     if (!hasLivePetWin()) return;
     let rx = Math.round(winX);
     let ry = Math.round(winY);
     const rw = Math.max(64, Math.round(winW));
     const rh = Math.max(64, Math.round(winH));
 
-    // Project onto the containing or nearest real display workArea (eliminates L-shaped multi-monitor dead zones)
+    // Project onto the containing or nearest real display workArea (eliminates L-shaped multi-monitor dead zones).
+    // During Focus Mode walk-into-bezel & hidden-before-peek choreography (`allowOffscreen`), permit full horizontal
+    // walk-out past outer monitor bezels so Kotone genuinely walks off-edge before peeking back out.
     if (Number.isFinite(bodyX) && Number.isFinite(bodyY) && Number.isFinite(size) && size > 0) {
       const geo = getDesktopGeometry();
       const s = getScale();
       const areas = geo?.areas;
       if (Array.isArray(areas) && areas.length > 0 && s > 0) {
-        const projected = projectPetBoundsToDisplay(bodyX, bodyY, size, areas);
+        const projected = allowOffscreen
+          ? projectPetBoundsToDisplay(bodyX, bodyY, size, areas, { minOnscreenPx: 0, maxOffscreenRatio: 1.05 })
+          : projectPetBoundsToDisplay(bodyX, bodyY, size, areas);
         if (projected.x !== bodyX) {
           rx = Math.round(winX + (projected.x - bodyX) * s);
         }
