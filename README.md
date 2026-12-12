@@ -14,7 +14,7 @@
 [![Animations](https://img.shields.io/badge/VP9--Alpha-30%20Seamless%20WebMs-F8C112?style=flat-square&labelColor=2B3548)](#seamless-engine)
 [![Tests](https://img.shields.io/badge/Tests-91%2F91%20Passing-34C77B?style=flat-square&labelColor=2B3548)](#architecture)
 
-[**⬇ 直接下载 v0.3.7 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
+[**⬇ 直接下载 v0.3.8 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
 
 </div>
 
@@ -153,7 +153,7 @@ flowchart LR
 
 ### 方式一：直接下载免安装绿色版（推荐）
 
-1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.7-win-x64-portable.zip`（约 171 MB）。
+1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.8-win-x64-portable.zip`（约 171 MB）。
 2. 将压缩包**完整解压**至任意文件夹，双击 **`ktn-pet.exe`** 即可启动（零依赖，无需 Node.js；若 Windows 弹蓝色 SmartScreen 提示，点「更多信息 → 仍要运行」）。
 3. **内置一键增量热更新（`v0.3.5+`）**：后续发版无需重下 170 MB 压缩包，直接在右键菜单或设置页点击更新即可（仅下载变动文件，通常仅 1~3 MB，3 秒重启原位升级，自动校验 SHA-256 并完整保留全部配置与聊天记录）。
 4. 如需开启 AI 自由聊天，右键ことね → 设置（`PRODUCER DESK`）→ **对话与人设**，填入 DeepSeek / OpenAI 等兼容 API Key 即可。
