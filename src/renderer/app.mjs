@@ -15,7 +15,6 @@ import { BASE_PET_SIZE, FONT_PRESETS } from '../core/constants.mjs';
 import { computePetHitRect, hitsInteractiveRegion } from '../core/hit-test.mjs';
 import {
   DRAG_THRESHOLD_PX,
-  SLINGSHOT_DOUBLE_MS,
   SLINGSHOT_MAX_SPEED,
   createPlushPhysics,
   slingshotVelocity
@@ -39,9 +38,9 @@ const QUOTE_VOICE_GRACE_MS = 180;
 const IDLE_THROTTLE_MS = 30; // Crisp 30fps calm idle cadence (avoids 60Hz -> 20fps quantization)
 const DEFAULT_WALK_LEAD_SEC = 1.38;
 const DEFAULT_WALK_TAIL_SEC = 0.88;
-const SLINGSHOT_DOUBLE_WINDOW_MS = Math.max(280, SLINGSHOT_DOUBLE_MS);
-const SLINGSHOT_HOLD_MS = 120;
-const SLINGSHOT_MIN_PULL_PX = 14;
+const DRAG_BUTTONS_GRACE_MS = 120;
+const INTERACTIVE_RESYNC_MS = 180;
+const LOST_CAPTURE_IDLE_ABORT_MS = 340;
 const HOVER_STROKE_THRESHOLD_PX = 180;
 const HOVER_STROKE_COOLDOWN_MS = 4500;
 const SEDENTARY_THRESHOLD_MS = 45 * 60_000;
@@ -194,6 +193,7 @@ let lastReportedStateKey = '';
 let lastSentBoundsKey = '';
 let lastSentFlightKey = '';
 let lastSentInteractive = false;
+let lastInteractiveTrueSentAt = 0;
 let currentHitRects = [];
 let lastHitReportAt = 0;
 let lastHitStructKey = '';
@@ -484,6 +484,7 @@ function createPetActor(petCfg, initialPosition) {
   root.innerHTML = `
     <button type="button" class="deferred-badge" hidden></button>
     <div class="pet-hitbox">
+      <div class="pet-hit-catch" aria-hidden="true"></div>
       <div class="pet-shadow" aria-hidden="true"></div>
       <div class="pet-visual">
         <video class="anim-layer anim-video-a is-canvas-decoder" muted playsinline preload="auto" hidden></video>
@@ -1506,14 +1507,26 @@ function createPetActor(petCfg, initialPosition) {
     }
   }
 
-  function samplePetBodyAlpha(clientX, clientY) {
+  function samplePetBodyAlpha(clientX, clientY, { radius = 3 } = {}) {
     if (!animPlayer.isCurrentVideoActive?.()) return null;
     const st = physics.getState();
     const szNow = st.size || BASE_PET_SIZE;
-    const hx = (clientX - margins.l) / szNow;
-    const hy = (clientY - margins.t) / szNow;
+    let originX = margins.l;
+    let originY = margins.t;
+    let boxW = szNow;
+    let boxH = szNow;
+    const hbRect = typeof hitbox.getBoundingClientRect === 'function' ? hitbox.getBoundingClientRect() : null;
+    if (hbRect && hbRect.width > 16 && hbRect.height > 16) {
+      originX = hbRect.left;
+      originY = hbRect.top;
+      boxW = hbRect.width;
+      boxH = hbRect.height;
+    }
+    const hx = (clientX - originX) / boxW;
+    const hy = (clientY - originY) / boxH;
     // videoCanvas pixels are already mirrored natively via setCanvasFlipX, so sample with flipX: 1
-    return animPlayer.sampleAlphaAtHitbox?.(hx, hy, { flipX: 1, radius: 1 }) ?? null;
+    // Forgiving radius=3 (~13px halo) eliminates hair/neck silhouette holes & motion-sway false negatives
+    return animPlayer.sampleAlphaAtHitbox?.(hx, hy, { flipX: 1, radius }) ?? null;
   }
 
   function brakeVideoWalkIfActive({ withDust = true } = {}) {
@@ -1642,7 +1655,20 @@ function createPetActor(petCfg, initialPosition) {
     },
     getBubbleText: () => bubbleTextStr,
     isDragging: () => Boolean(pointerDown),
+    isFreshDrag: (windowMs = 400) => Boolean(pointerDown && (performance.now() - (pointerDown.downAt || 0) < windowMs)),
     isMiddleDragging: () => Boolean(pointerDown && pointerDown.button === 1),
+    shouldAbortDragOnZeroButtons(now = performance.now()) {
+      if (!pointerDown) return false;
+      // Never let a buffered forwarded mousemove (e.buttons === 0) abort a freshly started drag
+      if (now - (pointerDown.downAt || 0) < DRAG_BUTTONS_GRACE_MS) return false;
+      if (pointerDown.zeroButtonsAt && now - pointerDown.zeroButtonsAt >= 24) {
+        pointerDown.zeroButtonsStreak = (pointerDown.zeroButtonsStreak || 0) + 1;
+      } else if (!pointerDown.zeroButtonsAt) {
+        pointerDown.zeroButtonsStreak = 1;
+      }
+      pointerDown.zeroButtonsAt = now;
+      return pointerDown.zeroButtonsStreak >= 2;
+    },
     cancelSlingshotIfActive() {
       if (!pointerDown?.slingshotMode || !pointerDown.moved) return false;
       finishPointer({ pointerId: pointerDown.id, forced: true });
@@ -2313,13 +2339,6 @@ function createPetActor(petCfg, initialPosition) {
       starRing.close();
       return;
     }
-    const preState = physics.getState();
-    if (preState.mode !== 'throw' && !isEdgePeeking(preState)) {
-      const alpha = samplePetBodyAlpha(e.clientX, e.clientY);
-      if (Number.isFinite(alpha) && alpha < 24) {
-        return;
-      }
-    }
     openStarRingAt(e.clientX, e.clientY);
   });
 
@@ -2337,13 +2356,8 @@ function createPetActor(petCfg, initialPosition) {
     }
     const preState = physics.getState();
     const now = performance.now();
-    // Pixel-alpha click guard: ignore transparent padding clicks on awake standing WebM clips
-    if (e.button === 0 && preState.mode !== 'throw' && !isEdgePeeking(preState)) {
-      const alpha = samplePetBodyAlpha(e.clientX, e.clientY);
-      if (Number.isFinite(alpha) && alpha < 24) {
-        return;
-      }
-    }
+    // Never reject pointerdown inside hitbox via alpha sampling: once Windows routed WM_LBUTTONDOWN
+    // to our non-click-through window, returning early cannot pass the click through and only creates dead drags!
     e.preventDefault();
     lastUserActivityAt = now;
     hideTip();
@@ -2371,22 +2385,14 @@ function createPetActor(petCfg, initialPosition) {
       }
     }
 
-    // Conflict-free slingshot activation:
-    //   1) Direct: Middle-button drag OR Shift+LMB drag
-    //   2) Double-press hold: 2nd press within SLINGSHOT_DOUBLE_WINDOW_MS upgrades ONLY after >=120ms hold & >=14px pull
+    // Conflict-free slingshot activation: explicit Middle-button drag OR Shift+LMB drag only.
+    // (Never hijack rapid normal LMB double-tap-and-drag into slingshot snap-back!)
     const canSlingshot =
       !sm.getFlags().sleeping &&
       !isEdgePeeking(preState) &&
       config?.physics?.slingshotEnabled !== false;
     const directSlingshot = canSlingshot && (e.button === 1 || (e.button === 0 && e.shiftKey));
-    const doubleCandidate =
-      !directSlingshot &&
-      e.button === 0 &&
-      canSlingshot &&
-      (now - lastClickAt < SLINGSHOT_DOUBLE_WINDOW_MS);
-    if (directSlingshot || doubleCandidate) {
-      lastClickAt = 0;
-    } else if (e.button === 0) {
+    if (e.button === 0) {
       lastClickAt = now;
     }
 
@@ -2402,17 +2408,21 @@ function createPetActor(petCfg, initialPosition) {
       downClientY: e.clientY,
       downAt: now,
       lastMoveAt: now,
+      lastFallbackHullX: downHull.x,
+      lastFallbackHullY: downHull.y,
+      zeroButtonsStreak: 0,
+      zeroButtonsAt: 0,
       captureLost: false,
       anchorX: preState.x + preState.size / 2,
       anchorY: preState.y + preState.size / 2,
       moved: false,
       catchFired,
-      slingshotMode: directSlingshot,
-      slingshotCandidate: doubleCandidate
+      slingshotMode: directSlingshot
     };
-    if (!lastSentInteractive && typeof api.setInteractive === 'function') {
+    if (typeof api.setInteractive === 'function') {
       lastSentInteractive = true;
-      api.setInteractive({ petId, interactive: true });
+      lastInteractiveTrueSentAt = now;
+      api.setInteractive({ petId, interactive: true, dragging: true });
     }
     reportHitRegionsNow();
   });
@@ -2431,21 +2441,39 @@ function createPetActor(petCfg, initialPosition) {
     };
   }
 
+  function armLostCaptureWatchdog(lostId, delayMs = LOST_CAPTURE_IDLE_ABORT_MS) {
+    clearLostCaptureTimer();
+    lostCaptureTimer = setTimeout(() => {
+      lostCaptureTimer = null;
+      if (pointerDown && pointerDown.id === lostId) {
+        finishPointer({ pointerId: lostId, forced: true });
+      }
+    }, delayMs);
+  }
+
   function applyDragPoint(hullX, hullY, now, { fromMainFallback = false } = {}) {
     if (!pointerDown) return;
     if (!fromMainFallback) {
       pointerDown.lastMoveAt = now;
+      pointerDown.zeroButtonsStreak = 0;
+      pointerDown.zeroButtonsAt = 0;
       clearLostCaptureTimer();
+    } else if (pointerDown.captureLost) {
+      // Keep active fallback drag alive while cursor keeps moving after Win32 WM_CAPTURECHANGED,
+      // and settle cleanly once cursor stays stationary for LOST_CAPTURE_IDLE_ABORT_MS.
+      const movedFallback = Math.hypot(
+        hullX - (pointerDown.lastFallbackHullX ?? hullX),
+        hullY - (pointerDown.lastFallbackHullY ?? hullY)
+      );
+      pointerDown.lastFallbackHullX = hullX;
+      pointerDown.lastFallbackHullY = hullY;
+      if (movedFallback >= 1.2) {
+        armLostCaptureWatchdog(pointerDown.id, LOST_CAPTURE_IDLE_ABORT_MS);
+      }
     }
     const dist = Math.hypot(hullX - pointerDown.startHullX, hullY - pointerDown.startHullY);
     if (!pointerDown.moved) {
-      if (pointerDown.slingshotCandidate) {
-        if (dist < SLINGSHOT_MIN_PULL_PX) return;
-        if (now - pointerDown.downAt >= SLINGSHOT_HOLD_MS) {
-          pointerDown.slingshotMode = true;
-        }
-        pointerDown.slingshotCandidate = false;
-      } else if (dist < DRAG_THRESHOLD_PX) {
+      if (dist < DRAG_THRESHOLD_PX) {
         return;
       }
       pointerDown.moved = true;
@@ -2501,14 +2529,19 @@ function createPetActor(petCfg, initialPosition) {
   function handleDragMoveEvent(e) {
     if (!pointerDown) return;
     if (e.pointerId !== undefined && e.pointerId !== pointerDown.id) return;
+    const now = performance.now();
     const expectedMask = pointerDown.button === 1 ? 4 : 1;
     if (typeof e.buttons === 'number' && (e.buttons & expectedMask) === 0) {
-      finishPointer(e);
+      if (inst.shouldAbortDragOnZeroButtons(now)) {
+        finishPointer(e);
+      }
       return;
     }
+    pointerDown.zeroButtonsStreak = 0;
+    pointerDown.zeroButtonsAt = 0;
     if (!Number.isFinite(e.screenX) || !Number.isFinite(e.screenY)) return;
     const curHull = toHullCss(e.screenX, e.screenY);
-    applyDragPoint(curHull.x, curHull.y, performance.now());
+    applyDragPoint(curHull.x, curHull.y, now);
   }
 
   hitbox.addEventListener('pointermove', (e) => {
@@ -2814,21 +2847,19 @@ function createPetActor(petCfg, initialPosition) {
   hitbox.addEventListener('lostpointercapture', (e) => {
     if (!pointerDown || (e && e.pointerId !== undefined && e.pointerId !== pointerDown.id)) return;
     pointerDown.captureLost = true;
+    const expectedMask = pointerDown.button === 1 ? 4 : 1;
     // On Windows WS_EX_NOACTIVATE (focusable: false) windows, Win32/Chromium can drop SetCapture
-    // spontaneously (e.g. after lock/unlock, native Menu.popup, or long uptime) while LMB is still held.
-    // Never abort drag if LMB is still pressed; otherwise defer briefly (140ms) so incoming
-    // window-level pointermove/mousemove cancels the drop while genuine missed pointerup still cleans up.
-    if (e && typeof e.buttons === 'number' && (e.buttons & 1) !== 0) {
+    // spontaneously (e.g. after lock/unlock, native Menu.popup, or long uptime) while button is still held.
+    if (e && typeof e.buttons === 'number' && (e.buttons & expectedMask) !== 0) {
+      try {
+        hitbox.setPointerCapture(pointerDown.id);
+        pointerDown.captureLost = false;
+      } catch {
+        // Fallback path will continue tracking via window pointermove & main cursor
+      }
       return;
     }
-    const lostId = pointerDown.id;
-    clearLostCaptureTimer();
-    lostCaptureTimer = setTimeout(() => {
-      lostCaptureTimer = null;
-      if (pointerDown && pointerDown.id === lostId) {
-        finishPointer({ pointerId: lostId, forced: true });
-      }
-    }, 140);
+    armLostCaptureWatchdog(pointerDown.id, LOST_CAPTURE_IDLE_ABORT_MS);
   });
 
   return inst;
@@ -2876,10 +2907,10 @@ function reportHitRegionsNow() {
     const posture = edgePeekSide
       ? 'edge_peek'
       : actor.sm.getFlags().sleeping
-        ? 'sleep'
+        ? 'sleeping'
         : st.mode === 'drag'
           ? 'dangle'
-          : 'stand';
+          : 'standing';
     const petRect = computePetHitRect({
       margins,
       size: sz,
@@ -2936,35 +2967,51 @@ function reportHitRegionsNow() {
 // Electron forwards mousemove even while click-through is enabled, letting us flip interactivity in <1ms
 // instead of waiting up to 60ms for the main-process fallback poll.
 window.addEventListener('mousemove', (e) => {
-  lastLocalCursor = { x: e.clientX, y: e.clientY, at: performance.now() };
+  const now = performance.now();
+  lastLocalCursor = { x: e.clientX, y: e.clientY, at: now };
   if (!actor || typeof api.setInteractive !== 'function') return;
   if (actor.isDragging()) {
     if (actor.isMiddleDragging?.()) {
       if (typeof e.buttons === 'number' && (e.buttons & 4) === 0) {
-        actor.handleWindowPointerEnd(e);
+        if (actor.shouldAbortDragOnZeroButtons?.(now)) {
+          actor.handleWindowPointerEnd(e);
+        }
         return;
       }
     } else if (typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
-      actor.handleWindowPointerEnd(e);
+      if (actor.shouldAbortDragOnZeroButtons?.(now)) actor.handleWindowPointerEnd(e);
       return;
     }
-    if (!lastSentInteractive) {
+    if (!lastSentInteractive || now - lastInteractiveTrueSentAt > INTERACTIVE_RESYNC_MS) {
       lastSentInteractive = true;
-      api.setInteractive({ petId, interactive: true });
+      lastInteractiveTrueSentAt = now;
+      api.setInteractive({ petId, interactive: true, dragging: true });
     }
     actor.handleWindowDragFallbackMove(e);
     return;
   }
-  const hit = hitsInteractiveRegion(
+  const inHitRect = hitsInteractiveRegion(
+    { x: e.clientX, y: e.clientY },
+    { x: 0, y: 0 },
+    currentHitRects,
+    1
+  );
+  const hit = inHitRect && hitsInteractiveRegion(
     { x: e.clientX, y: e.clientY },
     { x: 0, y: 0 },
     currentHitRects,
     1,
     { sampleAlpha: (cx, cy) => actor.samplePetBodyAlpha?.(cx, cy) }
   );
-  if (hit !== lastSentInteractive) {
-    lastSentInteractive = hit;
-    api.setInteractive({ petId, interactive: hit });
+  if (hit) {
+    if (!lastSentInteractive || now - lastInteractiveTrueSentAt > INTERACTIVE_RESYNC_MS) {
+      lastSentInteractive = true;
+      lastInteractiveTrueSentAt = now;
+      api.setInteractive({ petId, interactive: true, inHitRect: true });
+    }
+  } else if (lastSentInteractive || inHitRect) {
+    lastSentInteractive = false;
+    api.setInteractive({ petId, interactive: false, inHitRect });
   }
 });
 
@@ -3010,9 +3057,12 @@ window.addEventListener('dragend', () => {
   actor?.hitbox?.classList.remove('drop-active');
 });
 
-// Deadlock failsafe: release drag, close floating overlays & drop focusable state on blur
+// Deadlock failsafe: close floating overlays & drop focusable state on blur,
+// without killing a freshly started drag triggered while dismissing Quick-Chat.
 window.addEventListener('blur', () => {
-  actor?.forceEndDrag();
+  if (actor?.isDragging() && !actor?.isFreshDrag?.(400)) {
+    actor.forceEndDrag();
+  }
   actor?.hitbox?.classList.remove('drop-active');
   starRing.close({ immediate: true });
   if (!quickChat.isPickingFile()) {
@@ -3476,6 +3526,7 @@ async function boot() {
   api.onPointerLeft(() => {
     hovered = false;
     lastSentInteractive = false;
+    lastInteractiveTrueSentAt = 0;
     if (typeof api.onEdgeProximity !== 'function' || !actor?.isEdgePeekHover?.()) {
       actor?.clearEdgePeekNear?.();
     }

@@ -78,6 +78,22 @@ html, body {
   border-radius: 28px;
 }
 
+/* Invisible 1/255-alpha hit-catch backing strictly inside Kotone's silhouette pill:
+   Prevents Windows software-compositor UpdateLayeredWindow() per-pixel alpha=0 kernel hit-testing
+   from punching click-through holes through hair gaps, upper head, or swaying animation frames
+   when the window is intentionally interactive (WS_EX_TRANSPARENT=false). */
+.pet-hit-catch {
+  position: absolute;
+  left: 17%;
+  right: 17%;
+  top: 12%;
+  bottom: 0;
+  border-radius: 36% 36% 24% 24% / 24% 24% 18% 18%;
+  background: rgba(0, 0, 0, 0.005);
+  pointer-events: none;
+  z-index: 0;
+}
+
 .pet-shadow {
   position: absolute;
   left: 50%;

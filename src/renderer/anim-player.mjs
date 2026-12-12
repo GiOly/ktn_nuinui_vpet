@@ -2457,7 +2457,7 @@ export function createAnimPlayer({
           }
           const px = Math.max(0, Math.min(ALPHA_PROBE_W - 1, Math.floor(nx * ALPHA_PROBE_W)));
           const py = Math.max(0, Math.min(ALPHA_PROBE_H - 1, Math.floor(ny * ALPHA_PROBE_H)));
-          const r = Math.max(0, Math.min(2, Math.round(radius)));
+          const r = Math.max(0, Math.min(4, Math.round(radius)));
           const x0 = Math.max(0, px - r);
           const y0 = Math.max(0, py - r);
           const sw = Math.min(ALPHA_PROBE_W - x0, px + r - x0 + 1);

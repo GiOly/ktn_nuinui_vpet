@@ -14,7 +14,7 @@
 [![Animations](https://img.shields.io/badge/VP9--Alpha-40%20Seamless%20WebMs-F8C112?style=flat-square&labelColor=2B3548)](#seamless-engine)
 [![Tests](https://img.shields.io/badge/Tests-84%2F84%20Passing-34C77B?style=flat-square&labelColor=2B3548)](#architecture)
 
-[**⬇ 直接下载 v0.3.0 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
+[**⬇ 直接下载 v0.3.1 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
 
 </div>
 
@@ -140,7 +140,7 @@ flowchart LR
 | :--- | :--- |
 | **左键单击 / 连点** | 分区摸头与害羞互动；1.4 秒内同档连点触发弹性 Combo 吸收不卡起手，3 连羞爆、4 连鼓腮吐槽 |
 | **左键按住拖拽** | 像素级 Alpha 精准抓身拎起，阻尼弹簧跟随 + 速度倾角；松手按实时高度平滑放下落地回弹 |
-| **快速甩手 / 双击按住拉弓** | 惯性抛掷（多屏自由穿梭 + 墙面/地面弹性反弹，高能撞击落地触发眩晕）与**弹弓蓄力发射** |
+| **快速甩手 / Shift+左键或中键拉弓** | 惯性抛掷（多屏自由穿梭 + 墙面/地面弹性反弹，高能撞击落地触发眩晕）与**弹弓蓄力发射** |
 | **拖至屏幕左右边缘** | 自动进入左右独立贴边探头（发夹不镜像），鼠标靠近探头挥手，移开自动回缩 |
 | **右键点击ことね** | 原地展开 **初星 6 键智能星环**（`Shift + 右键` 或点右下 `[⋯]` 打开完整原生菜单） |
 | **悬停ことね时单键** | `T` / `L` 原地弹出快捷聊 · `S` / `Z` 切换入睡/唤醒 · `W` 随机小跑散步 |
@@ -153,7 +153,7 @@ flowchart LR
 
 ### 方式一：直接下载免安装绿色版（推荐）
 
-1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.0-win-x64-portable.zip`（约 183 MB）。
+1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.1-win-x64-portable.zip`（约 183 MB）。
 2. 解压至任意文件夹，双击 **`ktn-pet.exe`** 即可启动（零依赖，无需 Node.js）。
 3. 如需开启 AI 自由聊天，右键ことね → 设置（`PRODUCER DESK`）→ **对话与人设**，填入 DeepSeek / OpenAI 等兼容 API Key 即可。
    - *便携数据模式*：在 `ktn-pet.exe` 同级新建空文件夹 `data/`，配置与聊天记录会自动写入 `data/`，实现 U 盘随身携带。
@@ -174,7 +174,7 @@ npm install
 # 3. 启动桌面宠物
 npm start
 
-# 4. 运行全套 84 项自动化测试
+# 4. 运行全套 86 项自动化测试
 npm test
 
 # 5. 构建免安装便携版目录与 ZIP（输出至 dist/）
@@ -196,7 +196,7 @@ npm run build:portable
 <a id="architecture"></a>
 ## 📂 自动化测试与架构目录
 
-项目采用严格分层的纯 ESM 架构（`core` 零 Electron 依赖、可纯 Node 测试），内置 **14 个测试套件共 84 项自动化回归测试**（覆盖全量 WebM `ffprobe` 关键帧/BT.709 校验、单 Canvas 合成器、状态机、多屏物理、双轨语音、AI SSE 流式解析、安全红线与 IPC 契约）：
+项目采用严格分层的纯 ESM 架构（`core` 零 Electron 依赖、可纯 Node 测试），内置 **14 个测试套件共 86 项自动化回归测试**（覆盖全量 WebM `ffprobe` 关键帧/BT.709 校验、单 Canvas 合成器、状态机、多屏物理、双轨语音、AI SSE 流式解析、安全红线与 IPC 契约）：
 
 ```text
 ktn_nuinui_vpet/

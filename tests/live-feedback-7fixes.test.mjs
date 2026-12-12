@@ -1425,3 +1425,43 @@ test('#22 Drag resilience: spurious lostpointercapture, window-level move fallba
   assert.match(wmSrc, /menu\.once\('menu-will-close'/, 'native context menu teardown must resync window interactivity');
   assert.match(wmSrc, /petWin\.webContents\.send\('pet:cursor',[\s\S]{0,240}dragging:\s*true/, 'pollCursorAndHitTest must emit 60Hz drag cursor fallback');
 });
+
+test('#23 Windows layered-window drag & passthrough resilience: hit-catch backing, anti-ping-pong hysteresis, zero dead pointerdown & slingshot safety', () => {
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const cssSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  const animSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'anim-player.mjs'), 'utf8');
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+
+  // 1. Invisible 1/255-alpha hit-catch backing inside Kotone silhouette prevents Win32 UpdateLayeredWindow alpha=0 pass-through holes
+  assert.match(appSrc, /class="pet-hit-catch"/, 'app.mjs must mount .pet-hit-catch inside .pet-hitbox');
+  assert.match(
+    cssSrc,
+    /\.pet-hit-catch\s*\{[\s\S]*?background:\s*rgba\(0,\s*0,\s*0,\s*0\.00[3-9]\)/,
+    'styles.css must give .pet-hit-catch an invisible non-zero alpha backing (>=1/255) for Win32 UpdateLayeredWindow hit-testing'
+  );
+
+  // 2. pointerdown must never swallow clicks with alpha rejection or hijack double-tap drags into slingshot snap-back
+  const pdStart = appSrc.indexOf("hitbox.addEventListener('pointerdown'");
+  const pdEnd = appSrc.indexOf('function clampSlingshotHullTarget', pdStart);
+  assert.ok(pdStart > 0 && pdEnd > pdStart, 'pointerdown handler block must be locatable');
+  const pdBlock = appSrc.slice(pdStart, pdEnd);
+  assert.doesNotMatch(pdBlock, /samplePetBodyAlpha/, 'pointerdown must not reject clicks via samplePetBodyAlpha once OS routed WM_LBUTTONDOWN');
+  assert.doesNotMatch(pdBlock, /slingshotCandidate|doubleCandidate/, 'normal LMB double-tap drag must not be hijacked into slingshot mode');
+  assert.match(pdBlock, /api\.setInteractive\(\{\s*petId,\s*interactive:\s*true,\s*dragging:\s*true\s*\}\)/, 'pointerdown must unconditionally lock main interactivity & dragging');
+
+  // 3. Forgiving silhouette halo sampling, buffered e.buttons===0 grace, active fallback drag keep-alive & blur protection
+  assert.match(appSrc, /function samplePetBodyAlpha\(clientX,\s*clientY,\s*\{\s*radius\s*=\s*3\s*\}/, 'samplePetBodyAlpha must default to radius=3 forgiving halo');
+  assert.match(animSrc, /Math\.min\(4,\s*Math\.round\(radius\)\)/, 'anim-player sampleAlphaAt must allow radius up to 4');
+  assert.match(appSrc, /DRAG_BUTTONS_GRACE_MS/, 'app.mjs must guard freshly started drags against buffered e.buttons===0 mousemove');
+  assert.match(appSrc, /shouldAbortDragOnZeroButtons/, 'app.mjs must require sustained e.buttons===0 before aborting drag via mousemove');
+  assert.match(appSrc, /armLostCaptureWatchdog\(pointerDown\.id/, 'main-cursor fallback motion must keep lost-capture drag alive');
+  assert.match(appSrc, /!actor\?\.isFreshDrag\?\.\(400\)/, 'window blur must not abort a freshly started drag while dismissing Quick-Chat');
+
+  // 4. Window manager: 60Hz near-window adaptive poll, live bounds refresh, anti-ping-pong alphaReject hysteresis, and mid-drag topmost guard
+  assert.match(wmSrc, /NEAR_WINDOW_PAD_PX/, 'window-manager must step up to 60Hz polling when cursor approaches pet window');
+  assert.match(wmSrc, /LIVE_BOUNDS_REFRESH_MS/, 'window-manager must refresh live getContentBounds periodically even when idle');
+  assert.match(wmSrc, /petMeta\.pendingAlphaReject/, 'window-manager must defer in-rect alpha rejection with hysteresis to prevent sweep ping-pong');
+  assert.match(wmSrc, /ALPHA_REJECT_MOVE_PX/, 'window-manager must clear alphaReject immediately when cursor moves across pixels');
+  assert.match(wmSrc, /if \(win === petWin && petMeta\?\.dragging\) return;/, 'applyAlwaysOnTop must not mutate Win32 Z-order mid-drag');
+  assert.match(wmSrc, /win\.setIgnoreMouseEvents\(false\)/, 'setWindowIgnore(false) must call setIgnoreMouseEvents(false) cleanly');
+});

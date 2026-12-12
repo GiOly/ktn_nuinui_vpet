@@ -82,9 +82,12 @@ function hardenWebContents(wc, allowedHtmlPath = null) {
   });
 }
 
-const IDLE_POLL_MS = 60;
+const IDLE_POLL_MS = 45;
 const ACTIVE_POLL_MS = 16;
 const OFF_BODY_RELEASE_MS = 120;
+const LIVE_BOUNDS_REFRESH_MS = 500;
+const ALPHA_REJECT_MOVE_PX = 6;
+const NEAR_WINDOW_PAD_PX = 36;
 const BOTTOM_TASKBAR_STRIP_CSS_PX = 4;
 const SCALE_VERIFY_BOOT_DELAY_MS = 1500;
 const SCALE_VERIFY_EVENT_DELAY_MS = 1000;
@@ -185,6 +188,7 @@ export function createWindowManager({
 
   function applyAlwaysOnTop(win, enabled) {
     if (!win || win.isDestroyed()) return;
+    if (win === petWin && petMeta?.dragging) return;
     try {
       if (enabled && !autoQuietSuppressed) {
         win.setAlwaysOnTop(true, topmostLevel());
@@ -200,6 +204,7 @@ export function createWindowManager({
 
   function enforceTopmostAll() {
     if (!shouldAllowTopmost()) return;
+    if (petMeta?.dragging) return;
     if (hasLivePetWin() && petWin.isVisible()) {
       try { petWin.setAlwaysOnTop(true, topmostLevel()); } catch { /* ignore */ }
     }
@@ -258,7 +263,11 @@ export function createWindowManager({
     if (!force && petMeta && petMeta.ignoring === ignore) return;
     if (petMeta) petMeta.ignoring = ignore;
     try {
-      win.setIgnoreMouseEvents(ignore, { forward: true });
+      if (ignore) {
+        win.setIgnoreMouseEvents(true, { forward: true });
+      } else {
+        win.setIgnoreMouseEvents(false);
+      }
     } catch {
       // Ignore transient errors during teardown
     }
@@ -308,18 +317,66 @@ export function createWindowManager({
   function setInteractiveFromRenderer(payload) {
     if (!payload || !hasLivePetWin() || !petMeta) return;
     const interactive = Boolean(payload.interactive);
+    const draggingHint = Boolean(payload.dragging);
+    const inHitRect = Boolean(payload.inHitRect);
     const cfg = configStore.get();
+    const now = Date.now();
     if (cfg.clickThrough && !petMeta.busyUi) {
+      petMeta.alphaReject = null;
       setWindowIgnore(petWin, true);
       return;
     }
+    if (draggingHint) {
+      petMeta.dragging = true;
+      petMeta.alphaReject = null;
+      petMeta.pendingAlphaReject = null;
+      petMeta.inBody = true;
+      petMeta.lastInteractiveAt = now;
+      petMeta.lastHitCheckKey = '';
+      setWindowIgnore(petWin, false, { force: true });
+      if (pollIntervalMs !== ACTIVE_POLL_MS) restartCursorPoll(ACTIVE_POLL_MS);
+      return;
+    }
     if (petMeta.dragging) {
+      petMeta.alphaReject = null;
+      petMeta.pendingAlphaReject = null;
       setWindowIgnore(petWin, false);
       return;
     }
-    setWindowIgnore(petWin, !interactive);
-    petMeta.inBody = interactive;
-    petMeta.lastInteractiveAt = interactive ? Date.now() : 0;
+    if (interactive) {
+      petMeta.alphaReject = null;
+      petMeta.pendingAlphaReject = null;
+      setWindowIgnore(petWin, false);
+      petMeta.inBody = true;
+      petMeta.lastInteractiveAt = now;
+      petMeta.lastHitCheckKey = '';
+      return;
+    }
+    // Avoid tearing click-through back ON while cursor is actively sweeping inside petRect;
+    // record a deferred alpha-reject that engages cleanly if the cursor actually pauses on transparent margin.
+    if (inHitRect && petMeta.lastInteractiveAt && now - petMeta.lastInteractiveAt < OFF_BODY_RELEASE_MS) {
+      try {
+        const curPt = screen.getCursorScreenPoint();
+        petMeta.pendingAlphaReject = { x: curPt.x, y: curPt.y, at: now };
+      } catch {
+        petMeta.pendingAlphaReject = null;
+      }
+      return;
+    }
+    petMeta.pendingAlphaReject = null;
+    if (inHitRect) {
+      try {
+        const curPt = screen.getCursorScreenPoint();
+        petMeta.alphaReject = { x: curPt.x, y: curPt.y, at: now };
+      } catch {
+        petMeta.alphaReject = null;
+      }
+    } else {
+      petMeta.alphaReject = null;
+    }
+    setWindowIgnore(petWin, true);
+    petMeta.inBody = false;
+    petMeta.lastInteractiveAt = 0;
     petMeta.lastHitCheckKey = '';
   }
 
@@ -345,7 +402,13 @@ export function createWindowManager({
       petMeta.edgeProximityNear = false;
       petMeta.edgeProximityArmed = false;
     }
-    if (dragging) setWindowIgnore(petWin, false);
+    if (dragging) {
+      petMeta.alphaReject = null;
+      petMeta.inBody = true;
+      petMeta.lastInteractiveAt = Date.now();
+      setWindowIgnore(petWin, false, { force: true });
+      if (pollIntervalMs !== ACTIVE_POLL_MS) restartCursorPoll(ACTIVE_POLL_MS);
+    }
   }
 
   function updateHitRegions(_petId, { rects = [], dragging = false, busyUi = false, edgePeekSide = null } = {}) {
@@ -439,9 +502,19 @@ export function createWindowManager({
 
     const isDragging = Boolean(petMeta.dragging);
     let bounds = petMeta.bounds;
+    const nearWindow = Boolean(
+      bounds &&
+      cursor.x >= bounds.x - NEAR_WINDOW_PAD_PX &&
+      cursor.x < bounds.x + bounds.width + NEAR_WINDOW_PAD_PX &&
+      cursor.y >= bounds.y - NEAR_WINDOW_PAD_PX &&
+      cursor.y < bounds.y + bounds.height + NEAR_WINDOW_PAD_PX
+    );
+    const boundsStale = !petMeta.lastLiveBoundsAt || (now - petMeta.lastLiveBoundsAt >= LIVE_BOUNDS_REFRESH_MS);
     const canSkipLiveBounds =
       Boolean(bounds) &&
       !isDragging &&
+      !nearWindow &&
+      !boundsStale &&
       !petMeta.inBody &&
       petMeta.ignoring === true;
 
@@ -456,6 +529,7 @@ export function createWindowManager({
           if (liveBounds && liveBounds.width >= 32 && liveBounds.height >= 32) {
             bounds = liveBounds;
             petMeta.bounds = liveBounds;
+            petMeta.lastLiveBoundsAt = now;
           }
         } catch {
           // Fallback to cached petMeta.bounds
@@ -464,6 +538,7 @@ export function createWindowManager({
 
       if (bounds) {
         if (cfg.clickThrough && !petMeta.busyUi) {
+          petMeta.alphaReject = null;
           setWindowIgnore(petWin, true);
           if (petMeta.inBody) {
             petMeta.inBody = false;
@@ -475,6 +550,7 @@ export function createWindowManager({
           }
           petMeta.lastHitCheckKey = `${cursor.x},${cursor.y}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${petMeta.hitRectsVersion || 0}|1|0|${petMeta.edgePeekSide || ''}|${inBottomStrip ? 1 : 0}|${scale}`;
         } else if (isDragging) {
+          petMeta.alphaReject = null;
           setWindowIgnore(petWin, false);
           petMeta.lastHitCheckKey = '';
           if (petMeta.edgeProximityNear) {
@@ -504,6 +580,7 @@ export function createWindowManager({
 
           // Preserve a 4px click-through strip along the bottom screen edge so Windows auto-hide taskbar can always pop up
           if (inBottomStrip && !petMeta.busyUi) {
+            petMeta.alphaReject = null;
             setWindowIgnore(petWin, true);
             if (petMeta.inBody) {
               petMeta.inBody = false;
@@ -514,11 +591,35 @@ export function createWindowManager({
             const origin = { x: bounds.x, y: bounds.y };
             const hit = hitsInteractiveRegion(cursor, origin, petMeta.hitRects, scale);
             if (hit) {
-              setWindowIgnore(petWin, false);
-              petMeta.inBody = true;
-              petMeta.lastInteractiveAt = now;
+              const par = petMeta.pendingAlphaReject;
+              if (par) {
+                if (Math.hypot(cursor.x - par.x, cursor.y - par.y) >= ALPHA_REJECT_MOVE_PX) {
+                  petMeta.pendingAlphaReject = null;
+                } else if (now - par.at >= OFF_BODY_RELEASE_MS) {
+                  petMeta.alphaReject = { x: cursor.x, y: cursor.y, at: now };
+                  petMeta.pendingAlphaReject = null;
+                  setWindowIgnore(petWin, true);
+                  petMeta.inBody = false;
+                  petMeta.lastInteractiveAt = 0;
+                }
+              }
+              const ar = petMeta.alphaReject;
+              const stillOnRejectedPixel = Boolean(
+                ar &&
+                Math.hypot(cursor.x - ar.x, cursor.y - ar.y) < ALPHA_REJECT_MOVE_PX
+              );
+              if (stillOnRejectedPixel) {
+                setWindowIgnore(petWin, true);
+              } else if (!petMeta.pendingAlphaReject) {
+                petMeta.alphaReject = null;
+                setWindowIgnore(petWin, false);
+                petMeta.inBody = true;
+                petMeta.lastInteractiveAt = now;
+              }
               petMeta.lastHitCheckKey = '';
             } else {
+              petMeta.alphaReject = null;
+              petMeta.pendingAlphaReject = null;
               const insideWin =
                 cursor.x >= bounds.x &&
                 cursor.x < bounds.x + bounds.width &&
@@ -583,8 +684,9 @@ export function createWindowManager({
       }
     }
 
-    if (isDragging && pollIntervalMs !== ACTIVE_POLL_MS) restartCursorPoll(ACTIVE_POLL_MS);
-    else if (!isDragging && pollIntervalMs !== IDLE_POLL_MS) restartCursorPoll(IDLE_POLL_MS);
+    const wantFastPoll = isDragging || (nearWindow && !cfg.clickThrough);
+    if (wantFastPoll && pollIntervalMs !== ACTIVE_POLL_MS) restartCursorPoll(ACTIVE_POLL_MS);
+    else if (!wantFastPoll && pollIntervalMs !== IDLE_POLL_MS) restartCursorPoll(IDLE_POLL_MS);
   }
 
   function restartCursorPoll(ms = IDLE_POLL_MS) {
@@ -719,6 +821,9 @@ export function createWindowManager({
       ignoring: true,
       inBody: false,
       lastInteractiveAt: 0,
+      lastLiveBoundsAt: Date.now(),
+      alphaReject: null,
+      pendingAlphaReject: null,
       lastDragCursorKey: '',
       lastHitCheckKey: '',
       lastReqKey: `${winX},${winY},${winW},${winH}`
@@ -888,13 +993,20 @@ export function createWindowManager({
     if (!hasLivePetWin()) return;
     if (petMeta) {
       petMeta.dragging = false;
+      petMeta.alphaReject = null;
+      petMeta.pendingAlphaReject = null;
+      petMeta.lastLiveBoundsAt = 0;
       petMeta.lastReqKey = '';
       petMeta.lastDragCursorKey = '';
       petMeta.lastHitCheckKey = '';
     }
     keepOffTaskbar(petWin);
     applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
-    setWindowIgnore(petWin, cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? true), { force: true });
+    const shouldIgnore = cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? true);
+    setWindowIgnore(petWin, shouldIgnore, { force: true });
+    if (shouldIgnore) {
+      try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
+    }
   }
 
   const onPowerResume = () => {
@@ -1153,9 +1265,18 @@ export function createWindowManager({
       const t = setTimeout(() => {
         if (!hasLivePetWin()) return;
         const cfg = configStore.get();
+        if (petMeta) {
+          petMeta.alphaReject = null;
+          petMeta.pendingAlphaReject = null;
+          petMeta.lastHitCheckKey = '';
+        }
         keepOffTaskbar(petWin);
         applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
-        setWindowIgnore(petWin, cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? false), { force: true });
+        const shouldIgnore = cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? false);
+        setWindowIgnore(petWin, shouldIgnore, { force: true });
+        if (shouldIgnore) {
+          try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
+        }
       }, 30);
       t.unref?.();
     });

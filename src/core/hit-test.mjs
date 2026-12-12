@@ -7,10 +7,15 @@
 export const DEFAULT_ALPHA_THRESHOLD = 24;
 
 export const PET_HITBOX_INSETS = Object.freeze({
-  standing: Object.freeze({ insetX: 0.21, insetY: 0.16, cornerRadius: 0.24 }),
-  sleeping: Object.freeze({ insetX: 0.20, insetY: 0.31, cornerRadius: 0.26 }),
-  dangle: Object.freeze({ insetX: 0.12, insetY: 0.0, cornerRadius: 0.22 }),
-  edge_peek: Object.freeze({ insetX: 0.21, insetY: 0.16, cornerRadius: 0.22 })
+  standing: Object.freeze({ insetX: 0.17, insetY: 0.12, cornerRadius: 0.22 }),
+  sleeping: Object.freeze({ insetX: 0.19, insetY: 0.14, cornerRadius: 0.24 }),
+  dangle: Object.freeze({ insetX: 0.12, insetY: 0.04, cornerRadius: 0.22 }),
+  edge_peek: Object.freeze({ insetX: 0.18, insetY: 0.14, cornerRadius: 0.22 })
+});
+
+const POSTURE_ALIASES = Object.freeze({
+  stand: 'standing',
+  sleep: 'sleeping'
 });
 
 export function scaleHitRect(rect, scale = 1) {
@@ -41,7 +46,8 @@ export function computePetHitRect({
   if (sz <= 0) return null;
   const ml = Number(margins?.l) || 0;
   const mt = Number(margins?.t) || 0;
-  const key = edgePeekSide ? 'edge_peek' : (PET_HITBOX_INSETS[posture] ? posture : 'standing');
+  const normalizedPosture = POSTURE_ALIASES[posture] || posture;
+  const key = edgePeekSide ? 'edge_peek' : (PET_HITBOX_INSETS[normalizedPosture] ? normalizedPosture : 'standing');
   const spec = PET_HITBOX_INSETS[key];
 
   let localLeft = sz * spec.insetX;
