@@ -109,6 +109,7 @@ export function createWindowManager({
   getSkin,
   getRuntimeState,
   getQuietState,
+  getUpdateState,
   menuHandlers,
   dpi,
   onPowerPauseChange,
@@ -484,6 +485,11 @@ export function createWindowManager({
   function broadcastPresenceMode(payload) {
     if (!payload) return;
     broadcastToWindows('quiet:presence-mode', payload);
+  }
+
+  function broadcastUpdateState(updateState) {
+    if (!updateState) return;
+    broadcastToWindows('update:state', updateState, { includeChat: false });
   }
 
   function broadcastChatHistoryUpdated(payload) {
@@ -1258,6 +1264,7 @@ export function createWindowManager({
       config: configStore.get(),
       runtime: getRuntimeState(),
       quietState: getQuietState?.() || null,
+      updateState: getUpdateState?.() || null,
       activeSkin: getSkin?.(MAIN_PET_ID),
       petId: MAIN_PET_ID,
       visible: isVisible(),
@@ -1360,6 +1367,7 @@ export function createWindowManager({
     broadcastAudioStop,
     broadcastQuietState,
     broadcastPresenceMode,
+    broadcastUpdateState,
     broadcastChatHistoryUpdated,
     sendChatStreamChunk,
     setAutoQuietSuppressed,

@@ -9,7 +9,7 @@
  *   - 3-tier Presence Mode (`active` / `focus` / `quiet`), Windows auto-fullscreen sensing & proactive arbitrator
  */
 
-import { app, globalShortcut, ipcMain, powerMonitor, protocol, screen } from 'electron';
+import { app, globalShortcut, ipcMain, powerMonitor, protocol, screen, shell } from 'electron';
 import { createReadStream, existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -51,6 +51,11 @@ import {
   createVoiceService,
   hasJapaneseKana
 } from './services/voice-service.mjs';
+import {
+  createUpdaterService,
+  DEFAULT_RELEASES_URL,
+  isAllowedUpdateUrl
+} from './services/updater-service.mjs';
 import { createAppTray } from './tray.mjs';
 import { createWindowManager } from './window-manager.mjs';
 
@@ -137,10 +142,13 @@ if (dpi.dpiProbe) {
   let notifyService;
   let aiService;
   let quietMode;
+  let updaterService;
 
   let whisperTimer = null;
   let sleepTalkTimer = null;
   let proactiveRetryTimer = null;
+  let autoUpdateTimer = null;
+  let postUpdateToastTimer = null;
   let isPowerPaused = false;
   let isExiting = false;
   let bubbleSeq = 0;
@@ -1247,6 +1255,17 @@ if (dpi.dpiProbe) {
       openSettings(tabName = null) {
         windowManager?.openSettingsWindow(tabName || null);
       },
+      checkUpdate() {
+        const st = updaterService?.getState?.();
+        if (st?.status === 'ready') {
+          updaterService?.applyUpdateAndRestart?.({
+            onBeforeExit: () => cleanupAndExit()
+          });
+          return;
+        }
+        windowManager?.openSettingsWindow('update');
+        updaterService?.checkForUpdates?.({ silent: false }).catch(() => {});
+      },
       triggerWhisper() {
         runWhisper({ manual: true }).catch(() => {});
       },
@@ -1382,6 +1401,18 @@ if (dpi.dpiProbe) {
       getConfig: () => configStore.get(),
       getSkin: () => casualSkinPack
     });
+    updaterService = createUpdaterService({
+      currentVersion: app.getVersion(),
+      electronVersion: process.versions.electron || '35.0.0',
+      installDir: app.isPackaged ? dirname(process.execPath) : projectRoot,
+      userDataDir: userData,
+      exePath: process.execPath,
+      isPackaged: app.isPackaged,
+      onStateChange: (nextState) => {
+        windowManager?.broadcastUpdateState?.(nextState);
+        appTray?.refresh?.();
+      }
+    });
 
     // Fire-and-forget local Irodori-TTS background startup before window render
     maybeAutoStartIrodori(configStore.get().voice);
@@ -1452,6 +1483,7 @@ if (dpi.dpiProbe) {
       getSkin: () => casualSkinPack,
       getRuntimeState: () => runtimeState,
       getQuietState: () => quietMode?.getState?.() || null,
+      getUpdateState: () => updaterService?.getState?.() || null,
       menuHandlers,
       dpi,
       onPowerPauseChange: ({ paused, reason }) => {
@@ -1888,12 +1920,47 @@ if (dpi.dpiProbe) {
       }
     });
 
+    // Built-in SHA-256 Delta Updater IPC
+    ipcMain.handle('update:get-state', () => updaterService?.getState?.() || null);
+    ipcMain.handle('update:check', async () => updaterService?.checkForUpdates?.({ silent: false }) || null);
+    ipcMain.handle('update:download', async () => updaterService?.downloadUpdate?.() || null);
+    ipcMain.handle('update:cancel', () => {
+      updaterService?.cancelDownload?.();
+      return updaterService?.getState?.() || null;
+    });
+    ipcMain.handle('update:apply', () => (
+      updaterService?.applyUpdateAndRestart?.({
+        onBeforeExit: () => cleanupAndExit()
+      }) || { ok: false, error: '更新服务未初始化' }
+    ));
+    ipcMain.handle('update:open-release', async () => {
+      const st = updaterService?.getState?.();
+      const targetUrl = (st?.releaseUrl && isAllowedUpdateUrl(st.releaseUrl))
+        ? st.releaseUrl
+        : DEFAULT_RELEASES_URL;
+      try {
+        await shell.openExternal(targetUrl);
+        return { ok: true, url: targetUrl };
+      } catch (err) {
+        return { ok: false, error: err?.message || String(err) };
+      }
+    });
+    ipcMain.handle('update:skip-version', (_evt, payload) => {
+      const ver = typeof payload === 'string' ? payload : String(payload?.version || '').trim();
+      const cur = configStore.get();
+      configStore.update({
+        updates: { ...(cur.updates || {}), skippedVersion: ver }
+      }, { background: true });
+      return { ok: true, skippedVersion: ver };
+    });
+
     windowManager.create();
 
     appTray = createAppTray(() => ({
       config: configStore.get(),
       runtime: runtimeState,
       quietState: quietMode?.getState?.() || null,
+      updateState: updaterService?.getState?.() || null,
       activeSkin: casualSkinPack,
       petId: MAIN_PET_ID,
       visible: windowManager.isVisible(),
@@ -1905,6 +1972,74 @@ if (dpi.dpiProbe) {
     syncAutoStart(cfg.autoStart);
     quietMode.startEnvMonitor();
     scheduleBackgroundTimers();
+
+    // Post-update welcome toast (shown once after delta update relaunch)
+    const justUpdated = updaterService?.consumeJustUpdated?.();
+    if (justUpdated?.toVersion) {
+      postUpdateToastTimer = setTimeout(() => {
+        postUpdateToastTimer = null;
+        if (isExiting) return;
+        const langNow = configStore?.get?.()?.language === 'ja' ? 'ja' : 'zh';
+        const text = langNow === 'ja'
+          ? `✨ アップデート完了！ことね、v${justUpdated.toVersion} にパワーアップしましたよー♪`
+          : `✨ 更新完成啦！ことね已经顺利升级到 v${justUpdated.toVersion} 了哦～♪`;
+        windowManager?.sendCommand({
+          type: 'say',
+          petId: MAIN_PET_ID,
+          text,
+          durationMs: 6500,
+          slot: 'notice',
+          forceShow: true,
+          hasAnimation: true
+        });
+      }, 2600);
+      postUpdateToastTimer.unref?.();
+    }
+
+    // Silent background check for newer delta release (respects autoCheck, skippedVersion, quiet & sleep)
+    if (cfg?.updates?.autoCheck !== false) {
+      autoUpdateTimer = setTimeout(async () => {
+        autoUpdateTimer = null;
+        if (isExiting || !updaterService) return;
+        const nextSt = await updaterService.checkForUpdates({ silent: true });
+        if (!nextSt || nextSt.status !== 'available' || !nextSt.latestVersion) return;
+        const latestCfg = configStore?.get?.();
+        if (latestCfg?.updates?.skippedVersion === nextSt.latestVersion) return;
+        const q = quietMode?.getState?.();
+        if (q?.active || q?.presenceMode === 'focus' || isPetSleeping()) return;
+        const langNow = latestCfg?.language === 'ja' ? 'ja' : 'zh';
+        const mb = Math.max(0.1, (nextSt.downloadBytes || 0) / (1024 * 1024)).toFixed(1);
+        const text = nextSt.requiresFullPackage
+          ? (langNow === 'ja'
+            ? `✨ 新バージョン v${nextSt.latestVersion} が出ましたよ！（完全版パッケージの更新が必要です）`
+            : `✨ 制作人～ことね有新版本 v${nextSt.latestVersion} 啦！（本次需下载完整便携包）`)
+          : (langNow === 'ja'
+            ? `✨ プロデューサー！新バージョン v${nextSt.latestVersion} が届きましたよ～（差分わずか ${mb} MB）`
+            : `✨ 制作人～ことね发现新版本 v${nextSt.latestVersion} 啦！（增量更新仅 ${mb} MB）`);
+        windowManager?.sendCommand({
+          type: 'say',
+          petId: MAIN_PET_ID,
+          text,
+          durationMs: 12000,
+          slot: 'notice',
+          forceShow: true,
+          hasAnimation: true,
+          actions: [
+            {
+              id: 'update-now',
+              label: langNow === 'ja' ? '✨ 今すぐ更新' : '✨ 立即更新',
+              primary: true
+            },
+            {
+              id: 'update-skip',
+              label: langNow === 'ja' ? '今回はスキップ' : '跳过此版',
+              payload: { version: nextSt.latestVersion }
+            }
+          ]
+        });
+      }, 14_000);
+      autoUpdateTimer.unref?.();
+    }
   }).catch((err) => {
     console.error('[main] fatal startup error:', err);
   });
@@ -1915,6 +2050,9 @@ if (dpi.dpiProbe) {
     clearInterval(whisperTimer);
     clearInterval(sleepTalkTimer);
     clearTimeout(proactiveRetryTimer);
+    clearTimeout(autoUpdateTimer);
+    clearTimeout(postUpdateToastTimer);
+    try { updaterService?.cancelDownload?.(); } catch { /* ignore */ }
     stopBackgroundPrecache();
     if (activeQuoteVoice?.controller) {
       try { activeQuoteVoice.controller.abort(); } catch { /* ignore */ }

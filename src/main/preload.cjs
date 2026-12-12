@@ -59,11 +59,18 @@ const exposedApi = Object.freeze({
   getHotkeyStatus: () => ipcRenderer.invoke('hotkeys:get-status'),
   suspendHotkeys: (suspended) => ipcRenderer.invoke('hotkeys:suspend', Boolean(suspended)),
 
-  // Settings & AI connection test IPC
+  // Settings, AI connection test & Delta Updater IPC
   getSettingsData: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
   resetSettings: () => ipcRenderer.invoke('settings:reset'),
   testAiConnection: (payload) => ipcRenderer.invoke('ai:test', payload),
+  getUpdateState: () => ipcRenderer.invoke('update:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
+  applyUpdate: () => ipcRenderer.invoke('update:apply'),
+  openUpdateReleasePage: () => ipcRenderer.invoke('update:open-release'),
+  skipUpdateVersion: (version) => ipcRenderer.invoke('update:skip-version', { version }),
 
   // Event listeners
   onCommand: makeListener('pet:command'),
@@ -86,7 +93,8 @@ const exposedApi = Object.freeze({
   onAudioStop: makeListener('audio:stop'),
   onQuietState: makeListener('quiet:state'),
   onPresenceMode: makeListener('quiet:presence-mode'),
-  onSettingsTab: makeListener('settings:select-tab')
+  onSettingsTab: makeListener('settings:select-tab'),
+  onUpdateState: makeListener('update:state')
 });
 
 contextBridge.exposeInMainWorld('kotoneAPI', exposedApi);

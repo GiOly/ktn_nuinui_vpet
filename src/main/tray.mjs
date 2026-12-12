@@ -175,6 +175,13 @@ function formatTrayTooltip(deps) {
     parts.push(lang === 'ja' ? 'マウス透過ON（右クリックで解除）' : '鼠标穿透已开启（右键托盘取消）');
   }
 
+  const upd = deps?.updateState;
+  if (upd?.status === 'ready' && upd?.latestVersion) {
+    parts.push(lang === 'ja' ? `v${upd.latestVersion} 更新準備完了` : `v${upd.latestVersion} 更新就绪`);
+  } else if (upd?.status === 'available' && upd?.latestVersion) {
+    parts.push(lang === 'ja' ? `新バージョン v${upd.latestVersion}` : `发现新版本 v${upd.latestVersion}`);
+  }
+
   return parts.join(' · ');
 }
 

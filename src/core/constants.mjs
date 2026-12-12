@@ -189,6 +189,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   eventsRefreshSec: {
     whisper: 300,
     sleepTalk: 900
+  },
+  updates: {
+    autoCheck: true,
+    skippedVersion: ''
   }
 });
 

@@ -22,6 +22,8 @@ const TAB_ALIASES = Object.freeze({
   physics: 'overview',
   hotkeys: 'overview',
   quiet: 'overview',
+  update: 'overview',
+  updates: 'overview',
   overview: 'overview',
   ai: 'ai',
   chat: 'ai',
@@ -786,6 +788,11 @@ function hydrateForm() {
       : DEFAULT_BLACKLIST_STR;
     $('quiet-blacklist').value = bl;
 
+    // Delta updater preference
+    if ($('set-update-autocheck')) {
+      $('set-update-autocheck').checked = config.updates?.autoCheck !== false;
+    }
+
     // Hotkeys
     const hkCfg = config.hotkeys || {};
     for (const key of HOTKEY_KEYS) {
@@ -1020,6 +1027,10 @@ function collectPatch() {
       whisper: Math.max(30, Number($('ev-whisper').value) || 300),
       sleepTalk: Math.max(60, Number($('ev-sleeptalk').value) || 900)
     },
+    updates: {
+      ...(config?.updates || {}),
+      autoCheck: $('set-update-autocheck') ? $('set-update-autocheck').checked : true
+    },
     voice: vCfg
   };
 }
@@ -1230,13 +1241,203 @@ $('test-voice-btn').addEventListener('click', async () => {
   }
 });
 
+// ===== Built-in SHA-256 Delta Updater UI =====
+function formatBytesShort(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderUpdateState(st) {
+  if (!st || typeof st !== 'object') return;
+  const verEl = $('update-current-ver');
+  const modeEl = $('update-install-mode');
+  const pill = $('update-status-pill');
+  const summary = $('update-summary');
+  const progWrap = $('update-progress-wrap');
+  const progFill = $('update-progress-fill');
+  const progText = $('update-progress-text');
+  const notesBox = $('update-notes-box');
+  const checkBtn = $('check-update-btn');
+  const dlBtn = $('download-update-btn');
+  const cancelBtn = $('cancel-update-btn');
+  const applyBtn = $('apply-update-btn');
+  if (!pill || !summary) return;
+
+  if (verEl) verEl.textContent = `v${st.currentVersion || '0.0.0'}`;
+  if (modeEl) {
+    modeEl.textContent = st.canSelfUpdate
+      ? (lang === 'ja' ? 'ポータブル版 · 差分更新対応' : '免安装便携版 · 支持增量热更新')
+      : (lang === 'ja' ? 'ソース開発モード' : '源码开发模式（仅检查版本）');
+  }
+
+  let pillCls = '';
+  let pillText = lang === 'ja' ? '未確認' : '未检查';
+  let summaryCls = 'hint';
+  let summaryText = lang === 'ja'
+    ? '変更されたファイルのみをダウンロード（通常 1〜3 MB）、SHA-256 検証付きで設定や会話履歴をすべて保持します。'
+    : '仅下载变动文件（通常仅 1~3 MB），自动校验 SHA-256，保留全部设置、人设与聊天记录。';
+
+  if (st.status === 'checking') {
+    pillCls = 'is-warn';
+    pillText = lang === 'ja' ? '確認中…' : '正在检查…';
+    summaryText = lang === 'ja' ? 'GitHub Releases から最新の更新マニフェストを取得中…' : '正在从 GitHub Releases 获取最新更新清单…';
+  } else if (st.status === 'up-to-date') {
+    pillCls = 'is-ok';
+    pillText = lang === 'ja' ? '最新バージョン' : '已是最新';
+    summaryCls = 'hint status-ok';
+    summaryText = lang === 'ja'
+      ? `✓ 現在の v${st.currentVersion} は最新です！`
+      : `✓ 当前 v${st.currentVersion} 已是最新版本！`;
+  } else if (st.status === 'available') {
+    pillCls = 'is-warn';
+    pillText = lang === 'ja' ? `新バージョン v${st.latestVersion}` : `发现 v${st.latestVersion}`;
+    if (st.requiresFullPackage) {
+      summaryText = lang === 'ja'
+        ? `v${st.latestVersion} は基盤 Electron ランタイムを更新しています。「リリースページを開く」から最新の完全版 ZIP をダウンロードしてください。`
+        : `发现 v${st.latestVersion}（底层 Electron 内核升级），请点击「打开发布页」下载完整便携压缩包覆盖更新。`;
+    } else {
+      const sizeStr = formatBytesShort(st.downloadBytes);
+      const delHint = st.deletionCount > 0 ? (lang === 'ja' ? `・不要ファイル ${st.deletionCount} 件整理` : `，清理旧文件 ${st.deletionCount} 个`) : '';
+      summaryText = lang === 'ja'
+        ? `✨ 新バージョン v${st.latestVersion} が利用可能です！差分ファイル ${st.changedFileCount} 件（計 ${sizeStr}${delHint}）のみ更新します。`
+        : `✨ 发现新版本 v${st.latestVersion}！仅需增量下载 ${st.changedFileCount} 个变动文件（共 ${sizeStr}${delHint}），自动保留你的设置与聊天记录。`;
+    }
+  } else if (st.status === 'downloading') {
+    pillCls = 'is-warn';
+    pillText = lang === 'ja' ? 'ダウンロード中…' : '下载校验中…';
+    summaryText = st.currentFile
+      ? (lang === 'ja' ? `取得中：${st.currentFile}` : `正在下载并校验：${st.currentFile}`)
+      : (lang === 'ja' ? '差分ファイルをダウンロード中…' : '正在下载增量文件…');
+  } else if (st.status === 'ready') {
+    pillCls = 'is-ok';
+    pillText = lang === 'ja' ? `v${st.latestVersion} 準備完了` : `v${st.latestVersion} 已就绪`;
+    summaryCls = 'hint status-ok';
+    summaryText = lang === 'ja'
+      ? `✓ すべての差分ファイルの SHA-256 検証が完了しました！「今すぐ再起動して更新」を押すと数秒で反映されます。`
+      : `✓ 所有增量文件已通过 SHA-256 校验！点击「立即重启并升级」，ことね将在 3 秒内自动替换并重新启动。`;
+  } else if (st.status === 'applying') {
+    pillCls = 'is-warn';
+    pillText = lang === 'ja' ? '適用中…' : '正在重启升级…';
+    summaryText = lang === 'ja' ? 'ことねを終了して差分を適用し、自動で再起動します…' : '正在安全关闭旧进程、替换变动文件并自动拉起新版ことね…';
+  } else if (st.status === 'error') {
+    pillCls = 'is-err';
+    pillText = lang === 'ja' ? '更新エラー' : '检查/更新失败';
+    summaryCls = 'hint status-err';
+    summaryText = `× ${st.error || '未知错误'}`;
+  } else if (st.lastApplyError) {
+    summaryCls = 'hint status-err';
+    summaryText = `上次重启应用更新失败并已自动回滚：${st.lastApplyError}`;
+  }
+
+  pill.className = `status-pill${pillCls ? ` ${pillCls}` : ''}`;
+  pill.textContent = pillText;
+  summary.className = summaryCls;
+  summary.textContent = summaryText;
+
+  if (progWrap && progFill && progText) {
+    const showProg = st.status === 'downloading' || st.status === 'ready';
+    progWrap.hidden = !showProg;
+    const pct = Math.max(0, Math.min(100, Math.round((Number(st.progress) || 0) * 100)));
+    progFill.style.width = `${pct}%`;
+    progText.textContent = st.status === 'ready'
+      ? `100% · ${formatBytesShort(st.downloadBytes)} (SHA-256 ✓)`
+      : `${pct}% · ${formatBytesShort(st.downloadedBytes)} / ${formatBytesShort(st.downloadBytes)}`;
+  }
+
+  if (notesBox) {
+    const hasNotes = Boolean(st.notes && (st.status === 'available' || st.status === 'downloading' || st.status === 'ready'));
+    notesBox.hidden = !hasNotes;
+    if (hasNotes) notesBox.textContent = st.notes;
+  }
+
+  if (checkBtn) {
+    checkBtn.disabled = st.status === 'checking' || st.status === 'downloading' || st.status === 'applying';
+  }
+  if (dlBtn) {
+    const canDeltaDl = st.status === 'available' && st.canSelfUpdate && !st.requiresFullPackage;
+    dlBtn.hidden = !canDeltaDl;
+    dlBtn.disabled = !canDeltaDl;
+    const inner = dlBtn.querySelector('.gk-btn-inner');
+    if (inner && canDeltaDl) {
+      inner.textContent = lang === 'ja'
+        ? `⬇ 差分をダウンロード (${formatBytesShort(st.downloadBytes)})`
+        : `⬇ 一键下载增量更新 (${formatBytesShort(st.downloadBytes)})`;
+    }
+  }
+  if (cancelBtn) {
+    cancelBtn.hidden = st.status !== 'downloading';
+  }
+  if (applyBtn) {
+    const canApply = st.status === 'ready' && st.canSelfUpdate;
+    applyBtn.hidden = !canApply;
+    applyBtn.disabled = !canApply;
+  }
+}
+
+function setupUpdateControls() {
+  $('check-update-btn')?.addEventListener('click', async () => {
+    try {
+      const st = await api.checkForUpdates?.();
+      if (st) renderUpdateState(st);
+    } catch (err) {
+      renderUpdateState({ status: 'error', currentVersion: '', error: err?.message || String(err) });
+    }
+  });
+  $('download-update-btn')?.addEventListener('click', async () => {
+    try {
+      const st = await api.downloadUpdate?.();
+      if (st) renderUpdateState(st);
+    } catch (err) {
+      renderUpdateState({ status: 'error', currentVersion: '', error: err?.message || String(err) });
+    }
+  });
+  $('cancel-update-btn')?.addEventListener('click', async () => {
+    const st = await api.cancelUpdateDownload?.();
+    if (st) renderUpdateState(st);
+  });
+  $('apply-update-btn')?.addEventListener('click', async () => {
+    const res = await api.applyUpdate?.();
+    if (res && !res.ok && res.error) {
+      setToast(`× ${res.error}`);
+    }
+  });
+  $('open-release-btn')?.addEventListener('click', () => {
+    api.openUpdateReleasePage?.().catch?.(() => {});
+  });
+}
+
+async function refreshUpdateState() {
+  if (typeof api.getUpdateState !== 'function') return null;
+  try {
+    const st = await api.getUpdateState();
+    if (st) renderUpdateState(st);
+    return st;
+  } catch {
+    return null;
+  }
+}
+
+function scrollToUpdateCardIfRequested(rawTab) {
+  if (rawTab === 'update' || rawTab === 'updates') {
+    setTimeout(() => {
+      $('update-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }
+}
+
 // ===== Bootstrap =====
 async function init() {
   const initialTab = new URLSearchParams(location.search).get('tab');
-  if (initialTab) activateTab(initialTab);
+  if (initialTab) {
+    activateTab(initialTab);
+    scrollToUpdateCardIfRequested(initialTab);
+  }
 
   setupHotkeyRecorders();
   setupQuietControls();
+  setupUpdateControls();
 
   const subscribeConfig = typeof api.onConfig === 'function'
     ? api.onConfig
@@ -1248,6 +1449,7 @@ async function init() {
   });
 
   api.onQuietState?.((st) => renderQuietState(st));
+  api.onUpdateState?.((st) => renderUpdateState(st));
   api.onPresenceMode?.((payload) => {
     const mode = typeof payload === 'string' ? payload : payload?.mode;
     if (!mode) return;
@@ -1263,7 +1465,10 @@ async function init() {
     : (typeof api.onSelectSettingsTab === 'function' ? api.onSelectSettingsTab : null);
   subscribeSettingsTab?.((payload) => {
     const tabName = typeof payload === 'string' ? payload : payload?.tab;
-    if (tabName) activateTab(tabName);
+    if (tabName) {
+      activateTab(tabName);
+      scrollToUpdateCardIfRequested(tabName);
+    }
   });
 
   api.onAudioStop?.((payload = {}) => {
@@ -1278,6 +1483,7 @@ async function init() {
   hydrateForm();
   refreshIrodoriStatus().catch(() => {});
   refreshHotkeyStatus().catch(() => {});
+  refreshUpdateState().catch(() => {});
   refreshQuietState().catch(() => {});
 }
 

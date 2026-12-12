@@ -564,6 +564,70 @@
       font-size: 12px;
     }
 
+    /* Delta Updater Card */
+    .update-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .update-ver-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--gk-font-display);
+      font-size: 12.5px;
+      font-weight: 800;
+      color: var(--gk-ink);
+      background: var(--gk-surface-sub);
+      border: 1.5px solid var(--gk-border);
+      border-radius: 999px;
+      padding: 3px 11px;
+    }
+    .update-mode-badge {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gk-ink-muted);
+    }
+    .update-progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .update-progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--gk-surface-sub);
+      border: 1px solid var(--gk-border);
+      overflow: hidden;
+    }
+    .update-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--ktn-yellow) 0%, var(--gk-orange) 100%);
+      transition: width 0.14s ease-out;
+    }
+    .update-notes-box {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--gk-surface-sub);
+      border: 1px solid var(--gk-border);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--gk-ink-sub);
+      white-space: pre-wrap;
+      max-height: 140px;
+      overflow-y: auto;
+    }
+    #apply-update-btn > .gk-btn-inner,
+    #download-update-btn > .gk-btn-inner {
+      padding: 6px 14px;
+      font-size: 12px;
+    }
+
     /* Footer */
     footer {
       position: relative;
@@ -763,6 +827,47 @@
             <span id="hk-status-toggleClickThrough" class="hotkey-badge">检测中</span>
             <button type="button" class="gk-btn-secondary hotkey-clear-btn" data-clear-hotkey="toggleClickThrough">清除</button>
           </div>
+        </div>
+      </div>
+
+      <div class="card gk-dossier-card" id="update-card">
+        <div class="card-head">
+          <div class="gk-eyebrow">DELTA UPDATER // GITHUB RELEASES</div>
+          <div class="card-title-row">
+            <h2>版本与一键增量更新</h2>
+            <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
+          </div>
+        </div>
+        <div class="update-meta-row">
+          <div class="inline">
+            <span class="update-ver-tag" id="update-current-ver">v0.0.0</span>
+            <span class="update-mode-badge" id="update-install-mode">检测中…</span>
+          </div>
+          <span class="status-pill" id="update-status-pill">未检查</span>
+        </div>
+        <div id="update-summary" class="hint">
+          仅下载变动文件（通常仅 1~3 MB），自动校验 SHA-256，保留全部设置、人设与聊天记录。
+        </div>
+        <div id="update-progress-wrap" class="update-progress-wrap" hidden>
+          <div class="update-progress-track">
+            <div id="update-progress-fill" class="update-progress-fill"></div>
+          </div>
+          <div id="update-progress-text" class="hint">0%</div>
+        </div>
+        <div id="update-notes-box" class="update-notes-box" hidden></div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="set-update-autocheck" /> 启动后后台静默检查新版本（检测到增量更新时由ことね轻声提示）</label>
+        </div>
+        <div class="inline">
+          <button id="check-update-btn" type="button" class="gk-btn-secondary">🔄 检查更新</button>
+          <button id="download-update-btn" type="button" class="gk-btn-primary" hidden>
+            <span class="gk-btn-inner">⬇ 一键下载增量更新</span>
+          </button>
+          <button id="cancel-update-btn" type="button" class="gk-btn-secondary" hidden>取消下载</button>
+          <button id="apply-update-btn" type="button" class="gk-btn-primary" hidden>
+            <span class="gk-btn-inner">🚀 立即重启并升级</span>
+          </button>
+          <button id="open-release-btn" type="button" class="gk-btn-secondary">打开发布页</button>
         </div>
       </div>
 

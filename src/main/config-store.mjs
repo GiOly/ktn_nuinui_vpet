@@ -37,7 +37,8 @@ const NESTED_OBJECT_KEYS = new Set([
   'ai',
   'voice',
   'eventsRefreshSec',
-  'hotkeys'
+  'hotkeys',
+  'updates'
 ]);
 
 const RETIRED_TOP_LEVEL_KEYS = new Set([

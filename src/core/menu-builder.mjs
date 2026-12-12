@@ -116,6 +116,12 @@ const LABELS = {
     size: '📐 显示大小',
     language: '🌐 语言 / Language',
     settings: '⚙️ 桌宠设置…',
+    checkUpdate: (u) => {
+      if (u?.status === 'ready' && u?.latestVersion) return `🚀 重启升级到 v${u.latestVersion}`;
+      if (u?.status === 'available' && u?.latestVersion) return `✨ 发现新版本 v${u.latestVersion}（点击更新）`;
+      if (u?.status === 'downloading') return `⏳ 正在下载更新 (${Math.round((u.progress || 0) * 100)}%)…`;
+      return u?.currentVersion ? `🔄 检查更新 (v${u.currentVersion})` : '🔄 检查更新';
+    },
     clickThrough: (on, hk) => {
       if (on) {
         return hk ? `🖱️ 鼠标穿透（已开启 · 按 ${hk} 或点此取消）` : '🖱️ 鼠标穿透（已开启 · 点此取消）';
@@ -159,6 +165,12 @@ const LABELS = {
     size: '📐 サイズ',
     language: '🌐 言語 / Language',
     settings: '⚙️ 設定を開く…',
+    checkUpdate: (u) => {
+      if (u?.status === 'ready' && u?.latestVersion) return `🚀 再起動して v${u.latestVersion} に更新`;
+      if (u?.status === 'available' && u?.latestVersion) return `✨ 新バージョン v${u.latestVersion}（更新する）`;
+      if (u?.status === 'downloading') return `⏳ 更新をダウンロード中 (${Math.round((u.progress || 0) * 100)}%)…`;
+      return u?.currentVersion ? `🔄 アップデート確認 (v${u.currentVersion})` : '🔄 アップデート確認';
+    },
     clickThrough: (on, hk) => {
       if (on) {
         return hk ? `🖱️ マウス透過（ON · ${hk} またはクリックで解除）` : '🖱️ マウス透過（ON · クリックで解除）';
@@ -181,6 +193,7 @@ export function buildPetMenuTemplate({
   runtime,
   state,
   quietState,
+  updateState = null,
   activeSkin,
   petId = 'main',
   visible,
@@ -393,6 +406,11 @@ export function buildPetMenuTemplate({
       id: 'settings',
       label: L.settings,
       click: () => handlers?.openSettings?.()
+    },
+    {
+      id: 'check-update',
+      label: L.checkUpdate(updateState),
+      click: () => handlers?.checkUpdate?.()
     },
     { type: 'separator' },
     {

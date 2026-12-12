@@ -1647,6 +1647,17 @@ function createPetActor(petCfg, initialPosition) {
           if (activeBubbleAudioDataUrl && !bubble.hidden) {
             playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
           }
+        } else if (act.id === 'update-now') {
+          if (typeof api.openSettingsTab === 'function') api.openSettingsTab('update');
+          else api.openSettingsWindow?.('update');
+          inst.hideBubble();
+        } else if (act.id === 'update-apply') {
+          api.applyUpdate?.().catch?.(() => {});
+          inst.hideBubble();
+        } else if (act.id === 'update-skip') {
+          const ver = act.payload?.version || '';
+          if (ver) api.skipUpdateVersion?.(ver)?.catch?.(() => {});
+          inst.hideBubble();
         }
       });
       bubbleActions.appendChild(btn);

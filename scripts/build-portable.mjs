@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -11,15 +12,18 @@ import {
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { createPackageWithOptions } from '@electron/asar';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, '..');
 const PKG = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8'));
 
+const GITHUB_REPO = 'GiOly/ktn_nuinui_vpet';
 const ELECTRON_DIST = join(PROJECT_ROOT, 'node_modules', 'electron', 'dist');
+const ELECTRON_PKG_PATH = join(PROJECT_ROOT, 'node_modules', 'electron', 'package.json');
 const RCEDIT_CANDIDATES = [
   join(PROJECT_ROOT, 'node_modules', 'electron-winstaller', 'vendor', 'rcedit.exe'),
   join(PROJECT_ROOT, 'node_modules', 'rcedit', 'bin', 'rcedit-x64.exe'),
@@ -31,11 +35,116 @@ const EXE_NAME = 'ktn-pet.exe';
 const PORTABLE_DIR_NAME = 'ktn-pet-portable';
 const DIST_ROOT = join(PROJECT_ROOT, 'dist');
 const OUT_DIR = join(DIST_ROOT, PORTABLE_DIR_NAME);
-const ZIP_PATH = join(DIST_ROOT, `ktn-pet-v${PKG.version}-win-x64-portable.zip`);
+const ZIP_NAME = `ktn-pet-v${PKG.version}-win-x64-portable.zip`;
+const ZIP_PATH = join(DIST_ROOT, ZIP_NAME);
+const ASAR_GZ_NAME = 'ktn-pet-app.asar.gz';
+const ASAR_GZ_PATH = join(DIST_ROOT, ASAR_GZ_NAME);
+const MANIFEST_PATH = join(DIST_ROOT, 'update-manifest.json');
 
 const KEEP_LOCALES = new Set(['zh-cn.pak', 'ja.pak', 'en-us.pak']);
 
 const skipZip = process.argv.includes('--no-zip');
+
+function sha256Buffer(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function readNotesFromArgs() {
+  const idx = process.argv.indexOf('--notes-file');
+  if (idx >= 0 && process.argv[idx + 1] && existsSync(process.argv[idx + 1])) {
+    return readFileSync(process.argv[idx + 1], 'utf8').trim();
+  }
+  if (process.env.KTN_UPDATE_NOTES) {
+    return String(process.env.KTN_UPDATE_NOTES).trim();
+  }
+  return '';
+}
+
+function walkFilesSorted(rootDir) {
+  const out = [];
+  if (!existsSync(rootDir)) return out;
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    for (const entry of readdirSync(cur, { withFileTypes: true })) {
+      const full = join(cur, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (entry.isFile()) {
+        out.push(full);
+      }
+    }
+  }
+  out.sort((a, b) => a.localeCompare(b));
+  return out;
+}
+
+function buildUpdateManifest({ outDir, version, asarGzPath, notes = '' }) {
+  const tag = `v${version}`;
+  const electronPkg = existsSync(ELECTRON_PKG_PATH)
+    ? JSON.parse(readFileSync(ELECTRON_PKG_PATH, 'utf8'))
+    : {};
+  const electronVersion = String(electronPkg.version || '35.0.0');
+  const minElectronMajor = Math.max(1, Number.parseInt(electronVersion.split('.')[0], 10) || 35);
+
+  const files = [];
+
+  // 1. Packed code archive (resources/app.asar -> gzipped GitHub Release asset ~1.1 MB)
+  const asarPath = join(outDir, 'resources', 'app.asar');
+  const asarRaw = readFileSync(asarPath);
+  const asarGz = gzipSync(asarRaw, { level: 9 });
+  writeFileSync(asarGzPath, asarGz);
+  files.push({
+    path: 'resources/app.asar',
+    sha256: sha256Buffer(asarRaw),
+    size: asarRaw.length,
+    encoding: 'gzip',
+    downloadSize: asarGz.length,
+    downloadSha256: sha256Buffer(asarGz),
+    url: `https://github.com/${GITHUB_REPO}/releases/download/${tag}/${ASAR_GZ_NAME}`
+  });
+
+  // 2. Unpacked assets, casual skin media & offline voice-pack (individual immutable GitHub tag raw URLs)
+  const trackedTrees = [
+    { localRoot: join(outDir, 'resources', 'app.asar.unpacked'), repoPrefix: '' },
+    { localRoot: join(outDir, 'resources', 'skins', 'casual'), repoPrefix: 'skins/casual/' },
+    { localRoot: join(outDir, 'resources', 'voice-pack'), repoPrefix: 'voice-pack/' }
+  ];
+
+  for (const tree of trackedTrees) {
+    for (const absPath of walkFilesSorted(tree.localRoot)) {
+      const relFromOut = relative(outDir, absPath).replace(/\\/g, '/');
+      const relFromTree = relative(tree.localRoot, absPath).replace(/\\/g, '/');
+      const repoRel = `${tree.repoPrefix}${relFromTree}`;
+      const raw = readFileSync(absPath);
+      const encodedRepoRel = repoRel.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+      files.push({
+        path: relFromOut,
+        sha256: sha256Buffer(raw),
+        size: raw.length,
+        encoding: 'identity',
+        downloadSize: raw.length,
+        downloadSha256: sha256Buffer(raw),
+        url: `https://raw.githubusercontent.com/${GITHUB_REPO}/${tag}/${encodedRepoRel}`
+      });
+    }
+  }
+
+  return {
+    schemaVersion: 1,
+    appId: PKG.name || 'ktn-nuinui-vpet',
+    repo: GITHUB_REPO,
+    version,
+    tag,
+    publishedAt: new Date().toISOString(),
+    electronVersion,
+    minElectronMajor,
+    releaseUrl: `https://github.com/${GITHUB_REPO}/releases/tag/${tag}`,
+    fullZipUrl: `https://github.com/${GITHUB_REPO}/releases/download/${tag}/${ZIP_NAME}`,
+    notes,
+    files
+  };
+}
 
 function formatMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -256,10 +365,12 @@ async function main() {
     '- Ctrl + Shift + Q：一键开启 / 关闭彻底免打扰',
     '- Ctrl + Shift + P：一键开启 / 关闭鼠标穿透（看视频/打游戏防误点）',
     '',
-    '【五、数据保存与真便携模式】',
+    '【五、数据保存、真便携模式与在线增量更新】',
     '- 默认设置与聊天记录保存在系统 %APPDATA%\\Kotone Chibigurumi Desktop Pet\\',
     '- 如果想放进 U 盘随身带走，只需在本文件夹内新建一个名为 "data" 的空文件夹，',
     '  下次启动就会自动把配置和记录存进 data\\ 里。',
+    '- 内置一键增量更新：右键ことね →【设置】→【基础陪伴与更新】可随时检查并一键升级，',
+    '  仅下载变动文件（通常仅 1~3 MB），自动保留你的所有配置、人设与聊天记录。',
     '',
     '开源项目地址：https://github.com/GiOly/ktn_nuinui_vpet',
     '祝各位制作人天天开心，记得多多夸奖世界第一可爱的ことね哦～♪',
@@ -270,8 +381,20 @@ async function main() {
   const folderBytes = dirSize(OUT_DIR);
   console.log(`  -> Portable folder ready: ${OUT_DIR} (${formatMB(folderBytes)})`);
 
+  console.log('[6/7] Generating delta update manifest & gzipped app.asar...');
+  const manifest = buildUpdateManifest({
+    outDir: OUT_DIR,
+    version: PKG.version,
+    asarGzPath: ASAR_GZ_PATH,
+    notes: readNotesFromArgs()
+  });
+  writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  console.log(
+    `  -> Delta assets ready: ${ASAR_GZ_NAME} (${formatMB(statSync(ASAR_GZ_PATH).size)}) + update-manifest.json (${manifest.files.length} tracked files)`
+  );
+
   if (!skipZip) {
-    console.log(`[6/6] Creating portable ZIP archive via PowerShell Compress-Archive: ${ZIP_PATH}`);
+    console.log(`[7/7] Creating portable ZIP archive via PowerShell Compress-Archive: ${ZIP_PATH}`);
     if (existsSync(ZIP_PATH)) rmSync(ZIP_PATH, { force: true });
     execFileSync(
       'powershell.exe',
