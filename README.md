@@ -14,7 +14,7 @@
 [![Animations](https://img.shields.io/badge/VP9--Alpha-30%20Seamless%20WebMs-F8C112?style=flat-square&labelColor=2B3548)](#seamless-engine)
 [![Tests](https://img.shields.io/badge/Tests-87%2F87%20Passing-34C77B?style=flat-square&labelColor=2B3548)](#architecture)
 
-[**⬇ 直接下载 v0.3.2 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
+[**⬇ 直接下载 v0.3.3 免安装绿色版 (Windows x64)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 核心亮点**](#highlights) · [**🎮 交互与快捷键**](#controls) · [**🛠️ 快速开始**](#quickstart)
 
 </div>
 
@@ -153,7 +153,7 @@ flowchart LR
 
 ### 方式一：直接下载免安装绿色版（推荐）
 
-1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.2-win-x64-portable.zip`（约 169 MB）。
+1. 前往 [**Releases 最新版本**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载 `ktn-pet-v0.3.3-win-x64-portable.zip`（约 170 MB）。
 2. 将压缩包**完整解压**至任意文件夹，双击 **`ktn-pet.exe`** 即可启动（零依赖，无需 Node.js；若 Windows 弹蓝色 SmartScreen 提示，点「更多信息 → 仍要运行」）。
 3. 如需开启 AI 自由聊天，右键ことね → 设置（`PRODUCER DESK`）→ **对话与人设**，填入 DeepSeek / OpenAI 等兼容 API Key 即可。
    - *便携数据模式*：在 `ktn-pet.exe` 同级新建空文件夹 `data/`，配置与聊天记录会自动写入 `data/`，实现 U 盘随身携带。
