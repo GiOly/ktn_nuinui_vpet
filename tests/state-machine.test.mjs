@@ -65,10 +65,10 @@ test('3-stage sleep transitions start -> loop -> gentle stir on single tap -> wa
 
 test('seamless video chaining rolls next weighted action strictly on idle onClipEnded', () => {
   let now = 1000;
-  const sm = createStateMachine({ clock: () => now, random: () => 0.96 });
+  const sm = createStateMachine({ clock: () => now, random: () => 0.995 });
   const pools = {
     idle: ['idle'],
-    turn: ['edge_peek'],
+    turn: [],
     moves: { default: { minDist: 90 }, actions: [{ name: 'walk' }] },
     categories: [{ id: '偶像营业', weight: 60, actions: ['idol_cheer'] }]
   };
@@ -77,12 +77,12 @@ test('seamless video chaining rolls next weighted action strictly on idle onClip
   now += 20_000;
   assert.equal(sm.resolve({ pools, hasIdleVideo: true }).action, 'idle');
 
-  // The moment idle.webm finishes cleanly, seamlessly chain to next weighted clip (0.96 -> categories)
+  // The moment idle.webm finishes cleanly, seamlessly chain to next weighted clip (0.995 -> 1% ambient categories)
   sm.onClipEnded('idle');
   assert.equal(sm.resolve({ pools, hasIdleVideo: true }).action, 'idol_cheer');
 
-  // With default weights { idle: 72, turn: 0, move: 12 }, 0.78 rolls move (wander) instead of turn
-  const smMove = createStateMachine({ clock: () => now, random: () => 0.78 });
+  // With default weights { idle: 97, move: 2, ambient: 1 }, 0.98 rolls move (wander)
+  const smMove = createStateMachine({ clock: () => now, random: () => 0.98 });
   smMove.onClipEnded('idle');
   const moveRes = smMove.resolve({ pools, hasIdleVideo: true });
   assert.equal(moveRes.shouldStartWander, true);

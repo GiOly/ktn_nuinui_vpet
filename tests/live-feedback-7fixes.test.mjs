@@ -155,22 +155,22 @@ test('#4 Speaking state drives ONE talking gesture per utterance without mid-cli
   assert.equal(tail.action, 'idle', 'trailing audio tail of same utterance must NOT launch a redundant second animation');
 });
 
-test('#5 Calm default animation weights and mandatory idle breather after ambient action', () => {
-  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 72, turn: 0, move: 12 });
-  assert.deepEqual(DEFAULT_WEIGHTS, { idle: 72, turn: 0, move: 12 });
-  assert.equal(actionPercent(DEFAULT_WEIGHTS), 16, 'remaining category action weight must be 16%');
+test('#5 Calm default animation weights (97% idle / 2% move / 1% ambient) and mandatory idle breather after ambient action', () => {
+  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 97, move: 2, ambient: 1 });
+  assert.deepEqual(DEFAULT_WEIGHTS, { idle: 97, move: 2, ambient: 1 });
+  assert.equal(actionPercent(DEFAULT_WEIGHTS), 1, 'ambient action weight must be 1%');
 
-  // Verify rolled probabilities align with { idle: 72, turn: 0, move: 12, categories: 16 }
-  const idleRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.71 });
+  // Verify rolled probabilities align with { idle: 97, move: 2, ambient: 1 }
+  const idleRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.96 });
   assert.equal(idleRoll.kind, 'idle');
-  const moveRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.73 });
+  const moveRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.98 });
   assert.equal(moveRoll.kind, 'move');
   assert.equal(moveRoll.action, 'walk');
-  const catRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.85 });
+  const catRoll = rollNextWeightedAnimation(CASUAL_SKIN.pools, { weights: DEFAULT_WEIGHTS, random: () => 0.995 });
   assert.equal(catRoll.kind, 'category');
 
   const settingsSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.mjs'), 'utf8');
-  assert.match(settingsSrc, /idle:\s*72,\s*turn:\s*0,\s*move:\s*12/, 'settings.mjs default weights must match { idle: 72, turn: 0, move: 12 }');
+  assert.match(settingsSrc, /idle:\s*97,\s*move:\s*2,\s*ambient:\s*1/, 'settings.mjs default weights must match { idle: 97, move: 2, ambient: 1 }');
 
   // Force an ambient action, finish it, and verify state machine returns to idle without chaining
   const sm = createStateMachine({
@@ -183,7 +183,7 @@ test('#5 Calm default animation weights and mandatory idle breather after ambien
     thrown: false,
     facing: 1,
     hasIdleVideo: true,
-    weights: { idle: 0, turn: 0, move: 0 }
+    weights: { idle: 0, move: 0, ambient: 100 }
   };
 
   // Trigger a roll from idle end
@@ -1648,4 +1648,37 @@ test('#25 Focus Mode multi-monitor outer-edge targeting & walk-into-bezel then p
   assert.match(appSrc, /startHidden:\s*true/, 'app.mjs Focus peek must pop out from hidden behind bezel');
   assert.match(appSrc, /allowOffscreen/, 'app.mjs must forward allowOffscreen during walk-into-bezel & pop-out');
   assert.match(wmSrc, /allowOffscreen\s*=\s*false/, 'window-manager updatePetBounds must accept allowOffscreen');
+});
+
+test('#26 Voice tail polish, 97/2/1 weights (turn folded into ambient), Edge-TTS/hotkey/meme removal, live volume & clean Settings UI', () => {
+  // 1. Retired files & assets are physically deleted
+  assert.equal(existsSync(join(PROJECT_ROOT, 'src', 'main', 'services', 'edge-tts-native.mjs')), false, 'edge-tts-native.mjs must be deleted');
+  assert.equal(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'memes')), false, 'skins/casual/memes must be deleted');
+
+  // 2. Main process has zero globalShortcut or Edge-TTS wiring, and exposes live volume IPC + menu setVolume
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  assert.doesNotMatch(mainSrc, /\bglobalShortcut\b/, 'globalShortcut must be removed from main process');
+  assert.doesNotMatch(mainSrc, /edge-tts-native/, 'edge-tts-native must not be imported');
+  assert.match(mainSrc, /ipcMain\.handle\('voice:set-volume'/, 'live voice:set-volume IPC must be wired');
+  assert.match(mainSrc, /setVolume\(value\)/, 'menu handler setVolume must be wired');
+
+  // 3. Renderer app.mjs syncs voice volume live on config update and removes bubbleMeme
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.match(appSrc, /syncVoiceVolume\(nextVoiceCfg\)/, 'app.mjs must sync activeAudio volume live');
+  assert.doesNotMatch(appSrc, /\bbubbleMeme\b|\bisMemeOnly\b/, 'app.mjs must remove all meme bubble code');
+
+  // 4. Default weights { idle: 97, move: 2, ambient: 1 } and turn inside 小动作
+  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 97, move: 2, ambient: 1 });
+  assert.deepEqual(CASUAL_SKIN.pools.turn, []);
+  const smallActions = CASUAL_SKIN.pools.categories.find((c) => c.id === '小动作');
+  assert.ok(smallActions && smallActions.actions.includes('turn'), 'turn must live inside 小动作 category');
+
+  // 5. All 68 bundled MP3 entries in voice-pack/manifest.json exist with updated byte counts
+  const manifest = JSON.parse(readFileSync(join(PROJECT_ROOT, 'voice-pack', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.entries.length, 68, 'voice-pack must contain 68 entries');
+  for (const entry of manifest.entries) {
+    const abs = join(PROJECT_ROOT, 'voice-pack', entry.file);
+    assert.ok(existsSync(abs), `missing bundled voice file: ${entry.file}`);
+    assert.equal(statSync(abs).size, entry.bytes, `manifest byte size mismatch for ${entry.file}`);
+  }
 });

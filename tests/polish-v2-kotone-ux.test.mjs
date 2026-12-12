@@ -34,8 +34,7 @@ import {
 import {
   IRODORI_STYLES,
   createVoiceService,
-  hasJapaneseKana,
-  resolveEdgeVoiceName
+  hasJapaneseKana
 } from '../src/main/services/voice-service.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -256,14 +255,13 @@ test('Polish v2 #3: AI 4-layer prompt, World-Info, whisper validActions/validMem
     rmSync(migDir, { recursive: true, force: true });
   }
 
-  // 3b. Pure <think> & directive parsing guard
+  // 3b. Pure <think> & directive parsing guard (strips any stray legacy [MEME:...])
   const parsedThink = parseReplyDirectives(
     '<think>内部思考：先夸制作人再卖个萌</think>\n制作人最棒啦♪ [ACTION:peek_passbook] [MEME:coin_sparkle]\n[JA:プロデューサー最高でーす♪] [STYLE:excited]',
-    { validActions: ['peek_passbook', 'happy_pat'], validMemes: ['coin_sparkle'] }
+    { validActions: ['peek_passbook', 'happy_pat'] }
   );
   assert.equal(parsedThink.text, '制作人最棒啦♪');
   assert.equal(parsedThink.action, 'peek_passbook');
-  assert.equal(parsedThink.meme, 'coin_sparkle');
   assert.equal(parsedThink.jaText, 'プロデューサー最高でーす♪');
   assert.equal(parsedThink.style, 'Excited');
 
@@ -294,9 +292,6 @@ test('Polish v2 #3: AI 4-layer prompt, World-Info, whisper validActions/validMem
   const { baseUrl } = await listenServer(mockServer);
   const dataDir = mkdtempSync(join(tmpdir(), 'ktn-v2-ai-'));
   const mockSkin = {
-    memes: Object.fromEntries(
-      Object.entries(CASUAL_SKIN.memes).map(([k, desc]) => [k, { description: desc, url: `file:///mock/${k}.png` }])
-    ),
     actions: CASUAL_SKIN.actions
   };
 
@@ -365,7 +360,7 @@ test('Polish v2 #3: AI 4-layer prompt, World-Info, whisper validActions/validMem
       'unrelated prompt must not trigger World-Info injection'
     );
 
-    // 3d. whisper() passes validActions & validMemes and blocks forbidden actions like walk_left / idol_cheer
+    // 3d. whisper() passes validActions, strips any [MEME:...] without attaching meme stickers, and blocks forbidden actions like walk_left / idol_cheer
     nextHandler = (_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
@@ -383,8 +378,8 @@ test('Polish v2 #3: AI 4-layer prompt, World-Info, whisper validActions/validMem
     const w1 = await ai.whisper({ petId: 'main', bilingualVoice: true });
     assert.equal(w1.text, '嘿嘿存折又厚了一点♪');
     assert.equal(w1.action, 'peek_passbook');
-    assert.equal(w1.meme, 'coin_sparkle');
-    assert.equal(w1.memeUrl, 'file:///mock/coin_sparkle.png');
+    assert.equal('meme' in w1, false);
+    assert.equal('memeUrl' in w1, false);
     assert.equal(w1.jaText, '通帳チェックしちゃおっかな～♪');
     assert.equal(w1.style, 'Playful');
 
@@ -401,7 +396,7 @@ test('Polish v2 #3: AI 4-layer prompt, World-Info, whisper validActions/validMem
     };
     const wBlocked = await ai.whisper({ petId: 'main' });
     assert.equal(wBlocked.action, null, 'blocked action walk_left must be stripped from whisper');
-    assert.equal(wBlocked.meme, null, 'unknown meme must be stripped from whisper');
+    assert.equal(wBlocked.text, '走来走去');
 
     // 3e. chat-memory.json persists jaText & style across restarts WITHOUT leaking [JA:]/[STYLE:] into next LLM call
     ai.clearHistory('main');
@@ -602,36 +597,7 @@ test('Polish v2 #4: QuietMode env/3-tier/persist, Voice abort isolation & Edge r
     rmSync(vpQuietCache, { recursive: true, force: true });
   }
 
-  // 4d. VoiceService: precache abort MUST NOT poison interactive high-priority caller awaiting same cache key + Edge routing
-  assert.equal(
-    resolveEdgeVoiceName('プロデューサー、お疲れ様でーす', {
-      voiceName: 'zh-CN-XiaoyiNeural',
-      jaVoiceName: 'ja-JP-NanamiNeural',
-      zhVoiceName: 'zh-CN-XiaoyiNeural'
-    }),
-    'ja-JP-NanamiNeural',
-    'Japanese kana text must route to jaVoiceName even when voiceName is zh'
-  );
-  assert.equal(
-    resolveEdgeVoiceName('制作人今天辛苦啦', {
-      voiceName: 'ja-JP-NanamiNeural',
-      jaVoiceName: 'ja-JP-NanamiNeural',
-      zhVoiceName: 'zh-CN-XiaoyiNeural'
-    }),
-    'zh-CN-XiaoyiNeural',
-    'Chinese text must route to zhVoiceName even when voiceName is ja'
-  );
-  assert.equal(
-    resolveEdgeVoiceName('制作人今天辛苦啦', {
-      voiceName: 'ja-JP-MayuNeural',
-      jaVoiceName: 'ja-JP-NanamiNeural',
-      zhVoiceName: 'zh-CN-XiaoyiNeural',
-      explicitVoice: true
-    }),
-    'ja-JP-MayuNeural',
-    'explicitVoice: true must honor caller-pinned voiceName'
-  );
-
+  // 4d. VoiceService: precache abort MUST NOT poison interactive high-priority caller awaiting same cache key
   let irodoriHits = 0;
   const irodoriServer = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
@@ -732,10 +698,19 @@ test('Polish v2 #4: QuietMode env/3-tier/persist, Voice abort isolation & Edge r
   assert.deepEqual(tabMatches, ['overview', 'ai', 'voice'], 'settings.html must expose exactly 3 slim companion tabs');
   const panelMatches = [...settingsHtml.matchAll(/<section[^>]*\bid="tab-([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(panelMatches, ['overview', 'ai', 'voice'], 'settings.html must expose exactly 3 slim panels');
+  const visibleSettingsText = settingsHtml
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<[^>]+>/g, ' ');
   for (const retiredToken of ['天气', '余额', '待办', '换装', '玩具', '多开', 'httpPort', 'balance', 'weather', 'todo', 'pet-list', 'add-pet']) {
     assert.ok(
       !settingsHtml.includes(retiredToken),
       `slim settings.html must not contain retired feature token: ${retiredToken}`
+    );
+  }
+  for (const jargonToken of ['Edge-TTS', 'SAPI', '快捷键', '表情包', 'Base URL', 'API Key', 'stiffness', 'damping', 'px/s²', 'SFX']) {
+    assert.ok(
+      !visibleSettingsText.includes(jargonToken),
+      `redesigned settings.html visible copy must not expose retired/jargon token: ${jargonToken}`
     );
   }
 });

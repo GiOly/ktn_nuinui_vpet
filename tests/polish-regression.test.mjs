@@ -519,7 +519,7 @@ test('Polish #3: physics ground-slide upright, no 180-deg flip, wall/ceiling vol
 // ============================================================================
 // 4. Brand Icons, Focus/Hotkey IPC Closure, Bubble/Chat UI & Menu Cleanup
 // ============================================================================
-test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hotkeys:suspend, pre-wrap, chat draft retention & clean menu labels', () => {
+test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, live volume IPC, pre-wrap, chat draft retention & clean menu labels', () => {
   // 4a. Brand icons exist, non-empty, valid PNG/ICO headers
   const assetsDir = join(PROJECT_ROOT, 'src', 'renderer', 'assets');
   const iconPng = readFileSync(join(assetsDir, 'icon.png'));
@@ -550,11 +550,11 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
   assert.match(quickChatSrc, /keepFocusable:\s*false/);
   assert.match(appSrc, /await\s+api\.setFocusable\(payload\)/);
 
-  // Hotkeys suspend wiring
-  assert.match(preloadSrc, /suspendHotkeys:\s*\(suspended\)\s*=>\s*ipcRenderer\.invoke\('hotkeys:suspend'/);
-  assert.match(mainIndexSrc, /ipcMain\.handle\('hotkeys:suspend'/);
-  assert.match(settingsSrc, /api\.suspendHotkeys\?\.\(true\)/);
-  assert.match(settingsSrc, /api\.suspendHotkeys\?\.\(false\)/);
+  // Live volume IPC wiring (hotkeys intentionally retired)
+  assert.match(preloadSrc, /setVolume:\s*\(payload\)\s*=>\s*ipcRenderer\.invoke\('voice:set-volume',\s*payload\)/);
+  assert.match(mainIndexSrc, /ipcMain\.handle\('voice:set-volume'/);
+  assert.match(settingsSrc, /api\.setVolume\?\.\(/);
+  assert.doesNotMatch(preloadSrc, /hotkeys:suspend|hotkeys:get-status/);
 
   // Cross-layer fixes: refuseWhileSleeping & sleep-talk pass allowWhileSleeping, and chat thinking wires setThinking/clearThinking
   assert.match(mainIndexSrc, /function refuseWhileSleeping[\s\S]*?allowWhileSleeping:\s*true/);
@@ -593,18 +593,13 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
   assert.ok(errBranchMatch[2].includes("els.input.value = ''"), 'success branch must clear user draft');
   assert.ok(errBranchMatch[2].includes('setAttachment(null)'), 'success branch must clear attachment');
 
-  // 4f. menu-builder.mjs removed dead (T)/(D)/(S) labels and shows real global hotkeys
+  // 4f. menu-builder.mjs has clean labels (no dead shortcuts/hotkeys) and exposes quick 🔊 音量 submenu
   const dummyHandlers = new Proxy({}, { get: () => () => {} });
   const cfgBase = {
     language: 'zh',
     skin: 'casual',
-    pets: [{ id: 'main', skin: 'casual', size: 220 }],
-    hotkeys: {
-      toggleVisible: 'CommandOrControl+Shift+K',
-      quickChat: 'CommandOrControl+Shift+C',
-      toggleQuiet: 'CommandOrControl+Shift+Q',
-      toggleClickThrough: 'CommandOrControl+Shift+P'
-    }
+    voice: { enabled: true, volume: 0.85 },
+    pets: [{ id: 'main', skin: 'casual', size: 220 }]
   };
 
   function collectLabels(items, out = []) {
@@ -629,11 +624,9 @@ test('Polish #4: brand icons, pet:set-focusable invoke + keepFocusable lock, hot
     const labels = collectLabels(template);
     const joined = labels.join('\n');
     assert.doesNotMatch(joined, /\((?:T|D|S)\)/, `${lang} menu must not contain dead (T)/(D)/(S) shortcut labels`);
-    const mod = process.platform === 'darwin' ? 'Cmd' : 'Ctrl';
-    assert.ok(joined.includes(`${mod}+Shift+C`), `${lang} menu must show real quickChat hotkey`);
-    assert.ok(joined.includes(`${mod}+Shift+Q`), `${lang} menu must show real toggleQuiet hotkey`);
-    assert.ok(joined.includes(`${mod}+Shift+P`), `${lang} menu must show real toggleClickThrough hotkey`);
-    assert.ok(joined.includes(`${mod}+Shift+K`), `${lang} menu must show real toggleVisible hotkey`);
+    assert.doesNotMatch(joined, /Shift\+(?:K|C|Q|P)/, `${lang} menu must not contain retired global hotkeys`);
+    const volMenu = template.find((i) => i.id === 'volume-menu');
+    assert.ok(volMenu && Array.isArray(volMenu.submenu) && volMenu.submenu.length === 5, `${lang} menu must include 5-level volume submenu`);
   }
 });
 

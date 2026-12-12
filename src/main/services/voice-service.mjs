@@ -1,22 +1,18 @@
 /**
- * Multi-provider Voice synthesis service:
+ * Offline-first Fujita Kotone Voice Service:
  *   0. Layer 0 (always-on offline authentic Kotone voice):
  *      Read-only bundled `voice-pack/` (with `manifest.json` `text` + `aliases` lookup)
- *      enabling 0ms, zero-GPU, zero-network playback for built-in quotes on any PC.
- *   1. Primary (default): Local Irodori-TTS v5 FastAPI server (`fktn` 藤田ことね + hot-swap LoRAs)
+ *      enabling 0ms, zero-GPU, zero-network playback for all 68 built-in quotes on any PC.
+ *   1. Local GPU Engine (optional, for dynamic AI chat / custom lines):
+ *      Local Irodori-TTS v5 FastAPI server (`fktn` 藤田ことね)
  *      - Endpoints: GET /health, GET /models/info, POST /voice -> 48kHz 16-bit mono PCM WAV
+ *      - Pure-Node PCM `padWavTail` post-processing (22ms raised-cosine fade + 220ms silence pad)
+ *        prevents Chromium/WASAPI buffer truncation at the end of spoken syllables.
  *      - Priority serial inference queue (concurrency 1, high > normal > precache) with
- *        per-caller abort isolation + automatic priority promotion so low-priority precache
- *        aborts NEVER poison an interactive click awaiting the same cache key.
- *   2. Cloud: Node.js native Edge-TTS WebSocket (`edge-tts-native.mjs`)
- *      - Automatic language-aware voice routing (`jaVoiceName` vs `zhVoiceName`)
- *   3. Offline Windows (opt-in via `allowSapiFallback`):
- *      PowerShell `System.Speech` SAPI with language-matched voice selection, serial concurrency
- *      cap, and guaranteed `%TEMP%/ktn-sapi-*.wav` cleanup on timeout/error/exit.
- *   4. Strictly provider-isolated SHA-256 atomic disk cache with WAV header/size validation + LRU pruning.
+ *        per-caller abort isolation + automatic priority promotion.
+ *   2. SHA-256 atomic disk cache with WAV header/size validation + LRU pruning.
  */
 
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -29,18 +25,14 @@ import {
   utimesSync,
   writeFileSync
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { synthesizeEdgeNative } from './edge-tts-native.mjs';
 
 export const DEFAULT_IRODORI_URL = 'http://127.0.0.1:5000';
 export const DEFAULT_IRODORI_MODEL = 'fktn';
 export const DEFAULT_IRODORI_STYLE = 'Neutral';
 export const DEFAULT_IRODORI_STEPS = 16;
-export const DEFAULT_IRODORI_LENGTH = 1.0;
+export const DEFAULT_IRODORI_LENGTH = 1.04;
 export const DEFAULT_IRODORI_CFG_SCALE = 5.0;
-export const DEFAULT_ZH_VOICE_NAME = 'zh-CN-XiaoyiNeural';
-export const DEFAULT_JA_VOICE_NAME = 'ja-JP-NanamiNeural';
 
 export const IRODORI_STYLES = Object.freeze([
   'Neutral',
@@ -58,24 +50,23 @@ export const IRODORI_STYLES = Object.freeze([
 ]);
 
 export const IRODORI_STYLE_LABELS = Object.freeze({
-  Neutral: 'Neutral（自然默认）',
-  Happy: 'Happy（明亮开心）',
-  Excited: 'Excited（元气兴奋）',
-  Angry: 'Angry（傲娇吐槽）',
-  Sad: 'Sad（委屈切ない）',
-  Warm: 'Warm（温柔治愈）',
-  Shy: 'Shy（害羞照れ）',
-  Whisper: 'Whisper（悄悄话/梦话）',
-  Surprised: 'Surprised（吃惊反应）',
-  Playful: 'Playful（俏皮捉弄）',
-  Troubled: 'Troubled（慌张困扰）',
-  Inner: 'Inner（内心独白/思考）'
+  Neutral: '自然默认',
+  Happy: '明亮开心',
+  Excited: '元气兴奋',
+  Angry: '傲娇吐槽',
+  Sad: '委屈失落',
+  Warm: '温柔治愈',
+  Shy: '害羞脸红',
+  Whisper: '轻声悄悄话',
+  Surprised: '吃惊反应',
+  Playful: '俏皮捉弄',
+  Troubled: '慌张困扰',
+  Inner: '小声独白'
 });
 
 const STYLE_LOOKUP_LOWER = new Map(IRODORI_STYLES.map((s) => [s.toLowerCase(), s]));
 
 export const MOOD_TO_STYLE = Object.freeze({
-  // Direct & companionship aliases
   neutral: 'Neutral',
   default: 'Neutral',
   idle: 'Neutral',
@@ -131,7 +122,7 @@ export const MOOD_TO_STYLE = Object.freeze({
   thinking: 'Inner',
   work_thinking: 'Inner',
 
-  // 10 Kotone daily actions
+  // Kotone daily actions
   idol_wink_kiss: 'Happy',
   wave_glowstick: 'Excited',
   peek_passbook: 'Playful',
@@ -144,22 +135,11 @@ export const MOOD_TO_STYLE = Object.freeze({
   wrap_gift: 'Warm'
 });
 
-export const PRESET_VOICES = Object.freeze([
-  { id: 'ja-JP-NanamiNeural', label: 'Nanami（清晰标准 · 日语）', lang: 'ja' },
-  { id: 'ja-JP-MayuNeural', label: 'Mayu（元气可爱 · 日语）', lang: 'ja' },
-  { id: 'ja-JP-AoiNeural', label: 'Aoi（软萌少女 · 日语）', lang: 'ja' },
-  { id: 'zh-CN-XiaoyiNeural', label: '晓伊（活泼少女 · 中文）', lang: 'zh' },
-  { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓（温暖自然 · 中文）', lang: 'zh' },
-  { id: 'zh-CN-liaoning-XiaobeiNeural', label: '晓北（俏皮东北腔 · 中文）', lang: 'zh' }
-]);
-
 const PRIORITY_RANK = Object.freeze({ precache: 0, normal: 1, high: 2 });
 const IRODORI_QUEUE_MAX_PENDING = 3;
 const IRODORI_PRECACHE_MAX_PENDING = 16;
-const SAPI_QUEUE_MAX_PENDING = 3;
 const DEFAULT_MAX_QUEUE_WAIT_MS = 15_000;
 const IRODORI_TIMEOUT_MS = 45_000;
-const EDGE_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_CACHE_FILES = 200;
 const DEFAULT_MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB
 
@@ -179,36 +159,24 @@ export function cleanTextForTts(text, { language } = {}) {
   const isJa = language === 'ja' || (!language && hasJapaneseKana(s));
   const codePlaceholder = isJa ? 'コードは省略でーす' : '代码略';
 
-  // Fenced code blocks -> localized spoken placeholder
   s = s.replace(/```[\s\S]*?```/g, ` ${codePlaceholder} `);
-
-  // Inline code: unwrap short snippets, replace very long ones
   s = s.replace(/`([^`\n]+)`/g, (_m, inner) => {
     const trimmed = String(inner || '').trim();
     if (!trimmed) return '';
     return trimmed.length > 48 ? ` ${codePlaceholder} ` : trimmed;
   });
 
-  // Markdown images and links
   s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ');
   s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-
-  // Bare URLs
   s = s.replace(/\bhttps?:\/\/[^\s<>()]+/gi, ' ');
   s = s.replace(/\bwww\.[^\s<>()]+/gi, ' ');
-
-  // Markdown headings, blockquotes, and list markers
   s = s.replace(/^\s{0,3}#{1,6}\s+/gm, '');
   s = s.replace(/^\s*>\s?/gm, '');
   s = s.replace(/^\s*(?:[-*+•]|\d+[.)])\s+/gm, '');
-
-  // Markdown emphasis / formatting symbols (**, *, _, ~~, stray heading #)
   s = s.replace(/(\*\*|__|~~)/g, '');
   s = s.replace(/\*/g, '');
   s = s.replace(/(?<![a-zA-Z0-9])_+|_+(?![a-zA-Z0-9])/g, '');
   s = s.replace(/(?:^|\s)#{1,6}(?=\s|$)/g, ' ');
-
-  // Strip emojis, variation selectors, ZWJ, and decorative symbols
   s = s.replace(/\p{Extended_Pictographic}/gu, '');
   s = s.replace(/[\uFE0E\uFE0F\u200D♪♡♥★☆✨🪙☀️🌙🎵🎶💫⭐🌟🔥💡⚡🔔🔕🎉🎊]/g, '');
 
@@ -224,6 +192,107 @@ export function isValidWavBuffer(buf) {
   );
 }
 
+/**
+ * Pure-Node 16-bit PCM WAV tail polish:
+ * Applies a short raised-cosine fade-out on the last `fadeMs` of PCM samples and appends
+ * `silenceMs` of clean digital zero silence so Chromium / Windows WASAPI buffers never clip
+ * the trailing syllable of synthesized speech. Non-PCM or malformed buffers pass through untouched.
+ */
+export function padWavTail(buf, { fadeMs = 22, silenceMs = 220 } = {}) {
+  if (!isValidWavBuffer(buf)) return buf;
+
+  let audioFormat = 0;
+  let numChannels = 0;
+  let sampleRate = 0;
+  let blockAlign = 0;
+  let bitsPerSample = 0;
+  let dataStart = -1;
+  let dataSize = 0;
+
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const id = buf.toString('ascii', offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    const payloadStart = offset + 8;
+    if (payloadStart > buf.length) break;
+
+    if (id === 'fmt ' && size >= 16 && payloadStart + 16 <= buf.length) {
+      audioFormat = buf.readUInt16LE(payloadStart);
+      numChannels = buf.readUInt16LE(payloadStart + 2);
+      sampleRate = buf.readUInt32LE(payloadStart + 4);
+      blockAlign = buf.readUInt16LE(payloadStart + 12);
+      bitsPerSample = buf.readUInt16LE(payloadStart + 14);
+    } else if (id === 'data') {
+      dataStart = payloadStart;
+      dataSize = Math.min(size, buf.length - payloadStart);
+      break;
+    }
+
+    const paddedSize = size + (size & 1);
+    offset = payloadStart + paddedSize;
+  }
+
+  if (
+    audioFormat !== 1 ||
+    bitsPerSample !== 16 ||
+    numChannels < 1 ||
+    numChannels > 8 ||
+    sampleRate < 8000 ||
+    sampleRate > 192000 ||
+    blockAlign !== numChannels * 2 ||
+    dataStart < 0 ||
+    dataSize < blockAlign
+  ) {
+    return buf;
+  }
+
+  const totalFrames = Math.floor(dataSize / blockAlign);
+  const safeFadeMs = Math.max(0, Number(fadeMs) || 0);
+  const safeSilenceMs = Math.max(0, Number(silenceMs) || 0);
+  const fadeFrames = Math.min(totalFrames, Math.round(sampleRate * (safeFadeMs / 1000)));
+  const padFrames = Math.round(sampleRate * (safeSilenceMs / 1000));
+
+  if (fadeFrames === 0 && padFrames === 0) return buf;
+
+  const origPcmBytes = totalFrames * blockAlign;
+  const outPcmBytes = (totalFrames + padFrames) * blockAlign;
+  const outBuf = Buffer.alloc(44 + outPcmBytes);
+
+  // Canonical 44-byte PCM WAV header
+  outBuf.write('RIFF', 0, 4, 'ascii');
+  outBuf.writeUInt32LE(36 + outPcmBytes, 4);
+  outBuf.write('WAVE', 8, 4, 'ascii');
+  outBuf.write('fmt ', 12, 4, 'ascii');
+  outBuf.writeUInt32LE(16, 16);
+  outBuf.writeUInt16LE(1, 20);
+  outBuf.writeUInt16LE(numChannels, 22);
+  outBuf.writeUInt32LE(sampleRate, 24);
+  outBuf.writeUInt32LE(sampleRate * blockAlign, 28);
+  outBuf.writeUInt16LE(blockAlign, 32);
+  outBuf.writeUInt16LE(16, 34);
+  outBuf.write('data', 36, 4, 'ascii');
+  outBuf.writeUInt32LE(outPcmBytes, 40);
+
+  // Copy original PCM samples; trailing `padFrames * blockAlign` bytes are already zeroed (silence)
+  buf.copy(outBuf, 44, dataStart, dataStart + origPcmBytes);
+
+  if (fadeFrames > 0) {
+    const startFrame = totalFrames - fadeFrames;
+    for (let i = 0; i < fadeFrames; i++) {
+      const gain = 0.5 * (1 + Math.cos((Math.PI * (i + 1)) / fadeFrames));
+      const frameByteOffset = 44 + (startFrame + i) * blockAlign;
+      for (let ch = 0; ch < numChannels; ch++) {
+        const sampleOff = frameByteOffset + ch * 2;
+        const sample = outBuf.readInt16LE(sampleOff);
+        const scaled = Math.max(-32768, Math.min(32767, Math.round(sample * gain)));
+        outBuf.writeInt16LE(scaled, sampleOff);
+      }
+    }
+  }
+
+  return outBuf;
+}
+
 export function mapMoodToIrodoriStyle(input, fallback = DEFAULT_IRODORI_STYLE) {
   const safeFallback = STYLE_LOOKUP_LOWER.get(String(fallback || '').trim().toLowerCase()) || DEFAULT_IRODORI_STYLE;
   if (!input) return safeFallback;
@@ -231,7 +300,6 @@ export function mapMoodToIrodoriStyle(input, fallback = DEFAULT_IRODORI_STYLE) {
   if (!raw) return safeFallback;
   if (STYLE_LOOKUP_LOWER.has(raw)) return STYLE_LOOKUP_LOWER.get(raw);
   if (MOOD_TO_STYLE[raw]) return MOOD_TO_STYLE[raw];
-  // Fuzzy prefix/substring match for companion moods & actions
   if (raw.includes('wake')) return 'Warm';
   if (raw.includes('sleep') || raw.includes('whisper')) return 'Whisper';
   if (raw.includes('error') || raw.includes('trouble')) return 'Troubled';
@@ -243,30 +311,6 @@ export function mapMoodToIrodoriStyle(input, fallback = DEFAULT_IRODORI_STYLE) {
   if (raw.includes('surpris') || raw.includes('dizzy') || raw.includes('dangle')) return 'Surprised';
   if (raw.includes('think')) return 'Inner';
   return safeFallback;
-}
-
-/**
- * Selects the optimal Edge-TTS voice name for the cleaned text language.
- * Prevents Chinese text from being spoken by a Japanese voice (and vice versa)
- * unless caller explicitly pins `explicitVoice: true`.
- */
-export function resolveEdgeVoiceName(cleanedText, {
-  voiceName,
-  jaVoiceName,
-  zhVoiceName,
-  explicitVoice = false
-} = {}) {
-  const rawVoice = String(voiceName || '').trim();
-  const safeJa = String(jaVoiceName || '').trim() || (rawVoice.startsWith('ja-') ? rawVoice : DEFAULT_JA_VOICE_NAME);
-  const safeZh = String(zhVoiceName || '').trim() || (rawVoice.startsWith('zh-') ? rawVoice : DEFAULT_ZH_VOICE_NAME);
-
-  if (explicitVoice && rawVoice) return rawVoice;
-
-  const isJa = hasJapaneseKana(cleanedText);
-  if (isJa) {
-    return rawVoice.startsWith('ja-') ? rawVoice : safeJa;
-  }
-  return rawVoice.startsWith('zh-') ? rawVoice : safeZh;
 }
 
 function normalizeBaseUrl(url) {
@@ -311,7 +355,6 @@ function atomicWriteFile(outPath, buf) {
     renameSync(tmp, outPath);
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* ignore */ }
-    // Fallback direct write on transient Windows rename lock
     try {
       writeFileSync(outPath, buf);
     } catch {
@@ -382,7 +425,7 @@ export async function checkIrodoriHealth(url = DEFAULT_IRODORI_URL) {
     return {
       ok: false,
       url: baseUrl,
-      error: err?.name === 'TimeoutError' ? '连接超时（请确认 Irodori-TTS 服务已启动）' : (err?.message || String(err)),
+      error: err?.name === 'TimeoutError' ? '连接超时（本地语音服务未响应）' : (err?.message || String(err)),
       models: [],
       modelDetails: []
     };
@@ -396,128 +439,9 @@ export function createVoiceService({
   maxCacheBytes = DEFAULT_MAX_CACHE_BYTES
 }) {
   mkdirSync(cacheDir, { recursive: true });
-  const inFlight = new Map();
-  const irodoriInFlight = new Map(); // cacheKey -> sharedJob (with per-caller abort isolation + priority promotion)
-
-  // SAPI serial queue + temp WAV leak guard
-  let sapiRunning = false;
-  const sapiQueue = [];
-  const activeSapiTmpFiles = new Set();
-  const activeSapiProcs = new Set();
-
-  function safeUnlink(filePath) {
-    if (!filePath) return;
-    try {
-      if (existsSync(filePath)) unlinkSync(filePath);
-    } catch {
-      // Ignore locked or already-removed file
-    } finally {
-      activeSapiTmpFiles.delete(filePath);
-    }
-  }
-
-  const onProcessExitCleanup = () => {
-    for (const proc of activeSapiProcs) {
-      try { proc.kill(); } catch { /* ignore */ }
-    }
-    activeSapiProcs.clear();
-    for (const f of [...activeSapiTmpFiles]) {
-      safeUnlink(f);
-    }
-  };
-  process.once('exit', onProcessExitCleanup);
-
-  function synthesizeWindowsSapiRaw(text, { rate = 1 } = {}) {
-    return new Promise((resolve, reject) => {
-      if (process.platform !== 'win32') {
-        return reject(new Error('Windows SAPI is only available on win32'));
-      }
-      const tempRoot = process.env.TEMP || process.env.TMP || tmpdir() || '.';
-      const tmpWav = join(
-        tempRoot,
-        `ktn-sapi-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`
-      );
-      activeSapiTmpFiles.add(tmpWav);
-
-      const safeRate = Math.max(-10, Math.min(10, Math.round(Number.isFinite(Number(rate)) ? Number(rate) : 1)));
-      const targetLangPrefix = hasJapaneseKana(text) ? 'ja' : 'zh';
-      const psScript = [
-        'Add-Type -AssemblyName System.Speech',
-        '$text = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:KTN_SAPI_TEXT_B64))',
-        '$out = $env:KTN_SAPI_OUT',
-        '$lang = $env:KTN_SAPI_LANG',
-        '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer',
-        'try {',
-        '  $match = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name.StartsWith($lang, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1',
-        '  if ($null -ne $match) { $s.SelectVoice($match.VoiceInfo.Name) }',
-        '} catch {}',
-        '$s.Rate = [int]$env:KTN_SAPI_RATE',
-        '$s.SetOutputToWaveFile($out)',
-        '$s.Speak($text)',
-        '$s.Dispose()'
-      ].join('; ');
-
-      let proc = null;
-      proc = execFile(
-        'powershell',
-        ['-NoProfile', '-NonInteractive', '-Command', psScript],
-        {
-          timeout: 15_000,
-          windowsHide: true,
-          env: {
-            ...process.env,
-            KTN_SAPI_TEXT_B64: Buffer.from(text, 'utf8').toString('base64'),
-            KTN_SAPI_OUT: tmpWav,
-            KTN_SAPI_RATE: String(safeRate),
-            KTN_SAPI_LANG: targetLangPrefix
-          }
-        },
-        (err) => {
-          if (proc) activeSapiProcs.delete(proc);
-          if (err || !existsSync(tmpWav)) {
-            safeUnlink(tmpWav);
-            return reject(err || new Error('Windows SAPI synthesis failed'));
-          }
-          try {
-            const buf = readFileSync(tmpWav);
-            safeUnlink(tmpWav);
-            if (!isValidWavBuffer(buf)) return reject(new Error('Windows SAPI produced invalid/empty WAV'));
-            resolve(buf);
-          } catch (readErr) {
-            safeUnlink(tmpWav);
-            reject(readErr);
-          }
-        }
-      );
-      if (proc) activeSapiProcs.add(proc);
-    });
-  }
-
-  function runInSapiQueue(taskFn) {
-    if (sapiRunning && sapiQueue.length >= SAPI_QUEUE_MAX_PENDING) {
-      return Promise.reject(new Error('Windows SAPI 队列已满，请稍后再试'));
-    }
-    return new Promise((resolve, reject) => {
-      sapiQueue.push({ taskFn, resolve, reject });
-      drainSapiQueue();
-    });
-  }
-
-  function drainSapiQueue() {
-    if (sapiRunning || sapiQueue.length === 0) return;
-    const item = sapiQueue.shift();
-    sapiRunning = true;
-    Promise.resolve()
-      .then(() => item.taskFn())
-      .then(item.resolve, item.reject)
-      .finally(() => {
-        sapiRunning = false;
-        drainSapiQueue();
-      });
-  }
+  const irodoriInFlight = new Map();
 
   // Layer 0: Always-available read-only offline bundled voice pack (`voice-pack/manifest.json`)
-  // Supports `entry.text` AND optional `entry.aliases[]` so rephrased/updated lines still hit 0ms offline!
   const bundledExactMap = new Map();
   const bundledTextMap = new Map();
   const bundledAnyExactMap = new Map();
@@ -556,7 +480,6 @@ export function createVoiceService({
             }
           }
         }
-        // Optional top-level alias map: { "alias text": "relative/file.mp3" | "target text" }
         if (parsed?.aliases && typeof parsed.aliases === 'object') {
           const defaultModel = String(parsed?.model || DEFAULT_IRODORI_MODEL).trim() || DEFAULT_IRODORI_MODEL;
           for (const [aliasText, target] of Object.entries(parsed.aliases)) {
@@ -598,7 +521,6 @@ export function createVoiceService({
   }
 
   // Priority serial inference queue for local Irodori-TTS GPU protection (concurrency = 1)
-  // Order: high > normal > precache. High/normal always jump ahead of precache.
   let irodoriRunning = false;
   const irodoriQueues = {
     high: [],
@@ -785,7 +707,6 @@ export function createVoiceService({
           continue;
         }
         if (!st.isFile()) continue;
-        // Clean up orphaned partial files older than 5 minutes
         if (name.endsWith('.part')) {
           if (now - st.mtimeMs > 5 * 60_000) {
             try { unlinkSync(full); } catch { /* ignore */ }
@@ -801,7 +722,6 @@ export function createVoiceService({
         return { pruned: 0, remaining: entries.length, totalBytes };
       }
 
-      // Oldest mtime first (LRU)
       entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
       let pruned = 0;
       let remaining = entries.length;
@@ -822,7 +742,6 @@ export function createVoiceService({
     }
   }
 
-  // Run one lazy prune on startup
   pruneCache();
 
   function buildResult({ cached, provider, buffer, style }) {
@@ -850,15 +769,10 @@ export function createVoiceService({
     if (!existsSync(outPath)) return null;
     try {
       const buf = readFileSync(outPath);
-      if (provider === 'irodori' || provider === 'sapi') {
-        if (!isValidWavBuffer(buf)) {
-          try { unlinkSync(outPath); } catch { /* ignore */ }
-          return null;
-        }
-      } else if (buf.length <= 44) {
+      if (!isValidWavBuffer(buf)) {
+        try { unlinkSync(outPath); } catch { /* ignore */ }
         return null;
       }
-      // Touch mtime for LRU freshness
       const now = new Date();
       try { utimesSync(outPath, now, now); } catch { /* ignore */ }
       return buildResult({ cached: true, provider, buffer: buf, style });
@@ -888,7 +802,7 @@ export function createVoiceService({
       length,
       steps,
       cfgScale,
-      keyPayload: (cleaned) => `irodori|${model}|${style}|${length.toFixed(2)}|${steps}|${cfgScale.toFixed(2)}|${cleaned}`
+      keyPayload: (cleaned) => `irodori|v2|${model}|${style}|${length.toFixed(2)}|${steps}|${cfgScale.toFixed(2)}|${cleaned}`
     };
   }
 
@@ -918,82 +832,12 @@ export function createVoiceService({
         throw new Error(`Irodori-TTS HTTP ${res.status}: ${detail.slice(0, 160)}`);
       }
       const arrBuf = await res.arrayBuffer();
-      const buf = Buffer.from(arrBuf);
-      if (!isValidWavBuffer(buf)) {
+      const rawBuf = Buffer.from(arrBuf);
+      if (!isValidWavBuffer(rawBuf)) {
         throw new Error('Irodori-TTS returned invalid WAV audio');
       }
-      return buf;
+      return padWavTail(rawBuf, { fadeMs: 22, silenceMs: 220 });
     };
-  }
-
-  async function synthesizeSapiCached(cleaned, { rate = 1 } = {}) {
-    const safeRate = Math.max(-10, Math.min(10, Math.round(Number.isFinite(Number(rate)) ? Number(rate) : 1)));
-    const langTag = hasJapaneseKana(cleaned) ? 'ja' : 'zh';
-    const { cacheKey, outPath } = makeCachePath('sapi', `sapi|${langTag}|${safeRate}|${cleaned}`);
-    const hit = tryReadCache(outPath, 'sapi');
-    if (hit) return hit;
-
-    if (inFlight.has(cacheKey)) return inFlight.get(cacheKey);
-    const job = (async () => {
-      try {
-        const buf = await runInSapiQueue(() => synthesizeWindowsSapiRaw(cleaned, { rate: safeRate }));
-        if (!isValidWavBuffer(buf)) {
-          throw new Error('Windows SAPI produced invalid WAV audio');
-        }
-        atomicWriteFile(outPath, buf);
-        pruneCache();
-        return buildResult({ cached: false, provider: 'sapi', buffer: buf });
-      } finally {
-        inFlight.delete(cacheKey);
-      }
-    })();
-    inFlight.set(cacheKey, job);
-    return job;
-  }
-
-  async function synthesizeEdgeCached(cleaned, {
-    voiceName,
-    jaVoiceName,
-    zhVoiceName,
-    explicitVoice = false,
-    rate,
-    allowSapiFallback = false
-  }) {
-    const safeVoice = resolveEdgeVoiceName(cleaned, { voiceName, jaVoiceName, zhVoiceName, explicitVoice });
-    const safeRate = typeof rate === 'string' && /^[+-]?\d+%$/.test(rate) ? rate : '+0%';
-    const { cacheKey, outPath } = makeCachePath('edge', `edge|${safeVoice}|${safeRate}|${cleaned}`);
-    const hit = tryReadCache(outPath, 'edge');
-    if (hit) return hit;
-
-    if (inFlight.has(cacheKey)) return inFlight.get(cacheKey);
-    const job = (async () => {
-      try {
-        try {
-          const buf = await synthesizeEdgeNative({
-            text: cleaned,
-            voice: safeVoice,
-            rate: safeRate,
-            timeoutMs: EDGE_TIMEOUT_MS
-          });
-          if (!buf || buf.length < 64) {
-            throw new Error('Edge-TTS returned empty audio');
-          }
-          atomicWriteFile(outPath, buf);
-          pruneCache();
-          return buildResult({ cached: false, provider: 'edge', buffer: buf });
-        } catch (edgeErr) {
-          // NEVER write SAPI fallback audio into Edge's cache path!
-          if (allowSapiFallback && process.platform === 'win32') {
-            return await synthesizeSapiCached(cleaned);
-          }
-          throw edgeErr;
-        }
-      } finally {
-        inFlight.delete(cacheKey);
-      }
-    })();
-    inFlight.set(cacheKey, job);
-    return job;
   }
 
   function attachCallerToSharedIrodoriJob(sharedJob, { priority, maxQueueWaitMs, signal, fallbackCtx }) {
@@ -1009,7 +853,6 @@ export function createVoiceService({
     };
     sharedJob.callers.add(caller);
 
-    // Promote queued precache/normal job immediately if an interactive caller joins
     if (PRIORITY_RANK[caller.priority] > PRIORITY_RANK[sharedJob.priority]) {
       sharedJob.priority = caller.priority;
       promoteQueueItem(sharedJob.queueItem, caller.priority, maxQueueWaitMs);
@@ -1029,7 +872,6 @@ export function createVoiceService({
         caller.onAbort = () => {
           caller.aborted = true;
           cleanupCaller();
-          // Abort underlying GPU inference ONLY when NO active callers remain!
           if (sharedJob.callers.size === 0 && !sharedJob.finished) {
             try { sharedJob.internalAbort.abort(); } catch { /* ignore */ }
           }
@@ -1048,7 +890,7 @@ export function createVoiceService({
           settled = true;
           resolveCaller(res);
         },
-        async (irodoriErr) => {
+        (irodoriErr) => {
           cleanupCaller();
           if (settled) return;
           if (caller.aborted || signal?.aborted) {
@@ -1056,42 +898,17 @@ export function createVoiceService({
             resolveCaller(null);
             return;
           }
-          // Per-caller offline fallback resolution (so precache `fallbackToEdge: false` never blocks interactive Edge fallback)
           const offlineMode = String(fallbackCtx.offlineFallbackMode || '').trim().toLowerCase();
-          const allowEdgeFallback = fallbackCtx.explicitFallbackToEdge !== undefined
-            ? Boolean(fallbackCtx.explicitFallbackToEdge)
-            : (offlineMode === 'edge' || (offlineMode === '' && Boolean(fallbackCtx.legacyFallbackToEdge)));
-
-          if (allowEdgeFallback) {
-            try {
-              const edgeRes = await synthesizeEdgeCached(fallbackCtx.cleaned, {
-                voiceName: fallbackCtx.voiceName,
-                jaVoiceName: fallbackCtx.jaVoiceName,
-                zhVoiceName: fallbackCtx.zhVoiceName,
-                rate: fallbackCtx.rate,
-                allowSapiFallback: fallbackCtx.allowSapiFallback
-              });
-              settled = true;
-              resolveCaller(edgeRes);
-              return;
-            } catch (edgeErr) {
-              settled = true;
-              rejectCaller(edgeErr);
-              return;
-            }
-          }
-
-          if (offlineMode === 'silent' && fallbackCtx.throwOnOffline !== true) {
+          if ((offlineMode === 'silent' || offlineMode === 'bundled-only') && fallbackCtx.throwOnOffline !== true) {
             settled = true;
             resolveCaller(null);
             return;
           }
-
           settled = true;
           const reason = irodoriErr?.name === 'TimeoutError'
             ? '推理超时 (45s)'
             : (irodoriErr?.message || String(irodoriErr));
-          rejectCaller(new Error(`Irodori-TTS 合成失败（${fallbackCtx.url}，请确认本地模型服务已启动）：${reason}`));
+          rejectCaller(new Error(`Irodori-TTS 合成失败（${fallbackCtx.url}，请确认本地语音服务已启动）：${reason}`));
         }
       );
     });
@@ -1106,7 +923,6 @@ export function createVoiceService({
 
     if (signal?.aborted) return null;
 
-    // Layer 0: Always check bundled authentic voice-pack unless explicitly bypassed
     if (opts.bypassBundled !== true) {
       const bundledHit = tryReadBundledVoice(model, style, cleaned);
       if (bundledHit) return bundledHit;
@@ -1117,17 +933,9 @@ export function createVoiceService({
     if (hit) return hit;
 
     const fallbackCtx = {
-      cleaned,
       url,
       offlineFallbackMode: opts.offlineFallbackMode ?? cfg.offlineFallbackMode ?? '',
-      explicitFallbackToEdge: opts.fallbackToEdge,
-      legacyFallbackToEdge: cfg.irodoriFallbackToEdge,
-      throwOnOffline: opts.throwOnOffline,
-      voiceName: opts.voiceName || cfg.voiceName,
-      jaVoiceName: opts.jaVoiceName || cfg.jaVoiceName,
-      zhVoiceName: opts.zhVoiceName || cfg.zhVoiceName,
-      rate: opts.rate || cfg.rate || '+0%',
-      allowSapiFallback: Boolean(opts.allowSapiFallback ?? cfg.allowSapiFallback)
+      throwOnOffline: opts.throwOnOffline
     };
 
     if (irodoriInFlight.has(cacheKey)) {
@@ -1164,7 +972,6 @@ export function createVoiceService({
 
     sharedJob.promise = rawQueuePromise
       .then((buf) => {
-        // Expired in queue or aborted when all callers dropped -> return null without caching
         if (buf === null) return null;
         if (!isValidWavBuffer(buf)) {
           throw new Error('Irodori-TTS returned invalid WAV audio');
@@ -1180,21 +987,16 @@ export function createVoiceService({
         }
       });
 
-    // Suppress unhandled rejection if all callers abort before the fetch settles
     sharedJob.promise.catch(() => {});
     irodoriInFlight.set(cacheKey, sharedJob);
 
     return attachCallerToSharedIrodoriJob(sharedJob, { priority, maxQueueWaitMs, signal, fallbackCtx });
   }
 
-  function listVoices() {
-    return PRESET_VOICES;
-  }
-
   /**
    * Supports both calling styles:
    *   1. synthesize(text, voiceCfg, options)
-   *   2. synthesize({ text, provider, voiceName, rate, style, mood, priority, maxQueueWaitMs, irodoriUrl, ... })
+   *   2. synthesize({ text, style, mood, priority, maxQueueWaitMs, irodoriUrl, ... })
    */
   function synthesize(textOrParams, voiceCfgArg = null, optionsArg = null) {
     let rawText = '';
@@ -1222,9 +1024,6 @@ export function createVoiceService({
       return Promise.reject(new Error('Empty text for TTS'));
     }
 
-    // Layer 0: Bundled authentic offline voice-pack is always checked first across all providers
-    // unless caller explicitly opts out (e.g. testing Edge/SAPI voice in Settings).
-    const provider = String(opts.provider || cfg.provider || 'irodori').trim().toLowerCase();
     if (opts.bypassBundled !== true) {
       const resolvedForBundle = resolveIrodoriParams(cfg, opts);
       let bundledHit = tryReadBundledVoice(resolvedForBundle.model, resolvedForBundle.style, cleaned);
@@ -1239,34 +1038,15 @@ export function createVoiceService({
       }
     }
 
-    if (provider === 'sapi') {
-      return synthesizeSapiCached(cleaned, { rate: opts.sapiRate ?? cfg.sapiRate ?? 1 });
-    }
-    if (provider === 'edge') {
-      return synthesizeEdgeCached(cleaned, {
-        voiceName: opts.voiceName || cfg.voiceName,
-        jaVoiceName: opts.jaVoiceName || cfg.jaVoiceName,
-        zhVoiceName: opts.zhVoiceName || cfg.zhVoiceName,
-        explicitVoice: Boolean(opts.explicitVoice),
-        rate: opts.rate || cfg.rate || '+0%',
-        allowSapiFallback: Boolean(opts.allowSapiFallback ?? cfg.allowSapiFallback)
-      });
-    }
     return synthesizeIrodoriCached(cleaned, cfg, opts);
   }
 
-  /**
-   * Background precacher for common quotes/events.
-   * Checks Layer 0 bundled voice-pack & disk cache first; synthesizes misses sequentially at
-   * `'precache'` priority with brief yields between entries and full AbortSignal support.
-   */
   async function precacheQuotes(entries, voiceCfg = {}, { signal = null, yieldMs = 40 } = {}) {
     const list = Array.isArray(entries) ? entries : [];
     const stats = { total: list.length, cached: 0, synthesized: 0, failed: 0 };
     if (list.length === 0) return stats;
 
     const cfg = voiceCfg && typeof voiceCfg === 'object' ? voiceCfg : {};
-    const provider = String(cfg.provider || 'irodori').trim().toLowerCase();
 
     for (const rawEntry of list) {
       if (signal?.aborted) break;
@@ -1280,45 +1060,28 @@ export function createVoiceService({
 
       const styleOpt = entry.style ?? entry.mood ?? entry.tag;
       try {
-        if (provider === 'irodori') {
-          const resolved = resolveIrodoriParams(cfg, { style: styleOpt, mood: entry.mood ?? entry.tag });
-          const { outPath } = makeCachePath('irodori', resolved.keyPayload(cleaned));
-          const existing = tryReadBundledVoice(resolved.model, resolved.style, cleaned) || tryReadCache(outPath, 'irodori', resolved.style);
-          if (existing) {
-            stats.cached += 1;
-            if (yieldMs > 0) await sleepAbortable(Math.min(yieldMs, 10), signal);
-            continue;
-          }
+        const resolved = resolveIrodoriParams(cfg, { style: styleOpt, mood: entry.mood ?? entry.tag });
+        const { outPath } = makeCachePath('irodori', resolved.keyPayload(cleaned));
+        const existing = tryReadBundledVoice(resolved.model, resolved.style, cleaned) || tryReadCache(outPath, 'irodori', resolved.style);
+        if (existing) {
+          stats.cached += 1;
+          if (yieldMs > 0) await sleepAbortable(Math.min(yieldMs, 10), signal);
+          continue;
+        }
 
-          const res = await synthesizeIrodoriCached(cleaned, cfg, {
-            style: resolved.style,
-            priority: 'precache',
-            maxQueueWaitMs: 60_000,
-            signal,
-            fallbackToEdge: false
-          });
-          if (signal?.aborted) break;
-          if (res) {
-            if (res.cached) stats.cached += 1;
-            else stats.synthesized += 1;
-          } else {
-            stats.failed += 1;
-          }
+        const res = await synthesizeIrodoriCached(cleaned, cfg, {
+          style: resolved.style,
+          priority: 'precache',
+          maxQueueWaitMs: 60_000,
+          signal,
+          offlineFallbackMode: 'silent'
+        });
+        if (signal?.aborted) break;
+        if (res) {
+          if (res.cached) stats.cached += 1;
+          else stats.synthesized += 1;
         } else {
-          const res = await synthesize(cleaned, cfg, {
-            style: styleOpt,
-            mood: entry.mood ?? entry.tag,
-            priority: 'precache',
-            signal,
-            allowSapiFallback: false
-          });
-          if (signal?.aborted) break;
-          if (res) {
-            if (res.cached) stats.cached += 1;
-            else stats.synthesized += 1;
-          } else {
-            stats.failed += 1;
-          }
+          stats.failed += 1;
         }
       } catch {
         if (signal?.aborted) break;
@@ -1345,12 +1108,10 @@ export function createVoiceService({
   }
 
   function dispose() {
-    process.removeListener('exit', onProcessExitCleanup);
-    onProcessExitCleanup();
+    // Nothing persistent to tear down
   }
 
   return {
-    listVoices,
     synthesize,
     precacheQuotes,
     checkIrodoriHealth,
@@ -1358,10 +1119,10 @@ export function createVoiceService({
     pruneCache,
     hasBundledVoice,
     mapMoodToIrodoriStyle,
-    resolveEdgeVoiceName,
     cleanTextForTts,
     hasJapaneseKana,
     isValidWavBuffer,
+    padWavTail,
     dispose,
     IRODORI_STYLES
   };

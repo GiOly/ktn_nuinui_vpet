@@ -12,9 +12,8 @@ import { createStateMachine } from '../src/core/state-machine.mjs';
 import { createConfigStore } from '../src/main/config-store.mjs';
 import { buildDesktopGeometry, clampHullPosition } from '../src/main/display-geometry.mjs';
 import { createAiService, parseReplyDirectives } from '../src/main/services/ai-service.mjs';
-import { synthesizeEdgeNative } from '../src/main/services/edge-tts-native.mjs';
 import { createIrodoriManager, resolveDefaultIrodoriPaths } from '../src/main/services/irodori-manager.mjs';
-import { createVoiceService, mapMoodToIrodoriStyle } from '../src/main/services/voice-service.mjs';
+import { createVoiceService, mapMoodToIrodoriStyle, padWavTail } from '../src/main/services/voice-service.mjs';
 import { createAnimPlayer } from '../src/renderer/anim-player.mjs';
 import { createParticleSystem } from '../src/renderer/particles.mjs';
 
@@ -282,90 +281,20 @@ test('Irodori-TTS HTTP integration: health, models, style mapping, serial queue,
 });
 
 // ============================================================================
-// 2. Edge-TTS Frame Parsing (Fragmented Continuation + Ping) & Timestamp Fix
+// 2. Voice Tail-Safety Guard (padWavTail prevents syllable cutoff on WASAPI)
 // ============================================================================
-test('Edge-TTS native client fixes X-Timestamp GMTZ bug and reassembles fragmented WS continuation frames', async () => {
-  const originalConnect = tls.connect;
-  const sentRawChunks = [];
-
-  class FakeTlsSocket extends EventEmitter {
-    constructor() {
-      super();
-      this.destroyed = false;
-      this.upgraded = false;
-    }
-    write(chunk) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
-      sentRawChunks.push(buf);
-      if (!this.upgraded && buf.toString('utf8').startsWith('GET ')) {
-        this.upgraded = true;
-        queueMicrotask(() => {
-          this.emit('data', Buffer.from('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'));
-          // Once client writes config + ssml frames, feed fragmented binary audio + interleaved ping + turn.end
-          setTimeout(() => {
-            const audioHeader = Buffer.from('X-RequestId:req1\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n\r\n', 'utf8');
-            const headerLenBuf = Buffer.alloc(2);
-            headerLenBuf.writeUInt16BE(audioHeader.length, 0);
-            const fullBinaryPayload = Buffer.concat([
-              headerLenBuf,
-              audioHeader,
-              Buffer.from('MP3_PART_ONE_'),
-              Buffer.from('MP3_PART_TWO_'),
-              Buffer.from('MP3_PART_THREE')
-            ]);
-
-            // Split across 3 RFC 6455 fragments (FIN=0 op=0x02 -> Ping op=0x09 -> FIN=0 op=0x00 -> FIN=1 op=0x00)
-            const split1 = headerLenBuf.length + audioHeader.length + 13;
-            const split2 = split1 + 13;
-            const frag1 = encodeServerWsFrame({ fin: false, opcode: 0x02, payload: fullBinaryPayload.subarray(0, split1) });
-            const ping = encodeServerWsFrame({ fin: true, opcode: 0x09, payload: Buffer.from('ping-body') });
-            const frag2 = encodeServerWsFrame({ fin: false, opcode: 0x00, payload: fullBinaryPayload.subarray(split1, split2) });
-            const frag3 = encodeServerWsFrame({ fin: true, opcode: 0x00, payload: fullBinaryPayload.subarray(split2) });
-            const turnEnd = encodeServerWsFrame({ fin: true, opcode: 0x01, payload: Buffer.from('X-RequestId:req1\r\nPath:turn.end\r\n\r\n') });
-
-            this.emit('data', Buffer.concat([frag1, ping, frag2, frag3, turnEnd]));
-          }, 15);
-        });
-      }
-      return true;
-    }
-    destroy() {
-      this.destroyed = true;
-    }
-  }
-
-  tls.connect = () => {
-    const sock = new FakeTlsSocket();
-    queueMicrotask(() => sock.emit('secureConnect'));
-    return sock;
-  };
-
-  try {
-    const audioBuf = await synthesizeEdgeNative({
-      text: 'テスト音声です',
-      voice: 'ja-JP-NanamiNeural',
-      rate: '+5%',
-      timeoutMs: 3000
-    });
-
-    assert.equal(audioBuf.toString('utf8'), 'MP3_PART_ONE_MP3_PART_TWO_MP3_PART_THREE');
-
-    // Decode all WS frames sent by client (after the initial HTTP upgrade request)
-    const wsBytes = Buffer.concat(sentRawChunks.slice(1));
-    const clientFrames = decodeClientWsFrames(wsBytes);
-    const textPayloads = clientFrames.filter((f) => f.opcode === 0x01).map((f) => f.payload.toString('utf8'));
-    const pongFrames = clientFrames.filter((f) => f.opcode === 0x0a);
-
-    assert.ok(textPayloads.length >= 2, 'expected speech.config and ssml text frames');
-    for (const msg of textPayloads) {
-      assert.match(msg, /X-Timestamp:[^\r\n]+GMT\r\n/, `expected valid GMT X-Timestamp, got:\n${msg}`);
-      assert.ok(!msg.includes('GMTZ'), `X-Timestamp must NEVER contain malformed GMTZ:\n${msg}`);
-    }
-    assert.equal(pongFrames.length, 1, 'expected Pong reply to interleaved server Ping');
-    assert.equal(pongFrames[0].payload.toString('utf8'), 'ping-body');
-  } finally {
-    tls.connect = originalConnect;
-  }
+test('Voice service pads live Irodori-TTS WAV tails with cosine fade-out + 220ms zero silence', () => {
+  const raw = makeMinimalWav(4800, 0x20); // 50ms mono 48kHz PCM
+  const padded = padWavTail(raw, { fadeMs: 22, silenceMs: 220 });
+  assert.ok(padded.length > raw.length, 'padded WAV must include trailing silence');
+  assert.equal(padded.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(padded.toString('ascii', 8, 12), 'WAVE');
+  // Last 100ms of PCM must be exact zero silence
+  const tailSlice = padded.subarray(padded.length - 9600);
+  assert.equal(tailSlice.every((b) => b === 0), true, 'trailing silence must be zeroed PCM');
+  // Non-WAV input passes through cleanly without throwing
+  const bogus = Buffer.from('not-a-wav');
+  assert.equal(padWavTail(bogus), bogus);
 });
 
 // ============================================================================
@@ -448,35 +377,34 @@ test('AI service HTTP integration: whisperModel fallback, validActions filter, b
       getSkin: () => fakeSkin
     });
 
-    // 3a. whisperModel fails -> automatically retries with chatModel
-    nextReplyContent = '制作人别忘记喝水哦♪';
+    // 3a. whisperModel fails -> automatically retries with chatModel, and strips any legacy [MEME] tag cleanly
+    nextReplyContent = '制作人别忘记喝水哦♪ [MEME:idol_cheer]';
     const wRes = await aiSvc.whisper({ petId: 'main', sleeping: false });
     assert.equal(wRes.text, '制作人别忘记喝水哦♪');
+    assert.equal('meme' in wRes, false, 'whisper must not emit retired meme field');
+    assert.equal('memeUrl' in wRes, false, 'whisper must not emit retired memeUrl field');
     assert.equal(requests.length, 2);
     assert.equal(requests[0].model, 'broken-whisper-model');
     assert.equal(requests[1].model, 'chat-fallback-model');
 
-    // 3b. validActions filtering + full-width colon directive parsing
+    // 3b. validActions filtering + full-width colon directive parsing (no meme injection)
     nextReplyContent = ' [MEME：idol_cheer] [ACTION：happy_pat] ';
     const chat1 = await aiSvc.chat({ petId: 'main', text: '表演一个动作！' });
     const sysPrompt = requests[2].messages[0].content;
     assert.ok(sysPrompt.includes('happy_pat'), 'interactive action must be allowed');
-    assert.ok(sysPrompt.includes('idol_cheer'), 'interactive action must be allowed');
+    assert.ok(!sysPrompt.includes('[MEME:'), 'system prompt must NOT inject retired meme instructions');
     for (const forbidden of ['sleep_start', 'sleep_loop', 'sleep_wake', 'walk', 'crab_walk', 'work_focus', 'work_error', 'balance_0', 'dangle', 'edge_peek']) {
       assert.ok(!sysPrompt.includes(forbidden), `system prompt must filter out ${forbidden}`);
     }
     // Stripped body is empty -> MUST NOT leak raw `[MEME：...]` tag!
     assert.equal(chat1.reply.text, '');
-    assert.equal(chat1.reply.meme, 'idol_cheer');
     assert.equal(chat1.reply.action, 'happy_pat');
 
     // Direct parser test for both ASCII and full-width colons with empty body
     const parsedEmpty = parseReplyDirectives('[MEME:pout][ACTION：pout]', {
-      validMemes: ['pout'],
       validActions: ['pout']
     });
     assert.equal(parsedEmpty.text, '');
-    assert.equal(parsedEmpty.meme, 'pout');
     assert.equal(parsedEmpty.action, 'pout');
 
     // 3c. deleteRound keeps strict user/assistant alternation and persists
@@ -784,9 +712,10 @@ test('Cross-layer IPC/Preload contract is bidirectionally wired and casual edge_
   assert.ok(settingsSrc.includes('checkIrodoriHealth'), 'settings.mjs must call checkIrodoriHealth');
   assert.ok(settingsSrc.includes('listIrodoriModels'), 'settings.mjs must call listIrodoriModels');
 
-  // Dedicated turn.webm asset & seamless turn flip wiring verification
+  // Dedicated turn.webm asset folded into 小动作 category & seamless turn flip wiring verification
   const casualSkin = JSON.parse(readFileSync(resolve('skins/casual/skin.json'), 'utf8'));
-  assert.deepEqual(casualSkin.pools.turn, ['turn'], 'casual skin pools.turn must use dedicated ["turn"]');
+  assert.deepEqual(casualSkin.pools.turn, [], 'casual skin pools.turn is retired into 小动作 category');
+  assert.ok(casualSkin.pools.categories.find((c) => c.id === '小动作')?.actions.includes('turn'), 'turn must live inside 小动作 category');
   assert.equal(casualSkin.actions.turn.video, 'turn.webm');
   assert.equal(existsSync(resolve('skins/casual/assets/turn.webm')), true, 'turn.webm asset must exist on disk');
   assert.equal(casualSkin.actions.edge_peek.video, 'edge_peek.webm');

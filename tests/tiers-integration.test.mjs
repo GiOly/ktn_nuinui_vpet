@@ -675,31 +675,23 @@ test('Tier S #5: quiet-mode timed auto-expiry, indefinite mode, key dedup, 20-it
 // ---------------------------------------------------------------------------
 // 6. Config Store (hotkeys deep merge + preserveSecrets reset) & Menu Builder
 // ---------------------------------------------------------------------------
-test('Tier S #6: config-store v10 hotkeys deep merge, preserveSecrets reset (7 fields) & menu-builder quiet/clickThrough', () => {
-  // Default schema check (Config v10 single-pet pure companion)
-  assert.equal(DEFAULT_CONFIG.configVersion, 10);
+test('Tier S #6: config-store v11 defaults, preserveSecrets reset (7 fields) & menu-builder quiet/volume/clickThrough', () => {
+  // Default schema check (Config v11 single-pet pure companion)
+  assert.equal(DEFAULT_CONFIG.configVersion, 11);
   assert.equal(DEFAULT_CONFIG.skin, 'casual');
   assert.equal(DEFAULT_CONFIG.balance, undefined);
   assert.equal(DEFAULT_CONFIG.environment, undefined);
   assert.equal(DEFAULT_CONFIG.httpApiEnabled, undefined);
+  assert.equal(DEFAULT_CONFIG.hotkeys, undefined);
+  assert.deepEqual(DEFAULT_CONFIG.animationWeights, { idle: 97, move: 2, ambient: 1 });
   assert.equal(DEFAULT_CONFIG.voice.bilingualVoice, true);
   assert.equal(DEFAULT_CONFIG.voice.precacheEnabled, true);
   assert.equal(DEFAULT_CONFIG.voice.quoteVoiceEnabled, true);
-  assert.equal(DEFAULT_CONFIG.hotkeys.toggleVisible, 'CommandOrControl+Shift+K');
-  assert.equal(DEFAULT_CONFIG.hotkeys.quickChat, 'CommandOrControl+Shift+C');
-  assert.equal(DEFAULT_CONFIG.hotkeys.toggleQuiet, 'CommandOrControl+Shift+Q');
-  assert.equal(DEFAULT_CONFIG.hotkeys.toggleClickThrough, 'CommandOrControl+Shift+P');
+  assert.equal(DEFAULT_CONFIG.voice.irodoriLength, 1.04);
 
   const cfgDir = mkdtempSync(join(tmpdir(), 'ktn-tiers-cfg-'));
   try {
     const store = createConfigStore(cfgDir);
-
-    // Hotkeys deep merge preserves untouched keys
-    const afterHk = store.update({ hotkeys: { quickChat: 'CommandOrControl+Alt+C' } });
-    assert.equal(afterHk.hotkeys.quickChat, 'CommandOrControl+Alt+C');
-    assert.equal(afterHk.hotkeys.toggleVisible, 'CommandOrControl+Shift+K');
-    assert.equal(afterHk.hotkeys.toggleQuiet, 'CommandOrControl+Shift+Q');
-    assert.equal(afterHk.hotkeys.toggleClickThrough, 'CommandOrControl+Shift+P');
 
     // Populate all 7 preserved secret/path fields + custom appearance/physics
     store.update({
@@ -726,7 +718,6 @@ test('Tier S #6: config-store v10 hotkeys deep merge, preserveSecrets reset (7 f
     assert.equal(kept.scale, DEFAULT_CONFIG.scale);
     assert.equal(kept.clickThrough, false);
     assert.equal(kept.physics.gravity, DEFAULT_CONFIG.physics.gravity);
-    assert.equal(kept.hotkeys.quickChat, DEFAULT_CONFIG.hotkeys.quickChat);
     // All 7 active fields preserved
     assert.equal(kept.ai.apiKey, 'sk-ai-secret-1');
     assert.equal(kept.ai.baseUrl, 'https://custom.llm.local/v1');
@@ -749,8 +740,9 @@ test('Tier S #6: config-store v10 hotkeys deep merge, preserveSecrets reset (7 f
     rmSync(cfgDir, { recursive: true, force: true });
   }
 
-  // Menu builder: quiet submenu & click-through hotkey hint
+  // Menu builder: quiet submenu, volume submenu & click-through state
   const dispatchedQuiet = [];
+  const dispatchedVolumes = [];
   const handlers = {
     openChat() {},
     triggerWhisper() {},
@@ -758,6 +750,7 @@ test('Tier S #6: config-store v10 hotkeys deep merge, preserveSecrets reset (7 f
     triggerAction() {},
     setScale() {},
     setLanguage() {},
+    setVolume(val) { dispatchedVolumes.push(val); },
     openSettings() {},
     toggleConfig() {},
     toggleVisibility() {},
@@ -779,19 +772,25 @@ test('Tier S #6: config-store v10 hotkeys deep merge, preserveSecrets reset (7 f
   assert.ok(quietItem && Array.isArray(quietItem.submenu));
   assert.ok(quietItem.label.includes('免打扰中'));
   const quietOffItem = quietItem.submenu.find((i) => i.id === 'quiet-off');
-  assert.ok(quietOffItem && quietOffItem.label.includes('3 条暂存'));
+  assert.ok(quietOffItem && quietOffItem.label.includes('3 条消息'));
   const quietOnItem = quietItem.submenu.find((i) => i.id === 'quiet-on');
   assert.equal(quietOnItem.checked, true);
-  // Clicking checked quiet-on toggles off cleanly
   quietOnItem.click();
   assert.equal(dispatchedQuiet.at(-1).action, 'quiet-off');
   quietItem.submenu.find((i) => i.id === 'quiet-15m').click();
   assert.equal(dispatchedQuiet.at(-1).action, 'quiet-15m');
 
+  const volumeItem = menuActive.find((i) => i.id === 'volume-menu');
+  assert.ok(volumeItem && Array.isArray(volumeItem.submenu));
+  assert.ok(volumeItem.label.includes('85%'));
+  volumeItem.submenu.find((i) => i.id === 'volume-0').click();
+  assert.equal(dispatchedVolumes.at(-1), 0);
+  volumeItem.submenu.find((i) => i.id === 'volume-60').click();
+  assert.equal(dispatchedVolumes.at(-1), 0.6);
+
   const clickThroughItem = menuActive.find((i) => i.id === 'click-through');
   assert.ok(clickThroughItem, 'click-through menu item must exist');
   assert.equal(clickThroughItem.checked, true);
-  assert.ok(clickThroughItem.label.includes('Shift+P'), `click-through hint must include hotkey: ${clickThroughItem.label}`);
 });
 
 // ---------------------------------------------------------------------------
@@ -823,11 +822,11 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
     'audio:claim',
     'audio:stop',
     'voice:speak-quote',
+    'voice:set-volume',
     'quiet:set',
     'quiet:get',
     'quiet:ack',
-    'quiet:state',
-    'hotkeys:get-status'
+    'quiet:state'
   ];
   for (const ch of requiredChannels) {
     assert.ok(preload.includes(`'${ch}'`), `preload.cjs must wire channel ${ch}`);
@@ -851,12 +850,12 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
   assert.ok(chatJs.includes('api.claimAudioChannel') && chatJs.includes('api.onAudioStop'), 'chat.mjs must enforce single audio channel');
   assert.ok(chatJs.includes('jaText'), 'chat.mjs must propagate bilingual jaText for single-message speech');
 
-  assert.ok(settingsJs.includes('api.getHotkeyStatus') && settingsJs.includes('api.setQuietMode') && settingsJs.includes('api.onQuietState'));
+  assert.ok(settingsJs.includes('api.setVolume') && settingsJs.includes('api.setQuietMode') && settingsJs.includes('api.onQuietState'));
   assert.ok(settingsJs.includes('deferredCount'), 'settings.mjs must read quiet-mode deferredCount');
   assert.ok(settingsJs.includes('bilingualVoice') && settingsJs.includes('precacheEnabled') && settingsJs.includes('quoteVoiceEnabled'));
   assert.ok(settingsHtml.includes('v-bilingual') && settingsHtml.includes('v-precache') && settingsHtml.includes('v-quote-voice'));
-  assert.ok(settingsHtml.includes('hk-toggleVisible') && settingsHtml.includes('hk-quickChat') && settingsHtml.includes('hk-toggleQuiet') && settingsHtml.includes('hk-toggleClickThrough'));
-  assert.ok(settingsJs.includes('保留你的 API 密钥与本地 Irodori 路径'), 'settings reset confirm must mention preserved secrets');
+  assert.ok(settingsHtml.includes('mute-all-btn') && settingsHtml.includes('aw-move') && settingsHtml.includes('aw-ambient') && settingsHtml.includes('aw-idle-val'));
+  assert.ok(settingsJs.includes('保留'), 'settings reset confirm must mention preserved secrets');
 
   // 7c. Fast local Irodori TTS defaults & spawn env hints
   const irodoriMgrSrc = readSrc('src/main/services/irodori-manager.mjs');

@@ -5,7 +5,6 @@
 
 export const APP_ID = 'ktn-nuinui-vpet';
 export const SKIN_PROTOCOL = 'ktn-skin';
-export const DEFAULT_SHORTCUT = 'CommandOrControl+Shift+K';
 
 export const BASE_PET_SIZE = 220;
 
@@ -91,7 +90,7 @@ export const DEFAULT_PET_INSTANCE = Object.freeze({
 });
 
 export const DEFAULT_CONFIG = Object.freeze({
-  configVersion: 10,
+  configVersion: 11,
   skin: 'casual',
   language: 'zh', // 'zh' | 'ja'
   scale: 1.0,
@@ -109,10 +108,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   position: null,
   pets: [DEFAULT_PET_INSTANCE],
   animationWeights: {
-    idle: 72,
-    turn: 0,
-    move: 12
-    // Remaining 16% goes automatically to Kotone's daily categories & micro-theatre animations
+    idle: 97,
+    move: 2,
+    ambient: 1
+    // Default calm rhythm: 2% walk, 1% small actions (incl. turn), remaining 97% idle
   },
   physics: {
     dragSpring: true,
@@ -149,8 +148,6 @@ export const DEFAULT_CONFIG = Object.freeze({
     whisperModel: '',
     persona: DEFAULT_KOTONE_PERSONA,
     chatMemoryRounds: 10,
-    whisperImageEnabled: true,
-    chatImageEnabled: true,
     chatAnimationEnabled: true,
     userBirthday: '', // 'MM-DD'
     sleepTalkEnabled: false
@@ -165,26 +162,15 @@ export const DEFAULT_CONFIG = Object.freeze({
     irodoriModel: 'fktn',
     irodoriStyle: 'Neutral',
     irodoriSteps: 16,
-    irodoriLength: 1.0,
+    irodoriLength: 1.04,
     irodoriCfgScale: 5.0,
-    voiceName: 'ja-JP-NanamiNeural',
-    zhVoiceName: 'zh-CN-XiaoyiNeural',
-    jaVoiceName: 'ja-JP-NanamiNeural',
-    offlineFallbackMode: 'bundled-only', // 'bundled-only' | 'edge' | 'silent'
-    allowSapiFallback: false,
-    irodoriFallbackToEdge: false,
+    offlineFallbackMode: 'bundled-only', // 'bundled-only' | 'silent'
     volume: 0.85,
     sfxVolume: 0.7,
     voiceWhisperEnabled: true,
     bilingualVoice: true,
     precacheEnabled: true,
     quoteVoiceEnabled: true
-  },
-  hotkeys: {
-    toggleVisible: 'CommandOrControl+Shift+K',
-    quickChat: 'CommandOrControl+Shift+C',
-    toggleQuiet: 'CommandOrControl+Shift+Q',
-    toggleClickThrough: 'CommandOrControl+Shift+P'
   },
   eventsRefreshSec: {
     whisper: 300,
@@ -241,6 +227,7 @@ export const ACTION_LABELS = Object.freeze({
   idle: { zh: '待机呼吸', ja: '待機' },
   idle_wave: { zh: '元气挥手', ja: '手を振る' },
   walk: { zh: '偶像小跑', ja: 'おさんぽ' },
+  turn: { zh: '原地转圈', ja: 'くるっとターン' },
   happy_pat: { zh: '开心摸头跃动', ja: 'なでなでジャンプ' },
   shy_blush: { zh: '被夸害羞捂脸', ja: '照れ隠し' },
   pout: { zh: '鼓腮傲娇吐槽', ja: 'ぷんぷん' },

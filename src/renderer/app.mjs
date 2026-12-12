@@ -525,7 +525,6 @@ function createPetActor(petCfg, initialPosition) {
             <span class="speech-inner-tag">小声</span>
             <span class="speech-inner-text"></span>
           </div>
-          <img class="speech-meme" alt="" hidden />
           <div class="bubble-actions" hidden></div>
         </div>
         <button type="button" class="voice-badge" hidden aria-label="语音状态"></button>
@@ -551,7 +550,6 @@ function createPetActor(petCfg, initialPosition) {
   const bubbleInner = root.querySelector('.speech-inner');
   const bubbleInnerTag = root.querySelector('.speech-inner-tag');
   const bubbleInnerText = root.querySelector('.speech-inner-text');
-  const bubbleMeme = root.querySelector('.speech-meme');
   const bubbleActions = root.querySelector('.bubble-actions');
   const bubbleTail = root.querySelector('.bubble-tail');
   const voiceBadge = root.querySelector('.voice-badge');
@@ -1128,7 +1126,7 @@ function createPetActor(petCfg, initialPosition) {
 
   function effectiveAnimationWeights() {
     if (isQuietActive() || isFocusActive()) {
-      return { idle: 100, turn: 0, move: 0 };
+      return { idle: 100, move: 0, ambient: 0 };
     }
     return config?.animationWeights;
   }
@@ -1775,6 +1773,26 @@ function createPetActor(petCfg, initialPosition) {
     animPlayer,
     hideTip,
     stopActiveAudio,
+    syncVoiceVolume(nextVoiceCfg) {
+      const enabled = nextVoiceCfg?.enabled !== false;
+      const vol = Number.isFinite(Number(nextVoiceCfg?.volume))
+        ? Math.max(0, Math.min(1, Number(nextVoiceCfg.volume)))
+        : 0.85;
+      activeBubbleAudioVolume = vol;
+      if (activeAudio) {
+        if (!enabled || vol <= 0) {
+          stopActiveAudio();
+          if (!bubble.hidden) {
+            setVoiceBadgeState(null);
+            if (!activeBubblePersistent && !bubbleTimer) {
+              scheduleBubbleHide(bubbleSeq, Math.min(activeBubbleDurationMs, 2200));
+            }
+          }
+        } else {
+          try { activeAudio.volume = vol; } catch { /* ignore */ }
+        }
+      }
+    },
     updateStatusBadge,
     syncDeferredBadge,
     triggerActionTheater,
@@ -2000,7 +2018,7 @@ function createPetActor(petCfg, initialPosition) {
 
       const finishHide = () => {
         if (seq !== bubbleSeq) return;
-        bubble.classList.remove('is-on', 'is-popping', 'is-fading', 'is-edge-clamped', 'is-meme-only', 'has-inner');
+        bubble.classList.remove('is-on', 'is-popping', 'is-fading', 'is-edge-clamped', 'has-inner');
         bubble.hidden = true;
         if (bubbleInnerDivider) bubbleInnerDivider.hidden = true;
         if (bubbleInner) {
@@ -2008,8 +2026,6 @@ function createPetActor(petCfg, initialPosition) {
           bubbleInner.hidden = true;
         }
         if (bubbleInnerText) bubbleInnerText.textContent = '';
-        bubbleMeme.hidden = true;
-        bubbleMeme.removeAttribute('src');
         renderBubbleActions(null);
         setVoiceBadgeState(null);
         syncDeferredBadge();
@@ -2062,7 +2078,6 @@ function createPetActor(petCfg, initialPosition) {
     },
     async showBubble(text, {
       durationMs = 4200,
-      memeUrl = null,
       inner = null,
       bubbleId = null,
       voicePending = false,
@@ -2078,7 +2093,7 @@ function createPetActor(petCfg, initialPosition) {
       forceShow = false,
       _quoteVoiceSeq = undefined
     } = {}) {
-      if (!text && !memeUrl) return;
+      if (!text) return;
       if (!forceShow && !config?.showBubbles) return;
       // Single-slot overlay exclusion: never stack speech bubble over open Quick-Chat
       // (allow chat reply arriving while quickChat is still finishing submit, or forced recovery/quiet notices)
@@ -2129,10 +2144,8 @@ function createPetActor(petCfg, initialPosition) {
       const split = splitBubbleInnerThought(cleanText, explicitInner);
       bubbleTextStr = explicitInner && split.inner ? `${cleanText}（${split.inner}）` : cleanText;
 
-      const isMemeOnly = Boolean(memeUrl && !cleanText && !split.inner);
-      bubble.classList.toggle('is-meme-only', isMemeOnly);
       if (bubbleNameplate) {
-        bubbleNameplate.hidden = isMemeOnly;
+        bubbleNameplate.hidden = false;
       }
       bubbleText.textContent = split.main;
       bubbleText.hidden = !split.main;
@@ -2161,13 +2174,6 @@ function createPetActor(petCfg, initialPosition) {
         if (bubbleInnerText) bubbleInnerText.textContent = '';
       }
 
-      if (memeUrl) {
-        bubbleMeme.src = memeUrl;
-        bubbleMeme.hidden = false;
-      } else {
-        bubbleMeme.hidden = true;
-        bubbleMeme.removeAttribute('src');
-      }
       renderBubbleActions(actions);
 
       if (audioDataUrl) setVoiceBadgeState('playing');
@@ -2433,11 +2439,6 @@ function createPetActor(petCfg, initialPosition) {
       }
     }
   };
-
-  bubbleMeme.addEventListener('load', () => {
-    alignBubbleToCurrentScreen();
-    reportHitRegionsNow();
-  });
 
   bubble.addEventListener('pointerenter', () => {
     pauseBubbleHideForHover();
@@ -3651,7 +3652,6 @@ function handleCommand(cmd) {
       }
       actor.showBubble(cmd.text, {
         durationMs: cmd.durationMs || estimateReadingTimeMs(cmd.text),
-        memeUrl: cmd.memeUrl || null,
         inner: cmd.inner || null,
         bubbleId: cmd.bubbleId || null,
         voicePending: Boolean(cmd.voicePending),
@@ -3804,6 +3804,7 @@ async function boot() {
     config = nextCfg;
     applyFontAndTheme();
     sfx.configure(config);
+    actor?.syncVoiceVolume?.(config?.voice);
     const mine = (config.pets || []).find((p) => p.id === petId) || config.pets?.[0];
     if (mine && actor) {
       actor.updateConfig(mine);

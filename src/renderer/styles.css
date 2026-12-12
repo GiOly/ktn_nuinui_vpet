@@ -459,43 +459,6 @@ img.anim-layer:not(.is-wide-16x9) {
     transform 0.14s var(--gk-ease-exit, cubic-bezier(0.4, 0, 1, 1));
 }
 
-/* Pure meme Polaroid card (system/thumb_produce_4_pc.png Kotone yellow-halo motif) */
-.speech-bubble.is-meme-only {
-  --bubble-rot: -2deg;
-  min-width: 0;
-  max-width: 146px;
-  border-radius: 10px;
-  border: 2px solid #FFFFFF;
-  box-shadow:
-    0 8px 22px rgba(36, 40, 48, 0.16),
-    0 0 0 1.5px rgba(248, 193, 18, 0.85);
-}
-
-.speech-bubble.is-meme-only .bubble-nameplate {
-  display: none;
-}
-
-.speech-bubble.is-meme-only .speech-body {
-  padding: 7px 7px 14px;
-  box-shadow: none;
-}
-
-.speech-bubble.is-meme-only .speech-meme {
-  margin-top: 0;
-  border-radius: 6px;
-}
-
-.speech-bubble.is-meme-only::after {
-  content: "✦";
-  position: absolute;
-  right: 7px;
-  bottom: 2px;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--ktn-yellow, #F8C112);
-  pointer-events: none;
-}
-
 /* Double-layer Commu Inner Monologue (+160ms comedic beat reveal) */
 .speech-inner-divider {
   margin: 6px 0 5px;
@@ -649,20 +612,6 @@ img.anim-layer:not(.is-wide-16x9) {
   word-break: break-word;
 }
 
-.speech-meme {
-  display: block;
-  width: 96px;
-  height: 96px;
-  object-fit: contain;
-  margin: 6px auto 0;
-  border-radius: 8px;
-}
-
-.speech-meme:not([src]),
-.speech-meme[src=""] {
-  display: none !important;
-}
-
 /* Seamless double-triangle tail matching pure white body + ice-silver rim (balloon_recommend ratio) */
 .bubble-tail {
   position: absolute;
@@ -695,10 +644,6 @@ img.anim-layer:not(.is-wide-16x9) {
   top: -1.5px;
   border-width: 8px 7px 0 7px;
   border-color: var(--gk-surface, #FFFFFF) transparent transparent transparent;
-}
-
-.speech-bubble.is-meme-only .bubble-tail::before {
-  border-color: rgba(248, 193, 18, 0.85) transparent transparent transparent;
 }
 
 .speech-bubble.below .bubble-tail {

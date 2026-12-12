@@ -414,7 +414,7 @@ function buildMessageBox(item) {
       textEl.textContent = item.text;
     }
     box.appendChild(textEl);
-  } else if (!item.imageDataUrl && !item.memeUrl && item.action) {
+  } else if (!item.imageDataUrl && item.action) {
     textEl.textContent = L.actionPerformed(formatActionName(item.action));
     box.appendChild(textEl);
   }
@@ -452,14 +452,6 @@ function buildMessageBox(item) {
     img.src = item.imageDataUrl;
     img.title = L.clickToZoom;
     img.addEventListener('click', () => openLightbox(item.imageDataUrl));
-    box.appendChild(img);
-  }
-  if (item.memeUrl) {
-    const img = document.createElement('img');
-    img.className = 'meme';
-    img.src = item.memeUrl;
-    img.title = item.meme ? `${item.meme}（${L.clickToZoom}）` : L.clickToZoom;
-    img.addEventListener('click', () => openLightbox(item.memeUrl));
     box.appendChild(img);
   }
 
@@ -708,6 +700,16 @@ function applyConfig(cfg) {
 
   const rawRounds = Number(cfg.ai?.chatMemoryRounds);
   memoryRounds = Number.isFinite(rawRounds) ? Math.max(0, Math.round(rawRounds)) : 10;
+
+  if (activeChatAudio) {
+    const vEnabled = cfg.voice?.enabled !== false;
+    const vol = Number.isFinite(Number(cfg.voice?.volume)) ? Math.max(0, Math.min(1, Number(cfg.voice.volume))) : 0.85;
+    if (!vEnabled || vol <= 0) {
+      stopChatAudio();
+    } else {
+      activeChatAudio.volume = vol;
+    }
+  }
 
   updateConfigBanner(cfg);
 

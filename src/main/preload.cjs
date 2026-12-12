@@ -39,16 +39,16 @@ const exposedApi = Object.freeze({
   notifyChatReady: () => ipcRenderer.send('chat:ready'),
   triggerWhisper: (petId) => ipcRenderer.invoke('chat:whisper', petId),
 
-  // Voice & local Irodori-TTS IPC
-  listVoices: () => ipcRenderer.invoke('voice:list'),
+  // Voice, Volume & local Irodori-TTS IPC
   speakText: (payload) => ipcRenderer.invoke('voice:speak', payload),
   speakQuote: (payload) => ipcRenderer.invoke('voice:speak-quote', payload),
+  setVolume: (payload) => ipcRenderer.invoke('voice:set-volume', payload),
   checkIrodoriHealth: (url) => ipcRenderer.invoke('voice:irodori-health', url),
   listIrodoriModels: (url) => ipcRenderer.invoke('voice:irodori-models', url),
   startIrodoriServer: (voiceOverride) => ipcRenderer.invoke('voice:irodori-start', voiceOverride),
   getIrodoriStatus: () => ipcRenderer.invoke('voice:irodori-status'),
 
-  // Quiet Mode, Presence Mode & Global Hotkeys IPC
+  // Quiet Mode & Presence Mode IPC
   setQuietMode: (durationMs) => ipcRenderer.invoke('quiet:set', { durationMs }),
   getQuietState: () => ipcRenderer.invoke('quiet:get'),
   ackQuietReport: (reportId) => ipcRenderer.send('quiet:ack', { reportId }),
@@ -56,8 +56,6 @@ const exposedApi = Object.freeze({
   getQuietDeferred: () => ipcRenderer.invoke('quiet:get-deferred'),
   ackQuietDeferred: (ids) => ipcRenderer.invoke('quiet:ack-deferred', ids === undefined ? {} : { ids }),
   flushQuietReport: () => ipcRenderer.invoke('quiet:flush-report'),
-  getHotkeyStatus: () => ipcRenderer.invoke('hotkeys:get-status'),
-  suspendHotkeys: (suspended) => ipcRenderer.invoke('hotkeys:suspend', Boolean(suspended)),
 
   // Settings, AI connection test & Delta Updater IPC
   getSettingsData: () => ipcRenderer.invoke('settings:get'),

@@ -80,5 +80,5 @@ test('skin-loader locks runtime to casual outfit and prevents retired on-disk cl
   }
   assert.ok(!casual.pools.categories.some((c) => c.id === '自定义动画'), 'retired clips must not create a custom category');
   assert.ok(casual.actions.work_thinking?.videoUrl && casual.actions.work_thinking?.imageUrl);
-  assert.ok(casual.memes.work_focus?.url, 'memes.work_focus must keep resolving work_focus.png');
+  assert.equal('memes' in casual, false, 'retired memes map must be removed from skin-loader');
 });

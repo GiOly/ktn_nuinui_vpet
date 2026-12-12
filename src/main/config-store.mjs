@@ -1,9 +1,9 @@
 /**
  * Persistent configuration store for the streamlined single-pet Fujita Kotone companion.
  * Features:
- *   - Deep nested merging for core companion domains (physics, font, animationWeights, quiet, ai, voice, eventsRefreshSec, hotkeys)
+ *   - Deep nested merging for core companion domains (physics, font, animationWeights, quiet, ai, voice, eventsRefreshSec, updates)
  *   - Single-pet lock (`id: 'main', skin: 'casual'`) with silent tolerance for retired legacy fields
- *     (`balance`, `weather`/`environment`, `httpApiEnabled`/`httpPort`, `todo`, `workStatus`, extra pets)
+ *     (`balance`, `weather`/`environment`, `httpApiEnabled`/`httpPort`, `todo`, `workStatus`, `hotkeys`, memes, Edge-TTS/SAPI keys, extra pets)
  *   - Non-blocking atomic writes (no main-thread busy-wait) & `.corrupt` backup on malformed or non-object JSON
  *   - Exact secret masking/stripping (never strips real API keys containing `***`)
  *   - True portable mode detection via writable sibling `data/` directory
@@ -37,7 +37,6 @@ const NESTED_OBJECT_KEYS = new Set([
   'ai',
   'voice',
   'eventsRefreshSec',
-  'hotkeys',
   'updates'
 ]);
 
@@ -50,12 +49,25 @@ const RETIRED_TOP_LEVEL_KEYS = new Set([
   'httpApiPort',
   'todo',
   'todos',
-  'workStatus'
+  'workStatus',
+  'hotkeys'
 ]);
 
 const RETIRED_NESTED_KEYS = Object.freeze({
   eventsRefreshSec: new Set(['balance', 'todo']),
-  voice: new Set(['voiceTodoEnabled', 'voiceNotifyEnabled']),
+  voice: new Set([
+    'voiceTodoEnabled',
+    'voiceNotifyEnabled',
+    'voiceName',
+    'zhVoiceName',
+    'jaVoiceName',
+    'irodoriFallbackToEdge',
+    'allowSapiFallback',
+    'rate',
+    'sapiRate'
+  ]),
+  ai: new Set(['chatImageEnabled', 'whisperImageEnabled']),
+  animationWeights: new Set(['turn']),
   physics: new Set(['petCollision'])
 });
 
@@ -108,6 +120,14 @@ function sanitizeNestedSection(section, baseObj, overrideObj) {
   const retired = RETIRED_NESTED_KEYS[section];
   if (retired) {
     for (const k of retired) delete merged[k];
+  }
+  if (section === 'voice') {
+    const prov = String(merged.provider || 'irodori').trim().toLowerCase();
+    if (prov !== 'irodori') merged.provider = 'irodori';
+    const off = String(merged.offlineFallbackMode || 'bundled-only').trim().toLowerCase();
+    if (off !== 'bundled-only' && off !== 'silent') {
+      merged.offlineFallbackMode = 'bundled-only';
+    }
   }
   return merged;
 }
@@ -316,13 +336,13 @@ export function createConfigStore(configDir) {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('Config root JSON must be a plain object');
         }
-        const targetVersion = Number(DEFAULT_CONFIG.configVersion) || 10;
+        const targetVersion = Number(DEFAULT_CONFIG.configVersion) || 11;
         const prevVersion = Number(parsed.configVersion) || 1;
         state = mergeConfig(cleanDefault, parsed);
         corruptLoad = false;
         let needsSave = false;
         if (prevVersion < targetVersion) {
-          // Migrate legacy v1-v9 defaults cleanly to v10 (streamlined single-pet companion)
+          // Migrate legacy v1-v10 defaults cleanly to v11 (97/2/1 weights, tail-safe voice, no Edge-TTS/hotkeys/memes)
           if (prevVersion < 8) {
             if (prevVersion < 5) {
               state.nameTooltipEnabled = false;
@@ -346,17 +366,6 @@ export function createConfigStore(configDir) {
             state.voice.irodoriSteps = 16;
           }
           if (prevVersion < 10) {
-            if (state.animationWeights) {
-              const aw = state.animationWeights;
-              if (
-                (aw.idle === 20 && aw.turn === 10 && aw.move === 15) ||
-                (aw.idle === 35 && aw.turn === 5 && aw.move === 6) ||
-                (aw.idle === 72 && aw.turn === 4 && aw.move === 4) ||
-                (aw.idle === 84 && aw.turn === 0 && aw.move === 10)
-              ) {
-                state.animationWeights = { idle: 72, turn: 0, move: 12 };
-              }
-            }
             if (state.physics) {
               if (
                 state.physics.bounceRestitution === 0 ||
@@ -374,6 +383,35 @@ export function createConfigStore(configDir) {
               }
               if (state.physics.tiltVelocityFactor === 0.022 || state.physics.tiltVelocityFactor === 0.015) {
                 state.physics.tiltVelocityFactor = 0.012;
+              }
+            }
+          }
+          if (prevVersion < 11) {
+            const rawAw = parsed.animationWeights && typeof parsed.animationWeights === 'object'
+              ? parsed.animationWeights
+              : null;
+            const isLegacyDefaultAw =
+              !rawAw ||
+              (rawAw.idle === 20 && rawAw.turn === 10 && rawAw.move === 15) ||
+              (rawAw.idle === 35 && rawAw.turn === 5 && rawAw.move === 6) ||
+              (rawAw.idle === 72 && rawAw.turn === 4 && rawAw.move === 4) ||
+              (rawAw.idle === 84 && rawAw.turn === 0 && rawAw.move === 10) ||
+              (rawAw.idle === 72 && (rawAw.turn === 0 || rawAw.turn === undefined) && rawAw.move === 12);
+            if (isLegacyDefaultAw) {
+              state.animationWeights = { idle: 97, move: 2, ambient: 1 };
+            } else {
+              const rawMove = Math.max(0, Math.min(100, Math.round(Number(rawAw.move) || 0)));
+              const rawIdle = Math.max(0, Math.min(100 - rawMove, Math.round(Number(rawAw.idle) || 0)));
+              const rawAmbient = Math.max(0, 100 - rawIdle - rawMove);
+              state.animationWeights = { idle: rawIdle, move: rawMove, ambient: rawAmbient };
+            }
+            if (state.voice) {
+              state.voice.provider = 'irodori';
+              if (state.voice.offlineFallbackMode !== 'silent') {
+                state.voice.offlineFallbackMode = 'bundled-only';
+              }
+              if (Number(state.voice.irodoriLength) === 1) {
+                state.voice.irodoriLength = 1.04;
               }
             }
           }

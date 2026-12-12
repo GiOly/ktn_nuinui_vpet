@@ -195,7 +195,6 @@ export function loadSkinPack(skinsDir, skinId = DEFAULT_SKIN_ID) {
   const manifestPath = join(skinRoot, 'skin.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const assetsDir = resolve(skinRoot, manifest.assetsDir || 'assets');
-  const memesDir = resolve(skinRoot, manifest.memesDir || 'memes');
   const staticRoutes = new Map();
   const actions = {};
 
@@ -362,34 +361,6 @@ export function loadSkinPack(skinsDir, skinId = DEFAULT_SKIN_ID) {
     actions[actionId] = resolved;
   }
 
-  // Memes pool (for AI whisper/chat image attachments — checks memesDir first, then assetsDir)
-  const memes = {};
-  if (manifest.memes && typeof manifest.memes === 'object') {
-    for (const [key, desc] of Object.entries(manifest.memes)) {
-      const url =
-        registerFromDir(memesDir, `${key}.png`) ||
-        registerFromDir(memesDir, `${key}.webp`) ||
-        registerFromDir(memesDir, `${key}.gif`) ||
-        registerAsset(`${key}.png`);
-      if (url) {
-        memes[key] = { key, description: String(desc || key), url };
-      }
-    }
-  }
-  if (isSafeScanDir(memesDir)) {
-    for (const f of readdirSync(memesDir)) {
-      if (f.startsWith('_')) continue;
-      const ext = extname(f).toLowerCase();
-      if (ext !== '.png' && ext !== '.webp' && ext !== '.gif') continue;
-      const key = basename(f, ext);
-      if (memes[key]) continue;
-      const url = registerFromDir(memesDir, f);
-      if (url) {
-        memes[key] = { key, description: key, url };
-      }
-    }
-  }
-
   const customSfx = {};
   if (manifest.sfx && typeof manifest.sfx === 'object') {
     for (const [key, relFile] of Object.entries(manifest.sfx)) {
@@ -408,7 +379,6 @@ export function loadSkinPack(skinsDir, skinId = DEFAULT_SKIN_ID) {
     groundLineRatio: Number.isFinite(manifest.groundLineRatio) ? manifest.groundLineRatio : 0.92,
     actions,
     pools,
-    memes,
     customSfx,
     quotesOverride: manifest.quotes || null,
     staticRoutes,
@@ -458,7 +428,6 @@ function createEmptyFallbackSkin(skinId) {
     groundLineRatio: 0.92,
     actions,
     pools: defaultPools(),
-    memes: {},
     customSfx: {},
     quotesOverride: null,
     staticRoutes: new Map(),
@@ -476,7 +445,6 @@ export function serializeSkinForRenderer(skin) {
     hasRealAssets: skin.hasRealAssets,
     actions: skin.actions,
     pools: skin.pools,
-    memes: skin.memes,
     customSfx: skin.customSfx,
     quotesOverride: skin.quotesOverride
   };

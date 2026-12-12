@@ -16,14 +16,16 @@ import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
 import { TOPMOST_WATCHDOG_ENABLED } from '../src/main/topmost-watchdog.mjs';
 import { parseReplyDirectives } from '../src/main/services/ai-service.mjs';
 
-test('dsh-pet animation weights clamp safely and fixedEnabled zeroes turn/move', () => {
-  const w = withWeight({ idle: 20, turn: 10, move: 15 }, 'move', 90);
-  assert.equal(w.move, 70);
-  assert.equal(actionPercent(w), 0);
+test('dsh-pet animation weights clamp safely (move+ambient<=100 -> auto idle) and fixedEnabled zeroes move', () => {
+  const w = withWeight({ idle: 97, move: 2, ambient: 1 }, 'move', 99.5);
+  assert.equal(w.move, 99);
+  assert.equal(w.ambient, 1);
+  assert.equal(w.idle, 0);
+  assert.equal(actionPercent(w), 1);
 
   const pools = {
     idle: ['idle'],
-    turn: ['edge_peek'],
+    turn: [],
     moves: { default: { minDist: 80 }, actions: [{ name: 'walk' }] },
     categories: [
       { id: '文字', weight: 50, noMirror: true, actions: ['text_only'] },
@@ -31,28 +33,34 @@ test('dsh-pet animation weights clamp safely and fixedEnabled zeroes turn/move',
     ]
   };
 
-  // fixedEnabled skips turn/move even when roll lands in (idle..idle+turn+move)
-  const picked = rollNextWeightedAnimation(pools, {
-    weights: { idle: 10, turn: 40, move: 40 },
+  // fixedEnabled zeroes move (so 0.25 lands in idle instead of move) and 0.65 picks non-mirrored category
+  const pickedIdle = rollNextWeightedAnimation(pools, {
+    weights: { idle: 10, move: 40, ambient: 50 },
     fixedEnabled: true,
-    facing: -1, // mirrored -> must skip noMirror category
+    facing: -1,
     random: () => 0.25
   });
-  assert.equal(picked.kind, 'category');
-  assert.equal(picked.action, 'idle_wave');
+  assert.equal(pickedIdle.kind, 'idle');
+
+  const pickedCat = rollNextWeightedAnimation(pools, {
+    weights: { idle: 10, move: 40, ambient: 50 },
+    fixedEnabled: true,
+    facing: -1, // mirrored -> must skip noMirror category
+    random: () => 0.65
+  });
+  assert.equal(pickedCat.kind, 'category');
+  assert.equal(pickedCat.action, 'idle_wave');
 });
 
-test('AI reply directive parser extracts valid [MEME] and [ACTION] cleanly', () => {
+test('AI reply directive parser extracts valid [ACTION] and strips legacy [MEME] tags cleanly', () => {
   const parsed = parseReplyDirectives('制作人辛苦啦♪ [MEME:idol_cheer] [ACTION:idol_cheer]', {
-    validMemes: ['idol_cheer', 'pout'],
     validActions: ['idol_cheer', 'walk']
   });
   assert.equal(parsed.text, '制作人辛苦啦♪');
-  assert.equal(parsed.meme, 'idol_cheer');
   assert.equal(parsed.action, 'idol_cheer');
 });
 
-test('Stage 1 & P0 streamlined parity: config v5/v8/v9->v10 migration, casual-only pools, dangle segment, and default-off topmost watchdog', () => {
+test('Stage 1 & P0 streamlined parity: config v5/v8/v10->v11 migration, casual-only pools, dangle segment, and default-off topmost watchdog', () => {
   assert.equal(TOPMOST_WATCHDOG_ENABLED, false);
 
   const dir = mkdtempSync(join(tmpdir(), 'ktn-cfg-'));
@@ -65,9 +73,11 @@ test('Stage 1 & P0 streamlined parity: config v5/v8/v9->v10 migration, casual-on
       balance: { enabled: true },
       environment: { weatherEnabled: true },
       todo: { enabled: true },
+      hotkeys: { toggleVisible: 'Ctrl+Shift+K' },
       animationWeights: { idle: 72, turn: 4, move: 4 },
       physics: { springStiffness: 520, springDamping: 48, groundFriction: 0.84, bounceRestitution: 0.78, ceilingBounce: false, petCollision: true },
-      voice: { irodoriSteps: 32, voiceTodoEnabled: true, voiceNotifyEnabled: true },
+      voice: { provider: 'edge', offlineFallbackMode: 'edge', irodoriSteps: 32, irodoriLength: 1.0, voiceTodoEnabled: true, voiceNotifyEnabled: true, allowSapiFallback: true },
+      ai: { chatImageEnabled: true, whisperImageEnabled: true },
       pets: [
         { id: 'main', skin: 'plush', size: 220, balanceEnabled: true },
         { id: 'pet_2', skin: 'casual', size: 200 }
@@ -75,31 +85,38 @@ test('Stage 1 & P0 streamlined parity: config v5/v8/v9->v10 migration, casual-on
     }));
     const store = createConfigStore(dir);
     const cfg = store.get();
-    assert.equal(cfg.configVersion, 10);
+    assert.equal(cfg.configVersion, 11);
     assert.equal(cfg.skin, 'casual');
     assert.equal(cfg.pets.length, 1);
     assert.equal(cfg.pets[0].id, 'main');
     assert.equal(cfg.pets[0].skin, 'casual');
-    assert.deepEqual(cfg.animationWeights, { idle: 72, turn: 0, move: 12 });
+    assert.deepEqual(cfg.animationWeights, { idle: 97, move: 2, ambient: 1 });
     assert.equal(cfg.physics.springStiffness, 200);
     assert.equal(cfg.physics.springDamping, 30);
     assert.equal(cfg.physics.groundFriction, 2.5);
     assert.equal(cfg.physics.bounceRestitution, 0.42);
     assert.equal(cfg.physics.ceilingBounce, true);
+    assert.equal(cfg.voice.provider, 'irodori');
+    assert.equal(cfg.voice.offlineFallbackMode, 'bundled-only');
     assert.equal(cfg.voice.irodoriSteps, 16);
+    assert.equal(cfg.voice.irodoriLength, 1.04);
     assert.equal('balance' in cfg, false);
     assert.equal('environment' in cfg, false);
     assert.equal('httpApiEnabled' in cfg, false);
     assert.equal('todo' in cfg, false);
+    assert.equal('hotkeys' in cfg, false);
     assert.equal('petCollision' in cfg.physics, false);
     assert.equal('voiceTodoEnabled' in cfg.voice, false);
     assert.equal('voiceNotifyEnabled' in cfg.voice, false);
+    assert.equal('allowSapiFallback' in cfg.voice, false);
+    assert.equal('chatImageEnabled' in cfg.ai, false);
+    assert.equal('whisperImageEnabled' in cfg.ai, false);
     store.dispose();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  // Custom user irodoriSteps (non-32) must be preserved during v8 -> v10 migration
+  // Custom user irodoriSteps (non-32) must be preserved during v8 -> v11 migration
   const dirCustom = mkdtempSync(join(tmpdir(), 'ktn-cfg-v8-'));
   try {
     writeFileSync(join(dirCustom, 'config.json'), JSON.stringify({
@@ -108,7 +125,7 @@ test('Stage 1 & P0 streamlined parity: config v5/v8/v9->v10 migration, casual-on
     }));
     const storeCustom = createConfigStore(dirCustom);
     const cfgCustom = storeCustom.get();
-    assert.equal(cfgCustom.configVersion, 10);
+    assert.equal(cfgCustom.configVersion, 11);
     assert.equal(cfgCustom.voice.irodoriSteps, 24);
     storeCustom.dispose();
   } finally {
@@ -118,7 +135,9 @@ test('Stage 1 & P0 streamlined parity: config v5/v8/v9->v10 migration, casual-on
   const casual = loadCasualSkinPack(resolve('skins'));
   assert.equal(casual.id, 'casual');
   assert.equal(loadSkinPack(resolve('skins'), 'plush').id, 'casual');
-  assert.deepEqual(casual.pools.turn, ['turn']);
+  assert.deepEqual(casual.pools.turn, []);
+  const smallActionsCat = casual.pools.categories.find((c) => c.id === '小动作');
+  assert.ok(smallActionsCat && smallActionsCat.actions.includes('turn'), 'turn must be folded into 小动作 category');
   assert.ok(casual.actions.turn.videoUrl.endsWith('/turn.webm'));
   assert.equal(casual.actions.turn.mode, 'video');
   assert.equal(casual.actions.dangle.startSec, 1.25);

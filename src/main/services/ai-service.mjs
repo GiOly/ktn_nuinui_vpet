@@ -217,25 +217,20 @@ export function stripStreamingVisibleText(rawAccumulated) {
 }
 
 /**
- * Extracts optional `[MEME:key]`, `[ACTION:id]`, `[JA:line]`, and `[STYLE:name]` tags
- * (supporting ASCII/fullwidth colons and brackets, plus stripping `<think>` and unclosed trailing tags).
+ * Extracts optional `[ACTION:id]`, `[JA:line]`, and `[STYLE:name]` tags
+ * (also strips any stray legacy `[MEME:...]` tags, `<think>` blocks, and unclosed trailing tags).
  * Never falls back to leaking raw tags if stripping leaves empty text.
  */
-export function parseReplyDirectives(rawText, { validMemes = [], validActions = [] } = {}) {
+export function parseReplyDirectives(rawText, { validActions = [] } = {}) {
   let text = stripThinkingBlocks(rawText).trim();
-  let meme = null;
   let action = null;
   let jaText = null;
   let style = null;
 
-  const memeSet = new Set(validMemes);
   const actionSet = new Set(validActions);
 
-  text = text.replace(/[\[［【]\s*MEME\s*[:：]\s*([^\]］】]*)[\]］】]/gi, (_m, k) => {
-    const key = String(k || '').trim();
-    if (!meme && key && memeSet.has(key)) meme = key;
-    return '';
-  });
+  // Strip any accidental legacy [MEME:...] tags cleanly
+  text = text.replace(/[\[［【]\s*MEME\s*[:：]\s*[^\]］】]*[\]］】]/gi, '');
 
   text = text.replace(/[\[［【]\s*ACTION\s*[:：]\s*([^\]］】]*)[\]］】]/gi, (_m, a) => {
     const id = String(a || '').trim();
@@ -260,7 +255,6 @@ export function parseReplyDirectives(rawText, { validMemes = [], validActions = 
 
   return {
     text: text.replace(/\n{3,}/g, '\n\n').trim(),
-    meme,
     action,
     jaText,
     style
@@ -296,11 +290,12 @@ function sanitizeHistoryEntries(entries) {
     if (item.role !== 'user' && item.role !== 'assistant') continue;
     const text = typeof item.text === 'string' ? item.text.trim() : '';
     const hasImg = typeof item.imageDataUrl === 'string' && item.imageDataUrl.startsWith('data:image/');
-    const hasMeme = typeof item.memeUrl === 'string' && item.memeUrl.length > 0;
     const hasAction = typeof item.action === 'string' && item.action.length > 0;
-    if (!text && !hasImg && !hasMeme && !hasAction) continue;
+    if (!text && !hasImg && !hasAction) continue;
 
     const copy = { ...item, text };
+    delete copy.meme;
+    delete copy.memeUrl;
     if (typeof copy.jaText === 'string') {
       const cleanJa = copy.jaText.trim();
       if (cleanJa) copy.jaText = cleanJa;
@@ -544,7 +539,6 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
     const wantBilingualVoice = Boolean(bilingualVoice ?? context?.bilingualVoice);
     const userText = String(text || '').trim();
 
-    const validMemes = Object.keys(skin?.memes || {});
     const validActions = Object.keys(skin?.actions || {}).filter(isAllowedChatAction);
 
     const rawRounds = Number(ai.chatMemoryRounds);
@@ -561,10 +555,6 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
     const worldInfoTexts = matchWorldInfo(recentForLore);
 
     let systemPrompt = resolvePersona(petId, { worldInfoTexts, wantBilingualVoice });
-    if (ai.chatImageEnabled && validMemes.length > 0) {
-      const memeLines = validMemes.slice(0, 16).map((k) => `- ${k}: ${skin.memes[k].description}`).join('\n');
-      systemPrompt += `\n\n若语境合适，可在回复末尾附带最多一个表情包标记 [MEME:名称]（不要强求每句都带）：\n${memeLines}`;
-    }
     if (ai.chatAnimationEnabled && validActions.length > 0) {
       systemPrompt += `\n若适合当场表演动作，可在回复末尾附带一个动作标记 [ACTION:动作名]，可选：${validActions.join(', ')}`;
     }
@@ -609,14 +599,13 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       ai,
       skin,
       userText,
-      validMemes,
       validActions,
       messages
     };
   }
 
-  function finalizeChatReply({ petId, genBefore, userText, imageDataUrl, rawReply, skin, validMemes, validActions }) {
-    const parsed = parseReplyDirectives(rawReply, { validMemes, validActions });
+  function finalizeChatReply({ petId, genBefore, userText, imageDataUrl, rawReply, validActions }) {
+    const parsed = parseReplyDirectives(rawReply, { validActions });
     const now = Date.now();
     const persistedImg =
       typeof imageDataUrl === 'string' &&
@@ -638,8 +627,6 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       text: parsed.text,
       jaText: parsed.jaText || undefined,
       style: parsed.style || undefined,
-      meme: parsed.meme || undefined,
-      memeUrl: parsed.meme ? skin?.memes?.[parsed.meme]?.url : undefined,
       action: parsed.action || undefined,
       ts: now + 1
     };
@@ -661,7 +648,6 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       reply,
       history: getHistory(petId),
       text: parsed.text,
-      meme: parsed.meme,
       action: parsed.action,
       jaText: parsed.jaText,
       style: parsed.style
@@ -845,8 +831,6 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       userText: req.userText,
       imageDataUrl,
       rawReply,
-      skin: req.skin,
-      validMemes: req.validMemes,
       validActions: req.validActions
     });
   }
@@ -879,8 +863,6 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       userText: req.userText,
       imageDataUrl,
       rawReply,
-      skin: req.skin,
-      validMemes: req.validMemes,
       validActions: req.validActions
     });
   }
@@ -895,22 +877,12 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       ? ai.chatModel
       : '';
     const skin = getSkin ? getSkin(petId) : null;
-    const validMemes = Object.keys(skin?.memes || {});
     const validActions = Object.keys(skin?.actions || {}).filter(isAllowedChatAction);
-
-    let memeKey = null;
-    let memeDesc = '';
-    if (!sleeping && ai.whisperImageEnabled && validMemes.length > 0 && Math.random() < 0.45) {
-      memeKey = validMemes[Math.floor(Math.random() * validMemes.length)];
-      memeDesc = skin.memes[memeKey].description;
-    }
 
     const systemPrompt = resolvePersona(petId, { wantBilingualVoice });
     const baseUserPrompt = sleeping
       ? '你现在正趴在桌面上打盹睡觉，迷迷糊糊说一句简短可爱的梦话（20字以内，带一点困意，可梦到存折数字、舞台，或无意识说出照顾弟妹的长女梦话）。'
-      : memeKey
-        ? `请顺口碎碎念一句简短自然的话（20字以内），配合这个画面情绪：「${memeDesc}」。不要提图片或表情包，也不要说客服套话。`
-        : '请结合当前时段或特别日子，自然地对制作人碎碎念一句简短有生活感的话（22字以内，不要像客服也不要每次都只提钱）。';
+      : '请结合当前时段或特别日子，自然地对制作人碎碎念一句简短有生活感的话（22字以内，不要像客服也不要每次都只提钱）。';
     const userPrompt = wantBilingualVoice
       ? `${baseUserPrompt}${BILINGUAL_VOICE_DIRECTIVE_HINT}`
       : baseUserPrompt;
@@ -944,12 +916,9 @@ export function createAiService({ dataDir, getConfig, getSkin }) {
       });
     }
 
-    const parsed = parseReplyDirectives(raw, { validMemes, validActions });
-    const resolvedMeme = memeKey || parsed.meme || null;
+    const parsed = parseReplyDirectives(raw, { validActions });
     return {
       text: parsed.text,
-      meme: resolvedMeme,
-      memeUrl: resolvedMeme ? skin?.memes?.[resolvedMeme]?.url : null,
       action: parsed.action || null,
       jaText: parsed.jaText || null,
       style: parsed.style || null

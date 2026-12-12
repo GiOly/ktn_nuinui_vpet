@@ -1,8 +1,9 @@
 /**
  * Pure bilingual menu template builder (Electron-free so it stays unit-testable in Node).
- * Pure Fujita Kotone companionship menu (~10 clean top-level items):
+ * Pure Fujita Kotone companionship menu:
  *   - Quick Chat vs Full Chat Window, Whisper, Categorized Actions
  *   - Sleep toggle + 3-tier Presence Mode (Active / Focus / Quiet) & timed Quiet Mode
+ *   - Quick Volume submenu (Mute / 30% / 60% / 85% / 100%)
  *   - Compact Preferences submenu (Size / Language / AlwaysOnTop / AutoStart / Reset Position)
  *   - Localized action category names & unified global character naming: 「ことね」
  */
@@ -17,6 +18,14 @@ const QUIET_ACTION_DURATIONS = Object.freeze({
   'quiet-on': Infinity
 });
 
+const VOLUME_PRESETS = Object.freeze([
+  { value: 0, label: { zh: '🔇 静音 (0%)', ja: '🔇 ミュート (0%)' } },
+  { value: 0.3, label: { zh: '🔈 轻声 (30%)', ja: '🔈 小さめ (30%)' } },
+  { value: 0.6, label: { zh: '🔉 适中 (60%)', ja: '🔉 ふつう (60%)' } },
+  { value: 0.85, label: { zh: '🔊 标准 (85%)', ja: '🔊 標準 (85%)' } },
+  { value: 1.0, label: { zh: '🔊 最大 (100%)', ja: '🔊 最大 (100%)' } }
+]);
+
 const CATEGORY_LABELS = Object.freeze({
   偶像营业: { zh: '偶像营业', ja: 'アイドルアピール' },
   存折与攒钱: { zh: '存折与攒钱', ja: '通帳＆おカネ' },
@@ -26,24 +35,6 @@ const CATEGORY_LABELS = Object.freeze({
   偶像与赚钱: { zh: '偶像与赚钱', ja: 'アイドル＆おカネ' },
   自定义动画: { zh: '自定义动画', ja: 'カスタムアニメ' }
 });
-
-function formatAcceleratorLabel(accel) {
-  const raw = typeof accel === 'string' ? accel.trim() : '';
-  if (!raw) return '';
-  const isMac = typeof process !== 'undefined' && process.platform === 'darwin';
-  return raw
-    .replace(/CommandOrControl/gi, isMac ? 'Cmd' : 'Ctrl')
-    .replace(/CmdOrCtrl/gi, isMac ? 'Cmd' : 'Ctrl')
-    .replace(/Control/gi, 'Ctrl');
-}
-
-function resolveHotkeyDisplay(config, key, fallbackAccel) {
-  const hotkeys = config?.hotkeys;
-  if (hotkeys && typeof hotkeys === 'object' && Object.prototype.hasOwnProperty.call(hotkeys, key)) {
-    return formatAcceleratorLabel(hotkeys[key]);
-  }
-  return formatAcceleratorLabel(fallbackAccel);
-}
 
 function resolveCategoryLabel(cat, lang) {
   if (cat?.label && typeof cat.label === 'object' && cat.label[lang]) {
@@ -89,78 +80,70 @@ function dispatchPresenceMode(handlers, mode) {
 
 const LABELS = {
   zh: {
-    quickChat: (hk) => (hk ? `💬 快捷对话 (${hk})` : '💬 快捷对话'),
+    quickChat: '💬 快捷对话',
     fullChat: '🗨️ 完整聊天窗口',
     whisper: '💭 碎碎念一句',
     actions: '🎬 动作点播',
     sleep: (s) => (s ? '☀️ 叫醒ことね' : '🌙 让ことね睡觉'),
-    quietMenu: (q, presenceMode, hk) => {
-      const suffix = hk ? ` (${hk})` : '';
+    quietMenu: (q, presenceMode) => {
       if (q?.active) {
-        if (q.indefinite) return `🔕 免打扰中（手动）${suffix}`;
-        if (q.autoActive && !q.manualActive) return `🔕 自动免打扰中${suffix}`;
+        if (q.indefinite) return '🔕 免打扰中（手动）';
+        if (q.autoActive && !q.manualActive) return '🔕 自动免打扰中';
         const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
-        return `🔕 免打扰（剩余 ${mins} 分钟）${suffix}`;
+        return `🔕 免打扰（剩余 ${mins} 分钟）`;
       }
-      if (presenceMode === 'focus') return `🎧 专注伴读中${suffix}`;
-      return `🔕 存在感 / 免打扰${suffix}`;
+      if (presenceMode === 'focus') return '🎧 专注伴读中';
+      return '🔕 陪伴模式 / 免打扰';
     },
-    presenceActive: '✨ 活跃陪伴（正常互动与巡逻）',
-    presenceFocus: '🎧 专注伴读（侧边安静陪着你）',
-    quietOff: (n) => (n > 0 ? `🔔 结束免打扰（查看 ${n} 条暂存）` : '🔔 结束免打扰'),
+    presenceActive: '✨ 活跃陪伴',
+    presenceFocus: '🎧 专注伴读（靠边安静守望）',
+    quietOff: (n) => (n > 0 ? `🔔 结束免打扰（查看 ${n} 条消息）` : '🔔 结束免打扰'),
     quiet15m: '⏱️ 免打扰 15 分钟',
     quiet30m: '⏱️ 免打扰 30 分钟',
     quiet60m: '⏱️ 免打扰 1 小时',
-    quietOn: '🌙 一直免打扰（直到手动关闭）',
+    quietOn: '🌙 一直免打扰',
+    volumeMenu: (pct, muted) => (muted || pct <= 0 ? '🔇 音量（静音）' : `🔊 音量 (${pct}%)`),
     appearanceMenu: '🎨 外观与偏好',
     size: '📐 显示大小',
     language: '🌐 语言 / Language',
-    settings: '⚙️ 桌宠设置…',
+    settings: '⚙️ 设置…',
     checkUpdate: (u) => {
       if (u?.status === 'ready' && u?.latestVersion) return `🚀 重启升级到 v${u.latestVersion}`;
       if (u?.status === 'available' && u?.latestVersion) return `✨ 发现新版本 v${u.latestVersion}（点击更新）`;
       if (u?.status === 'downloading') return `⏳ 正在下载更新 (${Math.round((u.progress || 0) * 100)}%)…`;
       return u?.currentVersion ? `🔄 检查更新 (v${u.currentVersion})` : '🔄 检查更新';
     },
-    clickThrough: (on, hk) => {
-      if (on) {
-        return hk ? `🖱️ 鼠标穿透（已开启 · 按 ${hk} 或点此取消）` : '🖱️ 鼠标穿透（已开启 · 点此取消）';
-      }
-      return hk ? `🖱️ 鼠标穿透（防误触 · ${hk}）` : '🖱️ 鼠标穿透（防误触）';
-    },
+    clickThrough: (on) => (on ? '🖱️ 鼠标穿透（已开启 · 点此取消）' : '🖱️ 鼠标穿透'),
     alwaysOnTop: '📌 始终置顶',
     autoStart: '🚀 开机自启',
-    showHide: (v, hk) => {
-      const base = v ? '👁️ 隐藏桌宠' : '👀 显示桌宠';
-      return hk ? `${base} (${hk})` : base;
-    },
+    showHide: (v) => (v ? '👁️ 隐藏桌宠' : '👀 显示桌宠'),
     resetPos: '📍 回到原位',
     quit: '🚪 退出桌宠'
   },
   ja: {
-    quickChat: (hk) => (hk ? `💬 クイック会話 (${hk})` : '💬 クイック会話'),
+    quickChat: '💬 クイック会話',
     fullChat: '🗨️ チャットウィンドウを開く',
     whisper: '💭 ひとりごと',
     actions: '🎬 アクション再生',
     sleep: (s) => (s ? '☀️ ことねを起こす' : '🌙 ことねを寝かせる'),
-    quietMenu: (q, presenceMode, hk) => {
-      const suffix = hk ? ` (${hk})` : '';
+    quietMenu: (q, presenceMode) => {
       if (q?.active) {
-        if (q.indefinite) return `🔕 通知オフ中（手動）${suffix}`;
-        if (q.autoActive && !q.manualActive) return `🔕 自動通知オフ中${suffix}`;
+        if (q.indefinite) return '🔕 通知オフ中（手動）';
+        if (q.autoActive && !q.manualActive) return '🔕 自動通知オフ中';
         const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
-        return `🔕 通知オフ（残り ${mins} 分）${suffix}`;
+        return `🔕 通知オフ（残り ${mins} 分）`;
       }
-      if (presenceMode === 'focus') return `🎧 集中サポート中${suffix}`;
-      return `🔕 モード切替 / 通知オフ${suffix}`;
+      if (presenceMode === 'focus') return '🎧 集中サポート中';
+      return '🔕 モード切替 / 通知オフ';
     },
-    presenceActive: '✨ アクティブ（通常どおりおしゃべり）',
+    presenceActive: '✨ アクティブ',
     presenceFocus: '🎧 集中サポート（端っこで静かに見守り）',
     quietOff: (n) => (n > 0 ? `🔔 通知オフを解除（保留 ${n} 件）` : '🔔 通知オフを解除'),
     quiet15m: '⏱️ 15分間 通知オフ',
     quiet30m: '⏱️ 30分間 通知オフ',
     quiet60m: '⏱️ 1時間 通知オフ',
-    quietOn: '🌙 ずっと通知オフ（手動解除まで）',
+    quietOn: '🌙 ずっと通知オフ',
+    volumeMenu: (pct, muted) => (muted || pct <= 0 ? '🔇 音量（ミュート）' : `🔊 音量 (${pct}%)`),
     appearanceMenu: '🎨 見た目と設定',
     size: '📐 サイズ',
     language: '🌐 言語 / Language',
@@ -171,18 +154,10 @@ const LABELS = {
       if (u?.status === 'downloading') return `⏳ 更新をダウンロード中 (${Math.round((u.progress || 0) * 100)}%)…`;
       return u?.currentVersion ? `🔄 アップデート確認 (v${u.currentVersion})` : '🔄 アップデート確認';
     },
-    clickThrough: (on, hk) => {
-      if (on) {
-        return hk ? `🖱️ マウス透過（ON · ${hk} またはクリックで解除）` : '🖱️ マウス透過（ON · クリックで解除）';
-      }
-      return hk ? `🖱️ マウス透過 (${hk})` : '🖱️ マウス透過';
-    },
+    clickThrough: (on) => (on ? '🖱️ マウス透過（ON · クリックで解除）' : '🖱️ マウス透過'),
     alwaysOnTop: '📌 常に最前面',
     autoStart: '🚀 ログイン時に自動起動',
-    showHide: (v, hk) => {
-      const base = v ? '👁️ ことねを隠す' : '👀 ことねを表示';
-      return hk ? `${base} (${hk})` : base;
-    },
+    showHide: (v) => (v ? '👁️ ことねを隠す' : '👀 ことねを表示'),
     resetPos: '📍 位置をリセット',
     quit: '🚪 終了'
   }
@@ -210,12 +185,7 @@ export function buildPetMenuTemplate({
     ? 'quiet'
     : (resolvedQuietState?.presenceMode || config?.quiet?.presenceMode || 'active');
 
-  const quickChatHotkey = resolveHotkeyDisplay(config, 'quickChat', 'CommandOrControl+Shift+C');
-  const quietHotkey = resolveHotkeyDisplay(config, 'toggleQuiet', 'CommandOrControl+Shift+Q');
-  const visibleHotkey = resolveHotkeyDisplay(config, 'toggleVisible', 'CommandOrControl+Shift+K');
-  const clickThroughHotkey = resolveHotkeyDisplay(config, 'toggleClickThrough', 'CommandOrControl+Shift+P');
-
-  // Categorized action submenu with localized category labels (pure companion actions only)
+  // Categorized action submenu with localized category labels
   const actionSubmenu = [];
   const categories = activeSkin?.pools?.categories || [];
   if (categories.length > 0) {
@@ -269,6 +239,18 @@ export function buildPetMenuTemplate({
     type: 'radio',
     checked: Math.abs(currentSize / 220 - preset.value) < 0.08,
     click: () => handlers?.setScale?.(preset.value, petId)
+  }));
+
+  const voiceEnabled = config?.voice?.enabled !== false;
+  const rawVol = Number.isFinite(Number(config?.voice?.volume)) ? Number(config.voice.volume) : 0.85;
+  const effectiveVol = voiceEnabled ? Math.max(0, Math.min(1, rawVol)) : 0;
+  const volPct = Math.round(effectiveVol * 100);
+  const volumeSubmenu = VOLUME_PRESETS.map((preset) => ({
+    id: `volume-${Math.round(preset.value * 100)}`,
+    label: preset.label[lang],
+    type: 'radio',
+    checked: preset.value === 0 ? effectiveVol <= 0.01 : Math.abs(effectiveVol - preset.value) < 0.12,
+    click: () => handlers?.setVolume?.(preset.value)
   }));
 
   const quietSubmenu = [];
@@ -355,7 +337,7 @@ export function buildPetMenuTemplate({
   return [
     {
       id: 'quick-chat',
-      label: L.quickChat(quickChatHotkey),
+      label: L.quickChat,
       click: openQuickHandler
     },
     {
@@ -381,8 +363,13 @@ export function buildPetMenuTemplate({
     },
     {
       id: 'quiet-menu',
-      label: L.quietMenu(resolvedQuietState, presenceMode, quietHotkey),
+      label: L.quietMenu(resolvedQuietState, presenceMode),
       submenu: quietSubmenu
+    },
+    {
+      id: 'volume-menu',
+      label: L.volumeMenu(volPct, !voiceEnabled),
+      submenu: volumeSubmenu
     },
     { type: 'separator' },
     {
@@ -392,14 +379,14 @@ export function buildPetMenuTemplate({
     },
     {
       id: 'click-through',
-      label: L.clickThrough(Boolean(config?.clickThrough), clickThroughHotkey),
+      label: L.clickThrough(Boolean(config?.clickThrough)),
       type: 'checkbox',
       checked: Boolean(config?.clickThrough),
       click: () => handlers?.toggleConfig?.('clickThrough')
     },
     {
       id: 'show-hide',
-      label: L.showHide(visible, visibleHotkey),
+      label: L.showHide(visible),
       click: () => handlers?.toggleVisibility?.()
     },
     {

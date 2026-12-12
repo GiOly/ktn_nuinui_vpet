@@ -4,12 +4,12 @@
  *   - True portable `data/` detection & hardened config persistence
  *   - Casual Kotone skin & custom `ktn-skin://` streaming protocol
  *   - 3 sandboxed windows (Main Pet, Chat, Settings) with DPI linearization & multi-monitor recovery
- *   - Layer 0 offline `voice-pack` + local 12-style Irodori-TTS + bilingual Edge-TTS + opt-in SAPI
+ *   - Layer 0 offline `voice-pack` (68 Kotone lines) + optional local 12-style Irodori-TTS
  *   - OpenAI-compatible SSE streaming AI chat, 4-layer World-Info persona, whisper & local sleep-talk
  *   - 3-tier Presence Mode (`active` / `focus` / `quiet`), Windows auto-fullscreen sensing & proactive arbitrator
  */
 
-import { app, globalShortcut, ipcMain, powerMonitor, protocol, screen, shell } from 'electron';
+import { app, ipcMain, powerMonitor, protocol, screen, shell } from 'electron';
 import { createReadStream, existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -17,8 +17,6 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
   BASE_PET_SIZE,
-  DEFAULT_CONFIG,
-  DEFAULT_SHORTCUT,
   SKIN_PROTOCOL
 } from '../core/constants.mjs';
 import {
@@ -155,8 +153,6 @@ if (dpi.dpiProbe) {
   let precacheAbortController = null;
   let quietReportInFlight = false;
   let hideRecoveryHintShown = false;
-  let hotkeysSuspended = false;
-  let hotkeyStatus = {};
   let quoteVoiceSeq = 0;
   let activeQuoteVoice = null; // { token: number, controller: AbortController }
   const activeChatStreams = new Map(); // requestId -> AbortController
@@ -173,12 +169,6 @@ if (dpi.dpiProbe) {
     'quiet-30m': 30 * 60_000,
     'quiet-60m': 60 * 60_000,
     'quiet-on': Infinity
-  });
-  const FALLBACK_HOTKEYS = Object.freeze({
-    toggleVisible: DEFAULT_CONFIG?.hotkeys?.toggleVisible || DEFAULT_SHORTCUT || 'CommandOrControl+Shift+K',
-    quickChat: DEFAULT_CONFIG?.hotkeys?.quickChat || 'CommandOrControl+Shift+C',
-    toggleQuiet: DEFAULT_CONFIG?.hotkeys?.toggleQuiet || 'CommandOrControl+Shift+Q',
-    toggleClickThrough: DEFAULT_CONFIG?.hotkeys?.toggleClickThrough || 'CommandOrControl+Shift+P'
   });
 
   let runtimeState = {
@@ -293,7 +283,7 @@ if (dpi.dpiProbe) {
       ? hasJapaneseKana
       : (raw) => /[\u3040-\u309F\u30A0-\u30FF]/.test(String(raw || ''));
 
-    if (provider === 'irodori' && lang === 'zh' && voice.bilingualVoice !== false) {
+    if (lang === 'zh' && voice.bilingualVoice !== false) {
       const cleanedJa = cleanFn(jaText, { language: 'ja' });
       if (cleanedJa) {
         return { text: cleanedJa, style: style || undefined, mood: mood || undefined };
@@ -302,16 +292,6 @@ if (dpi.dpiProbe) {
       if (cleanedPrimary && hasKanaFn(cleanedPrimary)) {
         return { text: cleanedPrimary, style: style || undefined, mood: mood || undefined };
       }
-      // Never feed pure Chinese text to the Japanese Irodori model;
-      // if Edge fallback is enabled, route the Chinese line cleanly to Edge-TTS instead of dropping silent.
-      const offlineMode = String(voice.offlineFallbackMode || '').trim().toLowerCase();
-      const allowEdgeFallback = offlineMode === 'edge' || (offlineMode === '' && Boolean(voice.irodoriFallbackToEdge));
-      if (allowEdgeFallback) {
-        const cleanedZh = cleanFn(text, { language: 'zh' });
-        if (cleanedZh) {
-          return { text: cleanedZh, style: style || undefined, mood: mood || undefined, providerOverride: 'edge' };
-        }
-      }
       return null;
     }
 
@@ -319,27 +299,6 @@ if (dpi.dpiProbe) {
     const cleaned = cleanFn(rawCandidate, { language: lang });
     if (!cleaned) return null;
     return { text: cleaned, style: style || undefined, mood: mood || undefined };
-  }
-
-  function formatAcceleratorForDisplay(acc) {
-    return String(acc || '')
-      .replace(/CommandOrControl/gi, process.platform === 'darwin' ? 'Cmd' : 'Ctrl')
-      .replace(/CmdOrCtrl/gi, process.platform === 'darwin' ? 'Cmd' : 'Ctrl');
-  }
-
-  function normalizeAcceleratorKey(acc) {
-    const cmdOrCtrl = process.platform === 'darwin' ? 'cmd' : 'ctrl';
-    return String(acc || '')
-      .trim()
-      .toLowerCase()
-      .replace(/\bcommandorcontrol\b/g, cmdOrCtrl)
-      .replace(/\bcmdorctrl\b/g, cmdOrCtrl)
-      .replace(/\bcontrol\b/g, 'ctrl')
-      .replace(/\bcommand\b/g, 'cmd')
-      .split('+')
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .join('+');
   }
 
   function handleNotificationClick({ category = null, preferChat = false } = {}) {
@@ -355,27 +314,11 @@ if (dpi.dpiProbe) {
     }
   }
 
-  function getEffectiveHotkeys(cfg = configStore?.get?.()) {
-    const raw = cfg?.hotkeys && typeof cfg.hotkeys === 'object' ? cfg.hotkeys : {};
-    return {
-      toggleVisible: typeof raw.toggleVisible === 'string' ? raw.toggleVisible.trim() : FALLBACK_HOTKEYS.toggleVisible,
-      quickChat: typeof raw.quickChat === 'string' ? raw.quickChat.trim() : FALLBACK_HOTKEYS.quickChat,
-      toggleQuiet: typeof raw.toggleQuiet === 'string' ? raw.toggleQuiet.trim() : FALLBACK_HOTKEYS.toggleQuiet,
-      toggleClickThrough: typeof raw.toggleClickThrough === 'string' ? raw.toggleClickThrough.trim() : FALLBACK_HOTKEYS.toggleClickThrough
-    };
-  }
-
   function emitClickThroughRecoveryHint(cfg = configStore?.get?.()) {
-    const hotkeys = getEffectiveHotkeys(cfg);
-    const accDisplay = formatAcceleratorForDisplay(hotkeys.toggleClickThrough);
     const lang = cfg?.language === 'ja' ? 'ja' : 'zh';
     const text = lang === 'ja'
-      ? (accDisplay
-        ? `マウス透過をオンにしましたよぉ！トレイを右クリックか ${accDisplay} で解除できますからね♪`
-        : 'マウス透過をオンにしましたよぉ！トレイアイコンを右クリックで解除できますからね♪')
-      : (accDisplay
-        ? `已开启鼠标穿透，右键托盘或按 ${accDisplay} 可随时取消穿透♪`
-        : '已开启鼠标穿透，右键系统托盘图标可随时取消穿透♪');
+      ? 'マウス透過をオンにしましたよぉ！トレイアイコンを右クリックで解除できますからね♪'
+      : '已开启鼠标穿透，右键系统托盘图标可随时取消穿透♪';
     windowManager?.sendCommand({
       type: 'recovery-hint',
       petId: MAIN_PET_ID,
@@ -393,16 +336,10 @@ if (dpi.dpiProbe) {
   function emitFirstHideRecoveryHint(cfg = configStore?.get?.()) {
     if (hideRecoveryHintShown) return false;
     if (!cfg?.notificationsEnabled) return false;
-    const hotkeys = getEffectiveHotkeys(cfg);
-    const accDisplay = formatAcceleratorForDisplay(hotkeys.toggleVisible);
     const lang = cfg?.language === 'ja' ? 'ja' : 'zh';
     const body = lang === 'ja'
-      ? (accDisplay
-        ? `ことねはトレイで待機してますよぉ！クリックか ${accDisplay} でいつでも戻ってきまーす♪`
-        : 'ことねはトレイで待機してますよぉ！トレイアイコンをクリックでいつでも戻ってきまーす♪')
-      : (accDisplay
-        ? `ことね躲进系统托盘啦～点击托盘图标或按 ${accDisplay} 就能随时叫我出来♪`
-        : 'ことね躲进系统托盘啦～点击托盘图标就能随时叫我出来♪');
+      ? 'ことねはトレイで待機してますよぉ！トレイアイコンをクリックでいつでも戻ってきまーす♪'
+      : 'ことね躲进系统托盘啦～点击托盘图标就能随时叫我出来♪';
     const shown = Boolean(notifyService?.notify({
       title: lang === 'ja' ? 'ことね · トレイに最小化しました' : 'ことね · 已最小化到托盘',
       body,
@@ -537,108 +474,14 @@ if (dpi.dpiProbe) {
     return nowVisible;
   }
 
-  function syncGlobalHotkeys(cfg = configStore?.get?.()) {
-    hotkeysSuspended = false;
-    try {
-      globalShortcut.unregisterAll();
-    } catch {
-      // Ignore unregister errors during shutdown
-    }
-
-    const keys = getEffectiveHotkeys(cfg);
-    const seen = new Map(); // normalized accelerator -> first hotkey id
-    const nextStatus = {};
-
-    const handlers = {
-      toggleVisible: () => {
-        handleToggleVisibility();
-      },
-      quickChat: () => {
-        if (windowManager && !windowManager.isVisible()) {
-          windowManager.setVisible(true);
-          appTray?.refresh();
-          emitDeferredBadgeOrFlush();
-        }
-        if (isPetSleeping()) {
-          refuseWhileSleeping();
-          return;
-        }
-        windowManager?.setPetFocusable(MAIN_PET_ID, true, { focus: true });
-        windowManager?.sendCommand({ type: 'open-quick-chat', petId: MAIN_PET_ID });
-      },
-      toggleQuiet: () => {
-        if (!quietMode) return;
-        const lang = configStore.get()?.language === 'ja' ? 'ja' : 'zh';
-        if (quietMode.isQuiet()) {
-          const hasDeferred = (quietMode.getDeferred?.() || []).length > 0;
-          quietMode.setQuiet(0);
-          if (!hasDeferred) {
-            windowManager?.sendCommand({
-              type: 'recovery-hint',
-              petId: MAIN_PET_ID,
-              text: lang === 'ja' ? '通知オフを解除しましたよぉ♪' : '免打扰已关闭啦♪',
-              durationMs: 2600
-            });
-          }
-        } else {
-          quietMode.setQuiet(Infinity);
-          windowManager?.sendCommand({
-            type: 'recovery-hint',
-            petId: MAIN_PET_ID,
-            text: lang === 'ja' ? '静かにしてますね 🔕' : '已开启免打扰，ことね先乖乖安静着 🔕',
-            durationMs: 2600
-          });
-        }
-      },
-      toggleClickThrough: () => {
-        const cur = configStore.get();
-        const next = configStore.update({ clickThrough: !cur.clickThrough });
-        windowManager?.sendConfig(next);
-        appTray?.refresh();
-        if (next.clickThrough) {
-          emitClickThroughRecoveryHint(next);
-        }
-      }
-    };
-
-    for (const [id, accelerator] of Object.entries(keys)) {
-      if (!accelerator) {
-        nextStatus[id] = { accelerator: '', ok: false, conflict: false, duplicateOf: null };
-        continue;
-      }
-      const normalized = normalizeAcceleratorKey(accelerator);
-      if (seen.has(normalized)) {
-        nextStatus[id] = {
-          accelerator,
-          ok: false,
-          conflict: false,
-          duplicateOf: seen.get(normalized)
-        };
-        continue;
-      }
-      seen.set(normalized, id);
-      try {
-        const ok = globalShortcut.register(accelerator, handlers[id]);
-        nextStatus[id] = { accelerator, ok: Boolean(ok), conflict: !ok, duplicateOf: null };
-      } catch {
-        nextStatus[id] = { accelerator, ok: false, conflict: true, duplicateOf: null };
-      }
-    }
-
-    hotkeyStatus = nextStatus;
-    return hotkeyStatus;
-  }
-
   async function synthesizeVoiceUnified(text, voiceCfgOverride = null, options = {}) {
     const cleanText = String(text || '').trim();
     if (!cleanText || !voiceService) return null;
     const cfg = configStore.get();
-    const defaultVoiceName = cfg.language === 'ja' ? 'ja-JP-NanamiNeural' : 'zh-CN-XiaoyiNeural';
     const voiceCfg = {
       ...(cfg.voice || {}),
       ...(voiceCfgOverride && typeof voiceCfgOverride === 'object' ? voiceCfgOverride : {})
     };
-    if (!voiceCfg.voiceName) voiceCfg.voiceName = defaultVoiceName;
 
     const res = await voiceService.synthesize(cleanText, voiceCfg, options);
     if (!res) return null;
@@ -647,7 +490,7 @@ if (dpi.dpiProbe) {
     return {
       audioDataUrl,
       mimeType: res.mimeType || res.mime || 'audio/wav',
-      provider: res.provider || voiceCfg.provider || 'irodori',
+      provider: res.provider || 'irodori',
       cached: Boolean(res.cached),
       bundled: Boolean(res.bundled),
       buffer: res.buffer || null
@@ -895,7 +738,6 @@ if (dpi.dpiProbe) {
     let text = '';
     let jaText = '';
     let style = null;
-    let memeUrl = null;
     let llmAction = null;
 
     // Sleep-talk always uses local quotes so sleeping NEVER burns LLM API quota
@@ -911,7 +753,6 @@ if (dpi.dpiProbe) {
         text = res?.text || '';
         jaText = res?.jaText || '';
         style = res?.style || null;
-        memeUrl = res?.memeUrl || null;
         llmAction = res?.action || null;
       } catch {
         const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
@@ -953,7 +794,6 @@ if (dpi.dpiProbe) {
         text,
         style,
         action,
-        memeUrl,
         voicePending: Boolean(ttsInput),
         durationMs: 5200
       });
@@ -968,7 +808,7 @@ if (dpi.dpiProbe) {
           priority: 'high'
         });
       }
-      return { text, jaText, style, memeUrl };
+      return { text, jaText, style };
     }
 
     // Passive auto-whisper: synthesize audio first so bubble + voice + action land together in one frame
@@ -988,7 +828,7 @@ if (dpi.dpiProbe) {
     }
 
     if (isBackgroundPaused() || quietMode?.isQuiet?.() || (!sleeping && quietMode?.isFocusMode?.())) {
-      return { text, jaText, style, memeUrl, skipped: 'paused-or-quiet' };
+      return { text, jaText, style, skipped: 'paused-or-quiet' };
     }
 
     noteProactiveBubble();
@@ -999,7 +839,6 @@ if (dpi.dpiProbe) {
       text,
       style,
       action,
-      memeUrl,
       audioDataUrl,
       voicePending: false,
       voiceFailed,
@@ -1007,7 +846,7 @@ if (dpi.dpiProbe) {
       isAutoWhisper: true,
       durationMs: 5200
     });
-    return { text, jaText, style, memeUrl };
+    return { text, jaText, style };
   }
 
   function beginChatThinking(source = 'chat', durationMs = 30_000) {
@@ -1039,12 +878,11 @@ if (dpi.dpiProbe) {
     const replyText = res?.reply?.text || '';
     const replyJaText = res?.reply?.jaText || res?.jaText || '';
     const replyStyle = res?.reply?.style || res?.style || null;
-    const replyMeme = res?.reply?.memeUrl || null;
     const replyAction = res?.reply?.action || pickActionForSpeakingStyle(replyStyle, {
       actions: casualSkinPack?.actions,
       pools: casualSkinPack?.pools
     });
-    if (!replyText && !replyMeme && !replyAction) return false;
+    if (!replyText && !replyAction) return false;
 
     const wantVoice = Boolean(cfg.voice?.enabled && (replyText || replyJaText));
     const mood = replyStyle || replyAction || 'happy';
@@ -1059,7 +897,6 @@ if (dpi.dpiProbe) {
       text: replyText,
       style: replyStyle,
       action: replyAction,
-      memeUrl: replyMeme,
       voicePending: Boolean(ttsInput),
       durationMs: 5600
     });
@@ -1083,7 +920,7 @@ if (dpi.dpiProbe) {
     }
     if (err?.code === 'provider-missing') {
       return {
-        error: '尚未配置 AI API Key / 模型，请在「设置 → 对话与人设」中填写。',
+        error: '还没配置 AI 接口和密钥哦，请在「设置 → AI 聊天」中填写。',
         code: 'NO_API_KEY'
       };
     }
@@ -1097,13 +934,13 @@ if (dpi.dpiProbe) {
     const cfg = configStore.get();
     if (!cfg.ai?.enabled) {
       return {
-        error: '尚未开启 AI 对话开关，请在「设置 → 对话与人设」中启用 AI 功能。',
+        error: '还没开启 AI 聊天开关哦，请在「设置 → AI 聊天」中开启。',
         code: 'AI_DISABLED'
       };
     }
     if (!String(cfg.ai?.apiKey || '').trim()) {
       return {
-        error: '尚未配置 AI API Key / 模型，请在「设置 → 对话与人设」中填写。',
+        error: '还没配置 AI 接口和密钥哦，请在「设置 → AI 聊天」中填写。',
         code: 'NO_API_KEY'
       };
     }
@@ -1132,13 +969,13 @@ if (dpi.dpiProbe) {
     const cfg = configStore.get();
     if (!cfg.ai?.enabled) {
       return {
-        error: '尚未开启 AI 对话开关，请在「设置 → 对话与人设」中启用 AI 功能。',
+        error: '还没开启 AI 聊天开关哦，请在「设置 → AI 聊天」中开启。',
         code: 'AI_DISABLED'
       };
     }
     if (!String(cfg.ai?.apiKey || '').trim()) {
       return {
-        error: '尚未配置 AI API Key / 模型，请在「设置 → 对话与人设」中填写。',
+        error: '还没配置 AI 接口和密钥哦，请在「设置 → AI 聊天」中填写。',
         code: 'NO_API_KEY'
       };
     }
@@ -1294,6 +1131,25 @@ if (dpi.dpiProbe) {
       setLanguage(lang) {
         const cfg = configStore.update({ language: lang });
         windowManager?.sendConfig(cfg);
+        appTray?.refresh();
+      },
+      setVolume(value) {
+        const raw = Number(value);
+        const vol = Number.isFinite(raw) ? Math.max(0, Math.min(1, Math.round(raw * 100) / 100)) : 0.85;
+        const cur = configStore.get();
+        const nextSfxVol = vol <= 0
+          ? (cur.sfxVolume ?? 0.55)
+          : Math.max(0.1, Math.min(1, Math.round(vol * 0.7 * 100) / 100));
+        const next = configStore.update({
+          voice: {
+            ...(cur.voice || {}),
+            enabled: vol > 0,
+            volume: vol
+          },
+          enableSfx: vol > 0,
+          sfxVolume: nextSfxVol
+        }, { preservePositions: true });
+        windowManager?.sendConfig(next);
         appTray?.refresh();
       },
       toggleConfig(key) {
@@ -1494,11 +1350,6 @@ if (dpi.dpiProbe) {
           quietMode?.startEnvMonitor?.();
           emitDeferredBadgeOrFlush();
         }
-      },
-      onSettingsClosed: () => {
-        if (!isExiting && hotkeysSuspended) {
-          syncGlobalHotkeys(configStore.get());
-        }
       }
     });
 
@@ -1509,7 +1360,6 @@ if (dpi.dpiProbe) {
       }
 
       windowManager.sendConfig(nextCfg);
-      syncGlobalHotkeys(nextCfg);
       appTray?.refresh();
       scheduleBackgroundTimers();
 
@@ -1694,8 +1544,37 @@ if (dpi.dpiProbe) {
       return { ok: true, aborted: false };
     });
 
-    // Voice & Local Irodori-TTS IPC
-    ipcMain.handle('voice:list', () => voiceService.listVoices());
+    // Voice, Volume & Local Irodori-TTS IPC
+    ipcMain.handle('voice:set-volume', (_evt, payload = {}) => {
+      const cur = configStore.get();
+      const patch = {};
+      const nextVoice = { ...(cur.voice || {}) };
+      let touchedVoice = false;
+      if (payload.volume !== undefined && Number.isFinite(Number(payload.volume))) {
+        nextVoice.volume = Math.max(0, Math.min(1, Math.round(Number(payload.volume) * 100) / 100));
+        touchedVoice = true;
+      }
+      if (typeof payload.voiceEnabled === 'boolean') {
+        nextVoice.enabled = payload.voiceEnabled;
+        touchedVoice = true;
+      }
+      if (touchedVoice) patch.voice = nextVoice;
+      if (payload.sfxVolume !== undefined && Number.isFinite(Number(payload.sfxVolume))) {
+        patch.sfxVolume = Math.max(0, Math.min(1, Math.round(Number(payload.sfxVolume) * 100) / 100));
+      }
+      if (typeof payload.enableSfx === 'boolean') {
+        patch.enableSfx = payload.enableSfx;
+      }
+      const next = configStore.update(patch, { background: true, preservePositions: true });
+      windowManager?.sendConfig(next);
+      appTray?.refresh();
+      return {
+        voiceEnabled: Boolean(next.voice?.enabled),
+        volume: next.voice?.volume ?? 0.85,
+        enableSfx: Boolean(next.enableSfx),
+        sfxVolume: next.sfxVolume ?? 0.55
+      };
+    });
     const handleVoiceSpeak = async (_evt, payload = {}) => {
       const cfg = configStore.get();
       const { text, jaText, voiceText, style, mood, bypassBundled, voiceCfg, ...overrides } = payload || {};
@@ -1710,17 +1589,18 @@ if (dpi.dpiProbe) {
         voiceCfgOverride: mergedOverride
       });
       if (!ttsInput) {
-        throw new Error('当前使用日语 Irodori 语音引擎，该条文本缺少日语配音轨');
+        throw new Error('该条台词缺少日语语音轨，无法使用原声播放');
       }
       const res = await synthesizeVoiceUnified(ttsInput.text, mergedOverride, {
         jaText: resolvedJa,
         style: ttsInput.style,
         mood: ttsInput.mood,
         bypassBundled: bypassBundled === true,
+        throwOnOffline: true,
         priority: 'high'
       });
       if (!res) {
-        throw new Error('语音合成失败或引擎不可用');
+        throw new Error('语音播放失败或本地语音引擎未连接');
       }
       return {
         cached: res.cached,
@@ -1878,26 +1758,10 @@ if (dpi.dpiProbe) {
       return quietMode?.ackDeferred?.(ids) || [];
     });
     ipcMain.handle('quiet:flush-report', () => flushQuietReport());
-    ipcMain.handle('hotkeys:get-status', () => structuredClone(hotkeyStatus));
-    ipcMain.handle('hotkeys:suspend', (_evt, suspended) => {
-      const next = Boolean(suspended);
-      hotkeysSuspended = next;
-      if (next) {
-        try {
-          globalShortcut.unregisterAll();
-        } catch {
-          // Ignore unregister errors
-        }
-        return { suspended: true };
-      }
-      const status = syncGlobalHotkeys(configStore.get());
-      return { suspended: false, status: structuredClone(status) };
-    });
 
     // Settings & AI connection test IPC
     ipcMain.handle('settings:get', () => ({
-      config: configStore.get(),
-      voices: voiceService.listVoices()
+      config: configStore.get()
     }));
     ipcMain.handle('settings:save', async (_evt, patch) => {
       const prevCfg = configStore.get();
@@ -1968,7 +1832,6 @@ if (dpi.dpiProbe) {
     }));
 
     const cfg = configStore.get();
-    syncGlobalHotkeys(cfg);
     syncAutoStart(cfg.autoStart);
     quietMode.startEnvMonitor();
     scheduleBackgroundTimers();
@@ -2068,7 +1931,6 @@ if (dpi.dpiProbe) {
     try { quietMode?.dispose?.(); } catch { /* ignore */ }
     try { voiceService?.dispose?.(); } catch { /* ignore */ }
     try { configStore?.dispose?.(); } catch { /* ignore */ }
-    try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
     try { windowManager?.destroy(); } catch { /* ignore */ }
     try { appTray?.destroy(); } catch { /* ignore */ }
     appTray = null;

@@ -9,7 +9,7 @@ import {
 } from '../src/main/dpi.mjs';
 import { buildDesktopGeometry, scaleSeamsOf } from '../src/main/display-geometry.mjs';
 import { createPlushPhysics } from '../src/core/physics.mjs';
-import { generateSecMsGec } from '../src/main/services/edge-tts-native.mjs';
+import { padWavTail } from '../src/main/services/voice-service.mjs';
 
 test('Windows DPI linearization decision, scale resolution, and probe parsing', () => {
   assert.equal(shouldLinearize({ platform: 'win32', dpiProbe: false }), true);
@@ -97,11 +97,40 @@ test('Multi-monitor throw crosses seam freely when unconfined and bounces when c
   assert.ok(lockedSt.vx < 0, 'expected pet to bounce off confined monitor seam');
 });
 
-test('Node-native Edge-TTS Sec-MS-GEC token produces valid 64-char uppercase SHA-256 hex', () => {
-  const t1 = generateSecMsGec(1700000000000);
-  const t2 = generateSecMsGec(1700000010000); // within same 300s bucket
-  const t3 = generateSecMsGec(1700000400000); // next 300s bucket
-  assert.match(t1, /^[0-9A-F]{64}$/);
-  assert.equal(t1, t2);
-  assert.notEqual(t1, t3);
+test('padWavTail applies raised-cosine fade-out and appends clean 220ms zero-silence tail on 16-bit PCM WAV', () => {
+  const sampleRate = 48000;
+  const origFrames = 2400; // 50ms constant amplitude tone
+  const origDataBytes = origFrames * 2;
+  const wav = Buffer.alloc(44 + origDataBytes);
+  wav.write('RIFF', 0, 'ascii');
+  wav.writeUInt32LE(36 + origDataBytes, 4);
+  wav.write('WAVE', 8, 'ascii');
+  wav.write('fmt ', 12, 'ascii');
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36, 'ascii');
+  wav.writeUInt32LE(origDataBytes, 40);
+  for (let i = 0; i < origFrames; i++) {
+    wav.writeInt16LE(16000, 44 + i * 2);
+  }
+
+  const padded = padWavTail(wav, { fadeMs: 22, silenceMs: 220 });
+  const padFrames = Math.round(sampleRate * 0.22);
+  const expectedDataBytes = (origFrames + padFrames) * 2;
+  assert.equal(padded.length, 44 + expectedDataBytes);
+  assert.equal(padded.readUInt32LE(4), 36 + expectedDataBytes);
+  assert.equal(padded.readUInt32LE(40), expectedDataBytes);
+  // Early sample untouched
+  assert.equal(padded.readInt16LE(44), 16000);
+  // Last original sample faded smoothly to 0
+  assert.equal(padded.readInt16LE(44 + (origFrames - 1) * 2), 0);
+  // Entire appended 220ms tail is exact zero silence
+  for (let i = origFrames; i < origFrames + padFrames; i += 64) {
+    assert.equal(padded.readInt16LE(44 + i * 2), 0);
+  }
 });

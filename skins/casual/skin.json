@@ -10,11 +10,10 @@
     "ja": "藤田ことね専用フルアニメ私服スキン（30種透過VP9 WebM）"
   },
   "assetsDir": "assets",
-  "memesDir": "memes",
   "groundLineRatio": 0.92,
   "pools": {
     "idle": ["idle"],
-    "turn": ["turn"],
+    "turn": [],
     "drag": ["dangle"],
     "clicks": ["happy_pat", "shy_blush", "idle_wave", "pout"],
     "impacts": ["bounce_dizzy"],
@@ -37,8 +36,8 @@
       },
       {
         "id": "小动作",
-        "weight": 18,
-        "actions": ["fix_hairpin", "big_stretch"]
+        "weight": 20,
+        "actions": ["turn", "fix_hairpin", "big_stretch"]
       },
       {
         "id": "吃什么",
@@ -61,15 +60,6 @@
         "end": ["sleep_wake"]
       }
     ]
-  },
-  "memes": {
-    "idol_cheer": "藤田ことね比耶眨眼营业，适合开心、完成任务、夸奖或可爱开场",
-    "coin_sparkle": "藤田ことね两眼冒金色星星扑向钱钱，适合提到赚钱、发工资或超兴奋",
-    "happy_pat": "藤田ことね眯眼举手超开心，适合被夸奖、感谢、摸头或心情很好",
-    "pout": "藤田ことね叉腰鼓腮帮子小生气，适合吐槽、撒娇抱怨或被捉弄",
-    "bounce_dizzy": "藤田ことね圈圈眼晕乎乎坐倒，适合累瘫、头晕或忙晕了",
-    "sleep_loop": "藤田ことね抱膝安睡打盹，适合困了、晚安、休息或长时间待机",
-    "work_focus": "藤田ことね握拳元气加油，适合鼓励制作人、开始排练或认真努力"
   },
   "actions": {
     "idle": {

@@ -1,17 +1,19 @@
 /**
- * dsh-pet-aligned animation weight calculation and context-aware weighted pool scheduler.
+ * Streamlined animation weight calculation and context-aware weighted pool scheduler.
  * Supports:
- *   - idle / turn / move top-level percentages (remaining % -> categories; default 72/0/12 -> 16% daily)
- *   - fixedEnabled mode (zeroes out turn & move weights, folding them into categories)
- *   - noMirror guard (skips text-bearing categories when facing left / mirrored)
- *   - Time-of-day & state contextual boosts (mealtime snacks, post-wake / sedentary big_stretch)
- *   - anti-repeat selection within pools
- *   - 6-tier balance index calculation matching dsh-pet: p === 100 ? 5 : floor(p / 20)
+ *   - 3-way rhythm: `move` (default 2%), `ambient` small actions incl. turn (default 1%),
+ *     and remaining `idle` (default 97%).
+ *   - Backward-compatible with legacy `{ idle, turn, move }` weights (automatically folds `turn` into `ambient`).
+ *   - fixedEnabled mode (zeroes out move weight, keeping ambient & idle).
+ *   - noMirror guard (skips text-bearing categories when facing left / mirrored).
+ *   - Time-of-day & state contextual boosts (mealtime snacks, post-wake / sedentary big_stretch).
+ *   - anti-repeat selection within pools.
+ *   - 6-tier balance index calculation: p === 100 ? 5 : floor(p / 20).
  */
 
-export const WEIGHT_KEYS = ['idle', 'turn', 'move'];
+export const WEIGHT_KEYS = ['move', 'ambient'];
 export const WEIGHTS_TOTAL = 100;
-export const DEFAULT_WEIGHTS = Object.freeze({ idle: 72, turn: 0, move: 12 });
+export const DEFAULT_WEIGHTS = Object.freeze({ idle: 97, move: 2, ambient: 1 });
 
 const MEAL_ACTIONS = new Set(['eat_onigiri', 'eat_pudding', 'caught_snacking']);
 const SNACK_ACTIONS = new Set(['eat_pudding', 'caught_snacking']);
@@ -24,14 +26,50 @@ function clampInt(value, min, max) {
   return Math.min(Math.max(rounded, min), upper);
 }
 
+/**
+ * Normalizes either modern `{ move, ambient, idle? }` or legacy `{ idle, turn, move }` weights
+ * into exact integer percentages summing to 100 (`turn` is folded into `ambient`).
+ */
+export function normalizeWeights(weights = DEFAULT_WEIGHTS) {
+  if (!weights || typeof weights !== 'object') {
+    return { ...DEFAULT_WEIGHTS };
+  }
+  const hasAmbient = Object.prototype.hasOwnProperty.call(weights, 'ambient') && Number.isFinite(Number(weights.ambient));
+  if (hasAmbient) {
+    const move = clampInt(weights.move ?? DEFAULT_WEIGHTS.move, 0, WEIGHTS_TOTAL);
+    const ambient = clampInt(weights.ambient, 0, WEIGHTS_TOTAL - move);
+    const idle = Math.max(0, WEIGHTS_TOTAL - move - ambient);
+    return { idle, move, ambient };
+  }
+  // Legacy `{ idle, turn, move }` format -> fold `turn` + remainder into `ambient`
+  const hasIdle = Object.prototype.hasOwnProperty.call(weights, 'idle') && Number.isFinite(Number(weights.idle));
+  const move = clampInt(weights.move ?? DEFAULT_WEIGHTS.move, 0, WEIGHTS_TOTAL);
+  const idle = hasIdle
+    ? clampInt(weights.idle, 0, WEIGHTS_TOTAL - move)
+    : clampInt(DEFAULT_WEIGHTS.idle, 0, WEIGHTS_TOTAL - move);
+  const ambient = Math.max(0, WEIGHTS_TOTAL - idle - move);
+  return { idle, move, ambient };
+}
+
 export function actionPercent(weights = DEFAULT_WEIGHTS) {
-  return Math.max(0, WEIGHTS_TOTAL - (weights.idle || 0) - (weights.turn || 0) - (weights.move || 0));
+  return normalizeWeights(weights).ambient;
 }
 
 export function withWeight(weights, key, value) {
-  const w = { ...DEFAULT_WEIGHTS, ...(weights || {}) };
-  const others = w.idle + w.turn + w.move - w[key];
-  return { ...w, [key]: clampInt(value, 0, WEIGHTS_TOTAL - others) };
+  const norm = normalizeWeights(weights);
+  if (key === 'move') {
+    const move = clampInt(value, 0, WEIGHTS_TOTAL - norm.ambient);
+    return { idle: WEIGHTS_TOTAL - move - norm.ambient, move, ambient: norm.ambient };
+  }
+  if (key === 'ambient' || key === 'turn') {
+    const ambient = clampInt(value, 0, WEIGHTS_TOTAL - norm.move);
+    return { idle: WEIGHTS_TOTAL - norm.move - ambient, move: norm.move, ambient };
+  }
+  if (key === 'idle') {
+    const idle = clampInt(value, 0, WEIGHTS_TOTAL - norm.move);
+    return { idle, move: norm.move, ambient: WEIGHTS_TOTAL - idle - norm.move };
+  }
+  return norm;
 }
 
 export function balanceTierIndex(usedPercent) {
@@ -116,11 +154,9 @@ function pickActionFromCategory(cat, { lastAction = null, random = Math.random, 
 export const DEFAULT_MAX_CONSECUTIVE_IDLE = 2;
 
 /**
- * Picks the next animation entry from a dsh-pet-style pool definition:
- *   { idle[], turn[], moves: { default, actions[] }, categories: [{ id, weight, noMirror, actions[] }] }
- * Supports optional contextual weighting via `{ hour, justWoke, sedentary }` or `{ context }`,
- * explicit `mirrored` guard (so unmirrored `walk_left` never poisons `noMirror` categories via `facing = -1`),
- * and consecutive-idle anti-metronome boost when `consecutiveIdleCount >= maxConsecutiveIdle`.
+ * Picks the next animation entry from a pool definition:
+ *   { idle[], moves: { default, actions[] }, categories: [{ id, weight, noMirror, actions[] }] }
+ * Legacy `pools.turn[]` actions (if any) are folded seamlessly into the small-action categories pool.
  */
 export function rollNextWeightedAnimation(pools, {
   weights = DEFAULT_WEIGHTS,
@@ -138,11 +174,20 @@ export function rollNextWeightedAnimation(pools, {
 } = {}) {
   const effCtx = normalizeContext({ hour, justWoke, sedentary, context });
   const isMirrored = typeof mirrored === 'boolean' ? mirrored : facing < 0;
-  const validCats = (pools?.categories || []).filter((cat) => {
+  const rawCats = (pools?.categories || []).filter((cat) => {
     if (!cat || !Array.isArray(cat.actions) || cat.actions.length === 0) return false;
     if (cat.noMirror && isMirrored) return false;
     return (Number(cat.weight) || 0) > 0;
   });
+
+  // Fold any legacy pools.turn actions into small-action categories if not already included
+  const existingCatActions = new Set(rawCats.flatMap((c) => c.actions || []));
+  const extraTurnActs = Array.isArray(pools?.turn)
+    ? pools.turn.filter((a) => a && !existingCatActions.has(a))
+    : [];
+  const validCats = extraTurnActs.length > 0
+    ? [...rawCats, { id: '小动作', weight: 10, actions: extraTurnActs }]
+    : rawCats;
 
   // Immediate post-wake stretch beat when explicitly requested via context.justWoke
   if (effCtx.justWoke && lastAction !== STRETCH_ACTION) {
@@ -152,28 +197,26 @@ export function rollNextWeightedAnimation(pools, {
     }
   }
 
-  let idleW = Math.max(0, Number(weights?.idle) || 0);
-  let turnW = fixedEnabled ? 0 : Math.max(0, Number(weights?.turn) || 0);
-  let moveW = fixedEnabled ? 0 : Math.max(0, Number(weights?.move) || 0);
-  let catW = Math.max(0, WEIGHTS_TOTAL - idleW - turnW - moveW);
+  const norm = normalizeWeights(weights);
+  let moveW = fixedEnabled ? 0 : norm.move;
+  let catW = norm.ambient;
+  let idleW = fixedEnabled ? Math.max(0, WEIGHTS_TOTAL - catW) : norm.idle;
 
-  // Break 6s metronome fatigue: after >= maxConsecutiveIdle (default 2) back-to-back idles,
-  // strongly boost non-idle pools proportionally unless fixedEnabled or idle === 100 (quiet/focus mode).
+  // Only apply anti-metronome boost when user has configured an energetic rhythm (idle < 90%).
+  // Calm defaults (e.g. 97% idle / 2% move / 1% ambient) are respected faithfully without artificial overrides.
   const idleStreak = Math.max(0, Math.floor(Number(consecutiveIdleCount) || 0));
   const maxIdleStreak = Math.max(1, Math.floor(Number(maxConsecutiveIdle) || DEFAULT_MAX_CONSECUTIVE_IDLE));
-  const hasTurnPool = turnW > 0 && Array.isArray(pools?.turn) && pools.turn.length > 0;
   const hasMovePool = moveW > 0 && Array.isArray(pools?.moves?.actions) && pools.moves.actions.length > 0;
   const hasCatPool = catW > 0 && validCats.length > 0;
-  const nonIdleBase = (hasTurnPool ? turnW : 0) + (hasMovePool ? moveW : 0) + (hasCatPool ? catW : 0);
+  const nonIdleBase = (hasMovePool ? moveW : 0) + (hasCatPool ? catW : 0);
 
-  if (!fixedEnabled && idleW < WEIGHTS_TOTAL && idleStreak >= maxIdleStreak && nonIdleBase > 0) {
+  if (!fixedEnabled && idleW < 90 && idleStreak >= maxIdleStreak && nonIdleBase > 0) {
     const boostedIdleW = idleStreak === maxIdleStreak ? Math.round(idleW * 0.25) : 0;
     const freed = Math.max(0, idleW - boostedIdleW);
     if (freed > 0) {
       idleW = boostedIdleW;
-      if (hasTurnPool) turnW += freed * (turnW / nonIdleBase);
       if (hasMovePool) moveW += freed * (moveW / nonIdleBase);
-      if (hasCatPool) catW = Math.max(0, WEIGHTS_TOTAL - idleW - turnW - moveW);
+      if (hasCatPool) catW = Math.max(0, WEIGHTS_TOTAL - idleW - moveW);
     }
   }
 
@@ -184,18 +227,13 @@ export function rollNextWeightedAnimation(pools, {
     return { kind: 'idle', action: id };
   }
 
-  if (roll < idleW + turnW && Array.isArray(pools?.turn) && pools.turn.length > 0) {
-    const id = pickNonRepeating(pools.turn, lastAction, random);
-    return { kind: 'turn', action: id };
-  }
-
-  if (roll < idleW + turnW + moveW && Array.isArray(pools?.moves?.actions) && pools.moves.actions.length > 0) {
+  if (roll < idleW + moveW && Array.isArray(pools?.moves?.actions) && pools.moves.actions.length > 0) {
     const chosen = pickNonRepeating(pools.moves.actions, null, random);
     const params = { ...(pools.moves.default || {}), ...(chosen?.params || {}) };
     return { kind: 'move', action: chosen.name || chosen.action || 'walk', moveParams: params };
   }
 
-  // Pick from categories weighted proportionally (with time/state contextual boosts & noMirror guard)
+  // Pick from small-action categories weighted proportionally (with time/state contextual boosts & noMirror guard)
   if (catW > 0 && validCats.length > 0) {
     const weightedCats = validCats.map((cat) => ({
       cat,
