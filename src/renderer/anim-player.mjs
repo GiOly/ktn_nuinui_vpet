@@ -646,6 +646,8 @@ export function createAnimPlayer({
     if (videoCanvas.width !== w || videoCanvas.height !== h) {
       videoCanvas.width = w;
       videoCanvas.height = h;
+      vCtx.imageSmoothingEnabled = true;
+      vCtx.imageSmoothingQuality = 'high';
     }
     try {
       if (activeBlend) {
