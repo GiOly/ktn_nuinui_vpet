@@ -353,8 +353,10 @@ test('Updater #3: PowerShell applier automatically rolls back on SHA-256 mismatc
   assert.ok(menuReady.find((i) => i.id === 'check-update')?.label.includes('重启升级'), 'ready update menu must prompt restart');
 
   const preloadSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'preload.cjs'), 'utf8');
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
   const settingsHtml = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.html'), 'utf8');
   const buildSrc = readFileSync(join(PROJECT_ROOT, 'scripts', 'build-portable.mjs'), 'utf8');
+  assert.match(mainSrc, /fetchImpl:\s*\(url,\s*opts\)\s*=>\s*net\.fetch\(url,\s*opts\)/, 'main index.mjs must wire Electron net.fetch into createUpdaterService for Windows system proxy compatibility');
   for (const ch of ['update:get-state', 'update:check', 'update:download', 'update:cancel', 'update:apply', 'update:open-release', 'update:skip-version', 'update:state']) {
     assert.ok(preloadSrc.includes(`'${ch}'`), `preload.cjs missing updater channel ${ch}`);
   }

@@ -9,7 +9,7 @@
  *   - 3-tier Presence Mode (`active` / `focus` / `quiet`), Windows auto-fullscreen sensing & proactive arbitrator
  */
 
-import { app, ipcMain, powerMonitor, protocol, screen, shell } from 'electron';
+import { app, ipcMain, net, powerMonitor, protocol, screen, shell } from 'electron';
 import { createReadStream, existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -1269,6 +1269,8 @@ if (dpi.dpiProbe) {
       userDataDir: userData,
       exePath: process.execPath,
       isPackaged: app.isPackaged,
+      // Use Electron Chromium net.fetch so Windows system proxy (Clash/v2rayN/PAC) works out of the box
+      fetchImpl: (url, opts) => net.fetch(url, opts),
       onStateChange: (nextState) => {
         windowManager?.broadcastUpdateState?.(nextState);
         appTray?.refresh?.();
