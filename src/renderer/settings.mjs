@@ -52,7 +52,12 @@ const UI_LOCALE = {
     weightOverflow: (sum) => `散步 + 小动作共 ${sum}%，不能超过 100%`,
     birthdayBad: '生日请按 月-日 填写（如 08-15），或留空',
     muteAll: '🔇 一键静音',
-    unmuteAll: '🔊 恢复声音'
+    unmuteAll: '🔊 恢复声音',
+    aiSwitchQuotaToast: '⚠️ 提醒：开启 AI 聊天或任意 AI 开关后，对应请求均会消耗你填写的 API 额度',
+    whisperSwitchQuotaToast: (sec) => `⚠️ 提醒：已勾选 AI 碎碎念，保存后每 ${sec} 秒将自动调用接口并持续消耗 API 额度`,
+    whisperOffHint: '当前已关闭：不会在后台请求 AI；手动点「碎碎念」改用纯离线内置台词与原声，不耗额度。',
+    whisperOnHint: (sec) => `⚠️ 已开启 AI 碎碎念：保存后每 ${sec} 秒会自动调用一次接口，持续消耗你的 API 额度（可随时关闭）。`,
+    whisperOnNeedAiHint: (sec) => `⚠️ 已勾选 AI 碎碎念（每 ${sec} 秒）：需同时勾选上方「开启 AI 聊天」并填写密钥后生效，开启后会持续消耗 API 额度。`
   },
   ja: {
     title: 'ことね 設定',
@@ -70,7 +75,12 @@ const UI_LOCALE = {
     weightOverflow: (sum) => `お散歩＋小動作の合計が ${sum}% です（100% 以下にしてください）`,
     birthdayBad: '誕生日は MM-DD 形式で入力してください（例：08-15）',
     muteAll: '🔇 すべてミュート',
-    unmuteAll: '🔊 サウンド再開'
+    unmuteAll: '🔊 サウンド再開',
+    aiSwitchQuotaToast: '⚠️ 注意：AI チャットや各 AI スイッチを ON にすると API クォータを消費します',
+    whisperSwitchQuotaToast: (sec) => `⚠️ 注意：AI ひとりごとを ON にすると保存後 ${sec} 秒ごとに API クォータを消費します`,
+    whisperOffHint: '現在 OFF：バックグラウンドで AI を呼び出しません。手動「ひとりごと」も完全オフラインの収録セリフ＆ボイス（消費ゼロ）で動作します。',
+    whisperOnHint: (sec) => `⚠️ AI ひとりごと ON：保存後 ${sec} 秒ごとに自動で API を呼び出し、クォータを継続消費します（いつでも OFF に戻せます）。`,
+    whisperOnNeedAiHint: (sec) => `⚠️ AI ひとりごと選択中（${sec} 秒間隔）：上の「AI チャットを有効化」と API キー設定後に有効になり、API クォータを継続消費します。`
   }
 };
 
@@ -554,6 +564,47 @@ function startIrodoriStatusPolling() {
   }, 1500);
 }
 
+// ===== AI Whisper Toggle & API Quota Warning Sync =====
+function syncAiWhisperUiState() {
+  const aiOn = Boolean($('ai-enabled')?.checked);
+  const whisperOn = Boolean($('ai-whisper-enabled')?.checked);
+  const sec = Math.max(30, Math.round(Number($('ev-whisper')?.value) || 300));
+  const row = $('ev-whisper-row');
+  const input = $('ev-whisper');
+  const hint = $('ai-whisper-quota-hint');
+
+  if (row) row.classList.toggle('is-dimmed', !whisperOn);
+  if (input) input.disabled = !whisperOn;
+  if (hint) {
+    if (!whisperOn) {
+      hint.className = 'hint';
+      hint.textContent = L().whisperOffHint;
+    } else {
+      hint.className = 'quota-warning-inline';
+      hint.textContent = aiOn ? L().whisperOnHint(sec) : L().whisperOnNeedAiHint(sec);
+    }
+  }
+}
+
+$('ai-enabled')?.addEventListener('change', () => {
+  syncAiWhisperUiState();
+  if (!isHydrating && $('ai-enabled')?.checked) {
+    setToast(L().aiSwitchQuotaToast);
+  }
+});
+
+$('ai-whisper-enabled')?.addEventListener('change', () => {
+  syncAiWhisperUiState();
+  if (!isHydrating && $('ai-whisper-enabled')?.checked) {
+    const sec = Math.max(30, Math.round(Number($('ev-whisper')?.value) || 300));
+    setToast(L().whisperSwitchQuotaToast(sec));
+  }
+});
+
+$('ev-whisper')?.addEventListener('input', () => {
+  syncAiWhisperUiState();
+});
+
 // ===== Scale Helper =====
 function resolveScaleOption(scaleVal) {
   const target = Number(scaleVal) || 1;
@@ -631,6 +682,7 @@ function hydrateForm() {
     // Tab 2: AI 聊天
     const ai = config.ai || {};
     $('ai-enabled').checked = Boolean(ai.enabled);
+    $('ai-whisper-enabled').checked = ai.whisperEnabled === true && config.pets?.[0]?.whisperEnabled !== false;
     $('ai-base-url').value = ai.baseUrl || '';
     $('ai-api-key').value = ai.apiKey || '';
     $('ai-chat-model').value = ai.chatModel || '';
@@ -642,6 +694,7 @@ function hydrateForm() {
     $('ai-sleep-talk').checked = Boolean(ai.sleepTalkEnabled);
     $('ev-whisper').value = config.eventsRefreshSec?.whisper ?? 300;
     $('ev-sleeptalk').value = config.eventsRefreshSec?.sleepTalk ?? 900;
+    syncAiWhisperUiState();
 
     // Tab 3: 声音与语音
     const v = config.voice || {};
@@ -704,6 +757,7 @@ function syncExternalConfigSwitches(nextCfg) {
       $('v-sfx-volume').value = String(nextCfg.sfxVolume);
     }
     syncVolumeUiState();
+    syncAiWhisperUiState();
   } finally {
     isHydrating = prevHydrating;
   }
@@ -766,7 +820,8 @@ function collectPatch() {
       ...basePet,
       id: 'main',
       skin: 'casual',
-      size: petSize
+      size: petSize,
+      whisperEnabled: $('ai-whisper-enabled').checked
     }],
     font: {
       family: $('set-font-family').value || 'clean',
@@ -809,6 +864,7 @@ function collectPatch() {
     },
     ai: {
       enabled: $('ai-enabled').checked,
+      whisperEnabled: $('ai-whisper-enabled').checked,
       baseUrl: $('ai-base-url').value.trim(),
       apiKey: $('ai-api-key').value.trim(),
       chatModel: $('ai-chat-model').value.trim(),

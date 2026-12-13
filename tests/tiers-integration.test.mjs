@@ -675,9 +675,12 @@ test('Tier S #5: quiet-mode timed auto-expiry, indefinite mode, key dedup, 20-it
 // ---------------------------------------------------------------------------
 // 6. Config Store (hotkeys deep merge + preserveSecrets reset) & Menu Builder
 // ---------------------------------------------------------------------------
-test('Tier S #6: config-store v11 defaults, preserveSecrets reset (7 fields) & menu-builder quiet/volume/clickThrough', () => {
-  // Default schema check (Config v11 single-pet pure companion)
-  assert.equal(DEFAULT_CONFIG.configVersion, 11);
+test('Tier S #6: config-store v12 defaults (AI whisper default OFF), preserveSecrets reset (7 fields) & menu-builder quiet/volume/clickThrough', () => {
+  // Default schema check (Config v12 single-pet pure companion)
+  assert.equal(DEFAULT_CONFIG.configVersion, 12);
+  assert.equal(DEFAULT_CONFIG.ai.enabled, false);
+  assert.equal(DEFAULT_CONFIG.ai.whisperEnabled, false);
+  assert.equal(DEFAULT_CONFIG.pets[0].whisperEnabled, false);
   assert.equal(DEFAULT_CONFIG.skin, 'casual');
   assert.equal(DEFAULT_CONFIG.balance, undefined);
   assert.equal(DEFAULT_CONFIG.environment, undefined);
@@ -855,7 +858,14 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
   assert.ok(settingsJs.includes('bilingualVoice') && settingsJs.includes('precacheEnabled') && settingsJs.includes('quoteVoiceEnabled'));
   assert.ok(settingsHtml.includes('v-bilingual') && settingsHtml.includes('v-precache') && settingsHtml.includes('v-quote-voice'));
   assert.ok(settingsHtml.includes('mute-all-btn') && settingsHtml.includes('aw-move') && settingsHtml.includes('aw-ambient') && settingsHtml.includes('aw-idle-val'));
+  assert.ok(settingsHtml.includes('ai-whisper-enabled') && settingsHtml.includes('ai-quota-banner') && settingsHtml.includes('消耗 API 额度'), 'settings.html must expose opt-in AI whisper switch and quota warnings');
+  assert.ok(settingsJs.includes('aiSwitchQuotaToast') && settingsJs.includes('whisperSwitchQuotaToast') && settingsJs.includes('syncAiWhisperUiState'), 'settings.mjs must warn on enabling AI switches');
   assert.ok(settingsJs.includes('保留'), 'settings reset confirm must mention preserved secrets');
+
+  // 7d. AI whisper opt-in gating in main process (default OFF, never burns quota unless enabled)
+  const mainIndexSrc = readSrc('src/main/index.mjs');
+  assert.match(mainIndexSrc, /const aiWhisperOn = cfg\.ai\?\.whisperEnabled === true/, 'runWhisper & timer must require opt-in ai.whisperEnabled === true');
+  assert.match(mainIndexSrc, /if \(cfg\.ai\?\.enabled && cfg\.ai\?\.apiKey && aiWhisperOn\)/, 'whisperTimer must not schedule unless aiWhisperOn');
 
   // 7c. Fast local Irodori TTS defaults & spawn env hints
   const irodoriMgrSrc = readSrc('src/main/services/irodori-manager.mjs');

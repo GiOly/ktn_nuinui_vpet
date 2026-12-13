@@ -85,7 +85,9 @@ test('Stage 1 & P0 streamlined parity: config v5/v8/v10->v11 migration, casual-o
     }));
     const store = createConfigStore(dir);
     const cfg = store.get();
-    assert.equal(cfg.configVersion, 11);
+    assert.equal(cfg.configVersion, 12);
+    assert.equal(cfg.ai.whisperEnabled, false);
+    assert.equal(cfg.pets[0].whisperEnabled, false);
     assert.equal(cfg.skin, 'casual');
     assert.equal(cfg.pets.length, 1);
     assert.equal(cfg.pets[0].id, 'main');
@@ -125,11 +127,40 @@ test('Stage 1 & P0 streamlined parity: config v5/v8/v10->v11 migration, casual-o
     }));
     const storeCustom = createConfigStore(dirCustom);
     const cfgCustom = storeCustom.get();
-    assert.equal(cfgCustom.configVersion, 11);
+    assert.equal(cfgCustom.configVersion, 12);
     assert.equal(cfgCustom.voice.irodoriSteps, 24);
+    assert.equal(cfgCustom.ai.whisperEnabled, false);
+    assert.equal(cfgCustom.pets[0].whisperEnabled, false);
     storeCustom.dispose();
   } finally {
     rmSync(dirCustom, { recursive: true, force: true });
+  }
+
+  // Legacy v11 config with silently-enabled whisperEnabled=true must migrate safely to OFF,
+  // while explicit opt-in after v12 must persist cleanly across reload.
+  const dirWhisper = mkdtempSync(join(tmpdir(), 'ktn-cfg-v11-whisper-'));
+  try {
+    writeFileSync(join(dirWhisper, 'config.json'), JSON.stringify({
+      configVersion: 11,
+      ai: { enabled: true, apiKey: 'sk-test-key' },
+      pets: [{ id: 'main', skin: 'casual', size: 220, whisperEnabled: true }]
+    }));
+    const storeW = createConfigStore(dirWhisper);
+    assert.equal(storeW.get().configVersion, 12);
+    assert.equal(storeW.get().ai.whisperEnabled, false, 'v11->v12 must default AI whisper OFF');
+    assert.equal(storeW.get().pets[0].whisperEnabled, false, 'v11->v12 must sync pet whisperEnabled OFF');
+
+    storeW.update({ ai: { whisperEnabled: true } });
+    assert.equal(storeW.get().ai.whisperEnabled, true);
+    assert.equal(storeW.get().pets[0].whisperEnabled, true);
+    storeW.dispose();
+
+    const storeWReload = createConfigStore(dirWhisper);
+    assert.equal(storeWReload.get().ai.whisperEnabled, true, 'explicit v12 opt-in must persist');
+    assert.equal(storeWReload.get().pets[0].whisperEnabled, true);
+    storeWReload.dispose();
+  } finally {
+    rmSync(dirWhisper, { recursive: true, force: true });
   }
 
   const casual = loadCasualSkinPack(resolve('skins'));

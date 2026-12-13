@@ -265,6 +265,28 @@
       font-size: 12px;
       line-height: 1.5;
     }
+    .quota-warning-callout {
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: #FFF9E6;
+      border: 1px solid #F3D179;
+      border-left: 3px solid #E59400;
+      color: #7A4B00;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .quota-warning-inline {
+      font-size: 12px;
+      line-height: 1.5;
+      color: #7A4B00;
+      background: #FFF9E6;
+      border: 1px solid #F3D179;
+      border-radius: 8px;
+      padding: 7px 10px;
+    }
+    .row.is-dimmed {
+      opacity: 0.55;
+    }
 
     .row { display: grid; grid-template-columns: 148px 1fr; align-items: center; gap: 12px; }
     .row.top { align-items: start; }
@@ -915,11 +937,11 @@
             <div class="gk-sparkle-divider" aria-hidden="true"><span class="gk-star">✦</span></div>
           </div>
         </div>
-        <div class="info-callout">
-          不填也可以正常互动和听内置原声；填好自己的接口后，就能和ことね自由聊天。
+        <div class="quota-warning-callout" id="ai-quota-banner">
+          <strong>⚠️ API 额度消耗提醒：</strong>未开启下方 AI 开关时，日常互动、动作、梦话与内置原声均为纯离线运行（不耗额度）。开启「AI 聊天」、「AI 碎碎念」或任意 AI 开关后，对应对话、拖图识图、测试连接及碎碎念均会请求你配置的接口并消耗 API 额度。
         </div>
         <div class="checks">
-          <label class="check"><input type="checkbox" class="gk-check" id="ai-enabled" /> 开启 AI 聊天</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-enabled" /> 开启 AI 聊天（每次对话 / 拖图识图会消耗 API 额度）</label>
           <label class="check"><input type="checkbox" class="gk-check" id="ai-chat-anim" /> 聊天时配合做动作</label>
         </div>
         <div class="row"><label for="ai-base-url">接口地址</label><input type="text" id="ai-base-url" placeholder="https://api.deepseek.com/v1" /></div>
@@ -956,7 +978,13 @@
           <label for="ai-birthday">你的生日</label>
           <input type="text" id="ai-birthday" placeholder="月-日，例如 08-15（当天触发ことね生日祝福）" />
         </div>
-        <div class="row">
+        <div class="checks">
+          <label class="check"><input type="checkbox" class="gk-check" id="ai-whisper-enabled" /> 开启 AI 碎碎念（默认关闭 · 开启后会按间隔持续消耗 API 额度）</label>
+        </div>
+        <div id="ai-whisper-quota-hint" class="hint">
+          当前已关闭：不会在后台请求 AI；手动点「碎碎念」改用纯离线内置台词与原声，不耗额度。
+        </div>
+        <div class="row" id="ev-whisper-row">
           <label for="ev-whisper">自动碎碎念间隔</label>
           <div class="unit-input">
             <input type="number" id="ev-whisper" min="30" max="7200" step="30" />
@@ -1038,7 +1066,7 @@
         <div class="checks-grid">
           <label class="check"><input type="checkbox" class="gk-check" id="v-bilingual" /> 中文字幕 + 日语原声</label>
           <label class="check"><input type="checkbox" class="gk-check" id="v-quote-voice" /> 摸头 / 点击时播语音</label>
-          <label class="check"><input type="checkbox" class="gk-check" id="v-whisper" /> 自动碎碎念时播语音</label>
+          <label class="check"><input type="checkbox" class="gk-check" id="v-whisper" /> 碎碎念时播语音</label>
         </div>
       </div>
 

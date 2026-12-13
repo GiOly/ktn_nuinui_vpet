@@ -84,13 +84,13 @@ export const DEFAULT_PET_INSTANCE = Object.freeze({
   skin: 'casual',
   size: BASE_PET_SIZE,
   fixedEnabled: false,
-  whisperEnabled: true,
+  whisperEnabled: false,
   whisperPrompt: '',
   position: null // { displayId, x, y }
 });
 
 export const DEFAULT_CONFIG = Object.freeze({
-  configVersion: 11,
+  configVersion: 12,
   skin: 'casual',
   language: 'zh', // 'zh' | 'ja'
   scale: 1.0,
@@ -142,6 +142,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   },
   ai: {
     enabled: false,
+    whisperEnabled: false,
     baseUrl: 'https://api.deepseek.com/v1',
     apiKey: '',
     chatModel: 'deepseek-chat',

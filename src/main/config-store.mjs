@@ -297,6 +297,13 @@ export function mergeConfig(base, override, options = {}) {
   }
   out.skin = CASUAL_SKIN_ID;
   out.pets = normalizeSinglePet(out.pets, out.scale);
+  if (out.ai && typeof out.ai === 'object' && out.pets?.[0]) {
+    if (typeof override?.ai?.whisperEnabled === 'boolean') {
+      out.pets[0].whisperEnabled = override.ai.whisperEnabled;
+    } else if (typeof out.ai.whisperEnabled === 'boolean') {
+      out.pets[0].whisperEnabled = out.ai.whisperEnabled;
+    }
+  }
   return out;
 }
 
@@ -336,7 +343,7 @@ export function createConfigStore(configDir) {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('Config root JSON must be a plain object');
         }
-        const targetVersion = Number(DEFAULT_CONFIG.configVersion) || 11;
+        const targetVersion = Number(DEFAULT_CONFIG.configVersion) || 12;
         const prevVersion = Number(parsed.configVersion) || 1;
         state = mergeConfig(cleanDefault, parsed);
         corruptLoad = false;
@@ -413,6 +420,15 @@ export function createConfigStore(configDir) {
               if (Number(state.voice.irodoriLength) === 1) {
                 state.voice.irodoriLength = 1.04;
               }
+            }
+          }
+          if (prevVersion < 12) {
+            // v1-v11 lacked a Settings UI switch for AI whisper and defaulted it on; turn off safely so upgrades never burn API quota unexpectedly.
+            if (state.ai && typeof state.ai === 'object') {
+              state.ai.whisperEnabled = false;
+            }
+            if (state.pets?.[0]) {
+              state.pets[0].whisperEnabled = false;
             }
           }
           state.configVersion = targetVersion;

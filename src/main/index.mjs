@@ -745,8 +745,10 @@ if (dpi.dpiProbe) {
     let style = null;
     let llmAction = null;
 
-    // Sleep-talk always uses local quotes so sleeping NEVER burns LLM API quota
-    const useLlm = !localOnly && !sleeping && Boolean(cfg.ai?.enabled && cfg.ai?.apiKey);
+    // Sleep-talk always uses local quotes so sleeping NEVER burns LLM API quota.
+    // AI whisper is opt-in (default OFF) so users never burn API quota unless explicitly enabled.
+    const aiWhisperOn = cfg.ai?.whisperEnabled === true && cfg.pets?.[0]?.whisperEnabled !== false;
+    const useLlm = !localOnly && !sleeping && Boolean(cfg.ai?.enabled && cfg.ai?.apiKey && aiWhisperOn);
     if (useLlm) {
       try {
         const res = await aiService.whisper({
@@ -1055,14 +1057,18 @@ if (dpi.dpiProbe) {
     const whisperSec = Math.max(30, Number(cfg.eventsRefreshSec?.whisper) || 300);
     const sleepTalkSec = Math.max(60, Number(cfg.eventsRefreshSec?.sleepTalk) || 900);
 
-    whisperTimer = setInterval(() => {
-      if (isBackgroundPaused() || quietMode?.isQuiet?.() || quietMode?.isFocusMode?.()) return;
-      const cur = configStore.get();
-      if (!cur.ai?.enabled || !cur.ai?.apiKey) return;
-      if (cur.pets?.[0]?.whisperEnabled === false || isPetSleeping()) return;
-      runWhisper({ manual: false }).catch(() => {});
-    }, whisperSec * 1000);
-    whisperTimer.unref?.();
+    // AI auto-whisper is opt-in (default OFF) to prevent unexpected background API quota consumption.
+    const aiWhisperOn = cfg.ai?.whisperEnabled === true && cfg.pets?.[0]?.whisperEnabled !== false;
+    if (cfg.ai?.enabled && cfg.ai?.apiKey && aiWhisperOn) {
+      whisperTimer = setInterval(() => {
+        if (isBackgroundPaused() || quietMode?.isQuiet?.() || quietMode?.isFocusMode?.()) return;
+        const cur = configStore.get();
+        const curWhisperOn = cur.ai?.whisperEnabled === true && cur.pets?.[0]?.whisperEnabled !== false;
+        if (!cur.ai?.enabled || !cur.ai?.apiKey || !curWhisperOn || isPetSleeping()) return;
+        runWhisper({ manual: false }).catch(() => {});
+      }, whisperSec * 1000);
+      whisperTimer.unref?.();
+    }
 
     // Sleep-talk is opt-in (default OFF) and uses local offline quotes (never burns LLM API quota)
     if (cfg.ai?.sleepTalkEnabled === true) {
