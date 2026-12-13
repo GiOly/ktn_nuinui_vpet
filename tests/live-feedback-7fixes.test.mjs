@@ -1682,3 +1682,36 @@ test('#26 Voice tail polish, 97/2/1 weights (turn folded into ambient), Edge-TTS
     assert.equal(statSync(abs).size, entry.bytes, `manifest byte size mismatch for ${entry.file}`);
   }
 });
+
+test('#27 Permanent left-click immunity: disable native occlusion, Chrome_RenderWidgetHostHWND self-heal, WM hooks & Star-Ring click resilience', () => {
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const srSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'star-ring.mjs'), 'utf8');
+
+  // 1. Disable Chromium NativeWindowOcclusionTrackerWin on Windows so fullscreen videos/games never hide Chrome_RenderWidgetHostHWND
+  assert.match(
+    mainSrc,
+    /app\.commandLine\.appendSwitch\('disable-features',\s*'CalculateNativeWinOcclusion'\)/,
+    'main index.mjs must disable CalculateNativeWinOcclusion on Windows'
+  );
+
+  // 2. Window manager implements 1px bounds-nudge child-HWND healer, schedules it across lifecycle transitions,
+  //    hooks WM_MOUSEACTIVATE / WM_CANCELMODE / WM_LBUTTONUP, recovers stale power pause & protects busyUi
+  assert.match(wmSrc, /function healRenderWidgetHostHwnd\(/, 'window-manager must define healRenderWidgetHostHwnd');
+  assert.match(wmSrc, /function scheduleInputHeal\(/, 'window-manager must define scheduleInputHeal');
+  assert.match(wmSrc, /function recoverStalePowerPause\(/, 'window-manager must auto-recover missed unlock/resume');
+  assert.match(wmSrc, /win\.hookWindowMessage\(WM_MOUSEACTIVATE/, 'window-manager must hook WM_MOUSEACTIVATE to self-heal hidden Chrome_RenderWidgetHostHWND');
+  assert.match(wmSrc, /win\.hookWindowMessage\(WM_CANCELMODE/, 'window-manager must hook WM_CANCELMODE to release stuck drags');
+  assert.match(wmSrc, /win\.hookWindowMessage\(WM_LBUTTONUP/, 'window-manager must hook WM_LBUTTONUP to sync drag release');
+  assert.match(wmSrc, /if \(petMeta\?\.busyUi\) return;/, 'taskbar watchdog must skip setSkipTaskbar while Star-Ring/Quick-Chat is open');
+  assert.match(wmSrc, /if \(petMeta\.busyUi && inHitRect\)/, 'setInteractiveFromRenderer must never alpha-reject while busyUi is open');
+
+  // 3. Renderer app.mjs brakes walk on Star-Ring open, cleans stale pointerDown, and handles force-end-drag
+  assert.match(appSrc, /function openStarRingAt[\s\S]{0,320}brakeVideoWalkIfActive/, 'openStarRingAt must brake active walk before opening Star Ring');
+  assert.match(appSrc, /case 'force-end-drag':[\s\S]{0,80}actor\.forceEndDrag\?\.\(\)/, 'app.mjs must handle main-process force-end-drag command');
+
+  // 4. Star-Ring binds reliable pointerup + click activation and keeps ACT->drawer bridge inside interactive/safe rects
+  assert.match(srSrc, /function bindReliableActivate\(/, 'star-ring.mjs must use pointerup+click reliable activation');
+  assert.match(srSrc, /function getDrawerBridgeRect\(/, 'star-ring.mjs must compute ACT-to-drawer bridge rect');
+});

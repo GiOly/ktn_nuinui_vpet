@@ -349,6 +349,43 @@ export function createStarRing({
 
   const nodeButtons = new Map();
 
+  function bindReliableActivate(el, handler) {
+    let downPtrId = null;
+    let lastPointerActivateAt = -Infinity;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      cancelAutoClose();
+      downPtrId = e.pointerId;
+    });
+    el.addEventListener('pointerup', (e) => {
+      if (e.button !== 0 || downPtrId === null || e.pointerId !== downPtrId) return;
+      downPtrId = null;
+      e.stopPropagation();
+      const r = el.getBoundingClientRect();
+      const slop = 10;
+      const inBounds =
+        r.width > 0 &&
+        r.height > 0 &&
+        e.clientX >= r.left - slop &&
+        e.clientX <= r.right + slop &&
+        e.clientY >= r.top - slop &&
+        e.clientY <= r.bottom + slop;
+      if (!inBounds) return;
+      lastPointerActivateAt = performance.now();
+      handler(e);
+    });
+    el.addEventListener('pointercancel', () => {
+      downPtrId = null;
+    });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      downPtrId = null;
+      if (performance.now() - lastPointerActivateAt < 350) return;
+      handler(e);
+    });
+  }
+
   for (let i = 0; i < STAR_RING_ITEMS.length; i++) {
     const item = STAR_RING_ITEMS[i];
     const btn = document.createElement('button');
@@ -367,8 +404,7 @@ export function createStarRing({
         <span class="sr-tag-label"></span>
       </span>
     `;
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
+    bindReliableActivate(btn, () => {
       cancelAutoClose();
       if (item.id === 'actions') {
         toggleDrawer();
@@ -401,8 +437,7 @@ export function createStarRing({
         <span class="sr-act-label"></span>
       </span>
     `;
-    chip.addEventListener('click', (e) => {
-      e.stopPropagation();
+    bindReliableActivate(chip, () => {
       cancelAutoClose();
       onAction?.({ id: 'play-action', actionId: act.id });
       close();
@@ -410,8 +445,7 @@ export function createStarRing({
     drawerEl.appendChild(chip);
   }
 
-  moreBtnEl.addEventListener('click', (e) => {
-    e.stopPropagation();
+  bindReliableActivate(moreBtnEl, (e) => {
     const x = Number.isFinite(e.clientX) ? e.clientX : lastOpenClientPt.x;
     const y = Number.isFinite(e.clientY) ? e.clientY : lastOpenClientPt.y;
     close({ immediate: true });
@@ -637,6 +671,24 @@ export function createStarRing({
     }, CLOSE_ANIM_MS);
   }
 
+  function getDrawerBridgeRect() {
+    if (!drawerOpen || drawerEl.hidden || !currentLayout?.nodes?.[2]) return null;
+    const dr = drawerEl.getBoundingClientRect();
+    if (!(dr.width > 0 && dr.height > 0)) return null;
+    const actNode = currentLayout.nodes[2];
+    const left = Math.min(dr.left, actNode.x - 24);
+    const right = Math.max(dr.right, actNode.x + 24);
+    const top = Math.min(dr.top, actNode.y - 26);
+    const bottom = Math.max(dr.bottom, actNode.y + 26);
+    return {
+      x: Math.round(left - 6),
+      y: Math.round(top - 6),
+      width: Math.max(0, Math.round(right - left + 12)),
+      height: Math.max(0, Math.round(bottom - top + 12)),
+      cornerRadius: 16
+    };
+  }
+
   function isPointInSafeBuffer(cx, cy) {
     if (!currentLayout) return false;
     const dist = Math.hypot(cx - currentLayout.anchorX, cy - currentLayout.anchorY);
@@ -644,6 +696,10 @@ export function createStarRing({
     if (drawerOpen && !drawerEl.hidden) {
       const dr = drawerEl.getBoundingClientRect();
       if (cx >= dr.left - 20 && cx <= dr.right + 20 && cy >= dr.top - 20 && cy <= dr.bottom + 20) {
+        return true;
+      }
+      const bridge = getDrawerBridgeRect();
+      if (bridge && cx >= bridge.x && cx <= bridge.x + bridge.width && cy >= bridge.y && cy <= bridge.y + bridge.height) {
         return true;
       }
     }
@@ -724,6 +780,10 @@ export function createStarRing({
       if (!openState || !currentLayout) return [];
       const rects = [currentLayout.orbitBox];
       if (drawerOpen && !drawerEl.hidden) {
+        const bridge = getDrawerBridgeRect();
+        if (bridge && bridge.width > 0 && bridge.height > 0) {
+          rects.push(bridge);
+        }
         const dr = drawerEl.getBoundingClientRect();
         if (dr.width > 0 && dr.height > 0) {
           rects.push({

@@ -315,6 +315,12 @@ function syncStarRingState({ forceRefresh = false } = {}) {
 
 function openStarRingAt(clientX, clientY) {
   if (!actor) return;
+  // Pause active walking / focus-walk so Kotone never slides out from under the Star Ring buttons
+  actor.clearPendingFocusEdgeSide?.({ rescueOffscreen: true });
+  actor.clearPendingWalkAfterEdgeExit?.();
+  actor.brakeVideoWalkIfActive?.({ withDust: false });
+  actor.physics.stopWalk?.();
+
   const st = actor.physics.getState();
   const sz = st.size || BASE_PET_SIZE;
   const { winCssW, winCssH } = getWinCssDims(sz);
@@ -2578,8 +2584,14 @@ function createPetActor(petCfg, initialPosition) {
     if (pointerDown) {
       if (pointerDown.slingshotMode && pointerDown.moved) {
         finishPointer({ pointerId: pointerDown.id, forced: true });
+        return;
       }
-      return;
+      if (!pointerDown.moved && performance.now() - pointerDown.downAt > 600) {
+        // Clear orphaned non-drag pointerDown left by a missed OS pointerup
+        finishPointer({ pointerId: pointerDown.id, forced: true });
+      } else {
+        return;
+      }
     }
     if (e.shiftKey) {
       starRing.close({ immediate: true });
@@ -2602,6 +2614,10 @@ function createPetActor(petCfg, initialPosition) {
       return;
     }
     if (e.button !== 0 && e.button !== 1) return;
+    if (pointerDown) {
+      // Defensive cleanup if a previous press lost its OS pointerup
+      finishPointer({ pointerId: pointerDown.id, forced: true });
+    }
     if (starRing.isOpen()) {
       starRing.close();
     }
@@ -3111,7 +3127,10 @@ function createPetActor(petCfg, initialPosition) {
       }
       return;
     }
-    armLostCaptureWatchdog(pointerDown.id, LOST_CAPTURE_IDLE_ABORT_MS);
+    const abortDelay = (!pointerDown.moved && e && typeof e.buttons === 'number' && e.buttons === 0)
+      ? 80
+      : LOST_CAPTURE_IDLE_ABORT_MS;
+    armLostCaptureWatchdog(pointerDown.id, abortDelay);
   });
 
   return inst;
@@ -3665,6 +3684,10 @@ function handleCommand(cmd) {
         forceShow: Boolean(cmd.forceShow),
         slot: cmd.slot || 'whisper'
       });
+      break;
+    }
+    case 'force-end-drag': {
+      actor.forceEndDrag?.();
       break;
     }
     case 'set-position':

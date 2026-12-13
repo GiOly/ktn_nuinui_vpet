@@ -91,6 +91,11 @@ const NEAR_WINDOW_PAD_PX = 36;
 const BOTTOM_TASKBAR_STRIP_CSS_PX = 4;
 const SCALE_VERIFY_BOOT_DELAY_MS = 1500;
 const SCALE_VERIFY_EVENT_DELAY_MS = 1000;
+const WM_CANCELMODE = 0x001F;
+const WM_MOUSEACTIVATE = 0x0021;
+const WM_LBUTTONUP = 0x0202;
+const INPUT_HEAL_COOLDOWN_MS = 120;
+const DRAG_RELEASE_SYNC_MS = 140;
 const CHAT_LOGICAL = Object.freeze({ width: 460, height: 620, minWidth: 360, minHeight: 420 });
 const SETTINGS_LOGICAL = Object.freeze({ width: 780, height: 620, minWidth: 640, minHeight: 500 });
 
@@ -135,8 +140,85 @@ export function createWindowManager({
   let displayDebounce = null;
   let scaleVerifyTimer = null;
   let scaleVerifyInFlight = false;
+  let inputHealFollowupTimer = null;
+  let dragReleaseCheckTimer = null;
+  let lastInputHealAt = 0;
   let desktopGeo = null;
   let lastAppliedScale = 0;
+
+  function clearDragReleaseCheckTimer() {
+    if (dragReleaseCheckTimer) {
+      clearTimeout(dragReleaseCheckTimer);
+      dragReleaseCheckTimer = null;
+    }
+  }
+
+  /**
+   * Restores WS_VISIBLE on Chromium's child `Chrome_RenderWidgetHostHWND` on Windows.
+   * After hide/showInactive, lock-screen, fullscreen occlusion, or display topology changes,
+   * Chromium can leave `Chrome_RenderWidgetHostHWND` hidden (`vis=False`), causing Windows to
+   * route clicks to parent `Chrome_WidgetWin_1` where `focusable: false` (`CanActivate() == false`)
+   * returns `MA_NOACTIVATEANDEAT` and permanently swallows `WM_LBUTTONDOWN` while hover and
+   * right-click `WM_RBUTTONUP -> WM_CONTEXTMENU` keep working.
+   * A synchronous 1px width round-trip forces `RenderWidgetHostViewAura::OnBoundsChanged` to
+   * re-show the child HWND with zero focus theft and zero visual flicker.
+   */
+  function healRenderWidgetHostHwnd(win = petWin, { force = false } = {}) {
+    if (process.platform !== 'win32' || destroying) return false;
+    if (!win || win.isDestroyed() || !win.isVisible()) return false;
+    if (win === petWin && petMeta?.dragging) return false;
+    const now = Date.now();
+    if (!force && now - lastInputHealAt < INPUT_HEAL_COOLDOWN_MS) return false;
+    lastInputHealAt = now;
+    try {
+      const b = win.getContentBounds();
+      if (!b || b.width < 32 || b.height < 32) return false;
+      const nudged = { x: b.x, y: b.y, width: b.width + 1, height: b.height };
+      win.setContentBounds(nudged, false);
+      const after = win.getContentBounds();
+      if (after && after.width === b.width) {
+        win.setResizable(true);
+        win.setContentBounds(nudged, false);
+        win.setContentBounds({ x: b.x, y: b.y, width: b.width, height: b.height }, false);
+        win.setResizable(false);
+      } else {
+        win.setContentBounds({ x: b.x, y: b.y, width: b.width, height: b.height }, false);
+      }
+      if (win === petWin && petMeta) {
+        petMeta.bounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+        petMeta.lastLiveBoundsAt = now;
+        petMeta.lastHitCheckKey = '';
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function scheduleInputHeal(delayMs = 160) {
+    if (process.platform !== 'win32' || destroying) return;
+    if (inputHealFollowupTimer) {
+      clearTimeout(inputHealFollowupTimer);
+      inputHealFollowupTimer = null;
+    }
+    inputHealFollowupTimer = setTimeout(() => {
+      inputHealFollowupTimer = null;
+      if (!destroying && hasLivePetWin() && petWin.isVisible() && !isPaused()) {
+        healRenderWidgetHostHwnd(petWin, { force: true });
+      }
+    }, Math.max(20, delayMs));
+    inputHealFollowupTimer.unref?.();
+  }
+
+  function recoverStalePowerPause(reason = 'activity-recovery') {
+    if (!isPowerPaused() || destroying) return false;
+    isLocked = false;
+    isSuspended = false;
+    resyncWindowsAfterPowerResume();
+    pushDisplaysToRenderers();
+    syncPauseLifecycle(reason);
+    return true;
+  }
 
   function hasLivePetWin() {
     return Boolean(petWin && !petWin.isDestroyed());
@@ -219,6 +301,10 @@ export function createWindowManager({
     if (hasLivePetWin()) {
       const cfg = configStore.get();
       applyAlwaysOnTop(petWin, !next && cfg.alwaysOnTop !== false);
+      if (!next && petWin.isVisible()) {
+        healRenderWidgetHostHwnd(petWin, { force: true });
+        scheduleInputHeal(220);
+      }
     }
     return autoQuietSuppressed;
   }
@@ -245,8 +331,9 @@ export function createWindowManager({
     if (process.platform !== 'win32' || taskbarTimer || isPaused()) return;
     taskbarTimer = setInterval(() => {
       if (isPaused() || !hasLivePetWin()) return;
-      // Never mutate Win32 taskbar/window state mid-drag (avoids spurious WM_CAPTURECHANGED)
+      // Never mutate Win32 taskbar/window state mid-drag or while floating UI is open (avoids spurious WM_CAPTURECHANGED)
       if (petMeta?.dragging) return;
+      if (petMeta?.busyUi) return;
       try { petWin.setSkipTaskbar(true); } catch { /* ignore */ }
     }, TASKBAR_WATCHDOG_TICK_MS);
     taskbarTimer.unref?.();
@@ -321,6 +408,9 @@ export function createWindowManager({
 
   function setInteractiveFromRenderer(payload) {
     if (!payload || !hasLivePetWin() || !petMeta) return;
+    if (isPowerPaused()) {
+      recoverStalePowerPause('renderer-mouse-activity');
+    }
     const interactive = Boolean(payload.interactive);
     const draggingHint = Boolean(payload.dragging);
     const inHitRect = Boolean(payload.inHitRect);
@@ -332,6 +422,7 @@ export function createWindowManager({
       return;
     }
     if (draggingHint) {
+      clearDragReleaseCheckTimer();
       petMeta.dragging = true;
       petMeta.alphaReject = null;
       petMeta.pendingAlphaReject = null;
@@ -355,6 +446,15 @@ export function createWindowManager({
       petMeta.inBody = true;
       petMeta.lastInteractiveAt = now;
       petMeta.lastHitCheckKey = '';
+      return;
+    }
+    // Never alpha-reject clicks while Star Ring or Quick-Chat is open inside an interactive rect
+    if (petMeta.busyUi && inHitRect) {
+      petMeta.alphaReject = null;
+      petMeta.pendingAlphaReject = null;
+      setWindowIgnore(petWin, false);
+      petMeta.inBody = true;
+      petMeta.lastInteractiveAt = now;
       return;
     }
     // Avoid tearing click-through back ON while cursor is actively sweeping inside petRect;
@@ -398,6 +498,13 @@ export function createWindowManager({
     petMeta.dragging = dragging;
     petMeta.busyUi = busyUi;
     petMeta.lastHitCheckKey = '';
+    if (!dragging) {
+      clearDragReleaseCheckTimer();
+    }
+    if (busyUi) {
+      petMeta.alphaReject = null;
+      petMeta.pendingAlphaReject = null;
+    }
     const prevEdgePeekSide = petMeta.edgePeekSide || null;
     petMeta.edgePeekSide = edgePeekSide;
     if (!petMeta.edgePeekSide) {
@@ -431,13 +538,17 @@ export function createWindowManager({
     }
 
     const nextFocusable = Boolean(focusable) || Boolean(petMeta?.focusLock);
-    if (!petMeta || petMeta.focusable !== nextFocusable) {
+    const changedFocusable = !petMeta || petMeta.focusable !== nextFocusable;
+    if (changedFocusable) {
       try {
         petWin.setFocusable(nextFocusable);
       } catch {
         // Ignore transient focusable errors on unsupported platforms
       }
       if (petMeta) petMeta.focusable = nextFocusable;
+      if (!nextFocusable && petWin.isVisible()) {
+        scheduleInputHeal(120);
+      }
     }
 
     if (nextFocusable && focus) {
@@ -601,6 +712,10 @@ export function createWindowManager({
             const origin = { x: bounds.x, y: bounds.y };
             const hit = hitsInteractiveRegion(cursor, origin, petMeta.hitRects, scale);
             if (hit) {
+              if (petMeta.busyUi) {
+                petMeta.alphaReject = null;
+                petMeta.pendingAlphaReject = null;
+              }
               const par = petMeta.pendingAlphaReject;
               if (par) {
                 if (Math.hypot(cursor.x - par.x, cursor.y - par.y) >= ALPHA_REJECT_MOVE_PX) {
@@ -849,13 +964,72 @@ export function createWindowManager({
     win.on('show', () => {
       clearFirstShowFallback();
       keepOffTaskbar(win);
+      healRenderWidgetHostHwnd(win, { force: true });
+      scheduleInputHeal(180);
     });
+
+    // Windows real-time input-health & stuck-drag watchdog via native WndProc hooks:
+    //   - WM_MOUSEACTIVATE on Chrome_WidgetWin_1 while focusable:false proves Chrome_RenderWidgetHostHWND
+    //     lost WS_VISIBLE -> immediately heal so subsequent clicks never get eaten by MA_NOACTIVATEANDEAT.
+    //   - WM_CANCELMODE / WM_LBUTTONUP keep main & renderer drag state in sync if capture/release is lost.
+    if (process.platform === 'win32' && typeof win.hookWindowMessage === 'function') {
+      try {
+        win.hookWindowMessage(WM_MOUSEACTIVATE, () => {
+          if (destroying || petWin !== win || win.isDestroyed()) return;
+          setImmediate(() => {
+            if (destroying || petWin !== win || win.isDestroyed()) return;
+            if (isPowerPaused()) {
+              recoverStalePowerPause('mouse-activate-recovery');
+            }
+            if (!petMeta?.focusable && !petMeta?.dragging) {
+              healRenderWidgetHostHwnd(win);
+            }
+          });
+        });
+        win.hookWindowMessage(WM_CANCELMODE, () => {
+          if (destroying || petWin !== win || win.isDestroyed() || !petMeta?.dragging) return;
+          clearDragReleaseCheckTimer();
+          petMeta.dragging = false;
+          petMeta.lastDragCursorKey = '';
+          petMeta.lastHitCheckKey = '';
+          try {
+            win.webContents.send('pet:command', {
+              type: 'force-end-drag',
+              petId: MAIN_PET_ID,
+              reason: 'wm-cancelmode'
+            });
+          } catch { /* ignore */ }
+        });
+        win.hookWindowMessage(WM_LBUTTONUP, () => {
+          if (destroying || petWin !== win || win.isDestroyed() || !petMeta?.dragging) return;
+          clearDragReleaseCheckTimer();
+          dragReleaseCheckTimer = setTimeout(() => {
+            dragReleaseCheckTimer = null;
+            if (destroying || petWin !== win || win.isDestroyed() || !petMeta?.dragging) return;
+            petMeta.dragging = false;
+            petMeta.lastDragCursorKey = '';
+            petMeta.lastHitCheckKey = '';
+            try {
+              win.webContents.send('pet:command', {
+                type: 'force-end-drag',
+                petId: MAIN_PET_ID,
+                reason: 'wm-lbuttonup-sync'
+              });
+            } catch { /* ignore */ }
+          }, DRAG_RELEASE_SYNC_MS);
+          dragReleaseCheckTimer.unref?.();
+        });
+      } catch {
+        // Ignore hook failures on unsupported builds
+      }
+    }
 
     win.on('blur', () => {
       if (petMeta?.focusLock) return;
       if (petMeta?.focusable) {
         petMeta.focusable = false;
         try { win.setFocusable(false); } catch { /* ignore */ }
+        if (win.isVisible()) scheduleInputHeal(120);
       }
     });
 
@@ -929,6 +1103,7 @@ export function createWindowManager({
       try { petWin.webContents.setZoomFactor(scale); } catch { /* ignore */ }
       try { petWin.webContents.send('pet:desktop-geometry', geo); } catch { /* ignore */ }
       keepOffTaskbar(petWin);
+      if (petWin.isVisible()) scheduleInputHeal(180);
     }
 
     rescaleAuxWindow(chatWin, CHAT_LOGICAL, prevScale, scale);
@@ -1016,6 +1191,10 @@ export function createWindowManager({
     setWindowIgnore(petWin, shouldIgnore, { force: true });
     if (shouldIgnore) {
       try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
+    }
+    if (petWin.isVisible()) {
+      healRenderWidgetHostHwnd(petWin, { force: true });
+      scheduleInputHeal(260);
     }
   }
 
@@ -1195,6 +1374,7 @@ export function createWindowManager({
       if (!petWin.isVisible()) petWin.showInactive();
       enforceTopmostAll();
       try { petWin.moveTop?.(); } catch { /* ignore */ }
+      healRenderWidgetHostHwnd(petWin, { force: true });
     }
   }
 
@@ -1243,6 +1423,8 @@ export function createWindowManager({
     if (hasLivePetWin()) {
       keepOffTaskbar(petWin);
       petWin.showInactive();
+      healRenderWidgetHostHwnd(petWin, { force: true });
+      scheduleInputHeal(180);
     }
     syncPauseLifecycle('shown');
     return true;
@@ -1288,6 +1470,9 @@ export function createWindowManager({
         if (shouldIgnore) {
           try { petWin.webContents.send('pet:pointer-left'); } catch { /* ignore */ }
         }
+        if (petWin.isVisible()) {
+          healRenderWidgetHostHwnd(petWin, { force: true });
+        }
       }, 30);
       t.unref?.();
     });
@@ -1327,6 +1512,9 @@ export function createWindowManager({
     destroying = true;
     clearTimeout(displayDebounce);
     clearTimeout(scaleVerifyTimer);
+    clearTimeout(inputHealFollowupTimer);
+    inputHealFollowupTimer = null;
+    clearDragReleaseCheckTimer();
     topmostWatchdog.stop();
     stopTaskbarWatchdog();
     stopCursorPoll();

@@ -76,12 +76,17 @@ for (const stream of [process.stdout, process.stderr]) {
   stream?.on?.('error', () => {});
 }
 
-// Windows DWM black-screen & virtual-display GPU sandbox guard
+// Windows DWM black-screen, virtual-display GPU sandbox & native occlusion guards
 if (process.platform === 'win32') {
   app.disableHardwareAcceleration();
   if (process.env.KTN_GPU_SANDBOX !== '1') {
     app.commandLine.appendSwitch('disable-gpu-sandbox');
   }
+  // Prevent Chromium's NativeWindowOcclusionTrackerWin from hiding child Chrome_RenderWidgetHostHWND
+  // (WS_VISIBLE=false) when fullscreen games, videos, or covering windows occlude the transparent
+  // focusable:false pet window — otherwise Windows sends clicks straight to Chrome_WidgetWin_1 where
+  // HWNDMessageHandler::OnMouseActivate returns MA_NOACTIVATEANDEAT and eats WM_LBUTTONDOWN forever.
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   app.setAppUserModelId('com.ktn.nuinui.vpet');
 }
 
