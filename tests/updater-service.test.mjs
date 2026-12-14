@@ -354,9 +354,12 @@ test('Updater #3: PowerShell applier automatically rolls back on SHA-256 mismatc
 
   const preloadSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'preload.cjs'), 'utf8');
   const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  const updaterSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'services', 'updater-service.mjs'), 'utf8');
   const settingsHtml = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.html'), 'utf8');
   const buildSrc = readFileSync(join(PROJECT_ROOT, 'scripts', 'build-portable.mjs'), 'utf8');
   assert.match(mainSrc, /fetchImpl:\s*\(url,\s*opts\)\s*=>\s*net\.fetch\(url,\s*opts\)/, 'main index.mjs must wire Electron net.fetch into createUpdaterService for Windows system proxy compatibility');
+  assert.match(updaterSrc, /_require\('original-fs'\)/, 'updater-service.mjs must use Electron unpatched original-fs so staging/hashing *.asar never throws Invalid package');
+  assert.doesNotMatch(updaterSrc, /import\s*\{[^}]*\bwriteFileSync\b[^}]*\}\s*from\s*'node:fs'/, 'updater-service.mjs must never import writeFileSync directly from ASAR-patched node:fs');
   for (const ch of ['update:get-state', 'update:check', 'update:download', 'update:cancel', 'update:apply', 'update:open-release', 'update:skip-version', 'update:state']) {
     assert.ok(preloadSrc.includes(`'${ch}'`), `preload.cjs missing updater channel ${ch}`);
   }

@@ -15,9 +15,24 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import * as nodeFs from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+// Electron patches `node:fs` to mount any `*.asar` path as a virtual archive, which causes
+// `writeFileSync(".../app.asar")` to throw `Error: Invalid package ...` and `readFileSync(".../app.asar")`
+// to throw `ENOENT`. Use Electron's built-in unpatched `original-fs` (falling back to `node:fs` under Node tests).
+const _require = createRequire(import.meta.url);
+const rawFs = (() => {
+  try {
+    return _require('original-fs');
+  } catch {
+    return nodeFs;
+  }
+})();
+const {
   accessSync,
-  constants as fsConstants,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -25,9 +40,8 @@ import {
   rmSync,
   unlinkSync,
   writeFileSync
-} from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+} = rawFs;
+const fsConstants = rawFs.constants || nodeFs.constants;
 
 export const DEFAULT_GITHUB_REPO = 'GiOly/ktn_nuinui_vpet';
 export const DEFAULT_MANIFEST_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/update-manifest.json`;
