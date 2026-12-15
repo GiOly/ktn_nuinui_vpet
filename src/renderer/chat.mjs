@@ -483,6 +483,10 @@ function buildMessageBox(item) {
             mood: item.action || undefined
           });
           if (mySeq !== chatSpeakSeq) return;
+          if (res?.quiet) {
+            setStatus(lang === 'ja' ? '通知オフ中のため音声をミュートしています' : '免打扰模式已开启，已静音');
+            return;
+          }
           const src = res?.audioDataUrl || res?.dataUrl;
           if (src) {
             api.claimAudioChannel?.('chat');

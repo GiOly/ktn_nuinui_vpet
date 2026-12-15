@@ -603,6 +603,14 @@ if (dpi.dpiProbe) {
     shouldDeliver = null
   }) {
     if (!bubbleId) return;
+    if (quietMode?.isQuiet?.()) {
+      windowManager?.sendBubbleAudio(petId, {
+        bubbleId,
+        audioDataUrl: null,
+        voiceFailed: false
+      });
+      return;
+    }
     const cfg = configStore.get();
     const ttsInput = resolveTtsInput({ text, jaText, style, mood, config: cfg, voiceCfgOverride });
     if (!ttsInput) {
@@ -626,6 +634,14 @@ if (dpi.dpiProbe) {
       }))
       .then((res) => {
         if (typeof shouldDeliver === 'function' && !shouldDeliver()) return;
+        if (quietMode?.isQuiet?.()) {
+          windowManager?.sendBubbleAudio(petId, {
+            bubbleId,
+            audioDataUrl: null,
+            voiceFailed: false
+          });
+          return;
+        }
         if (res?.audioDataUrl) {
           windowManager?.sendBubbleAudio(petId, {
             bubbleId,
@@ -645,7 +661,7 @@ if (dpi.dpiProbe) {
         windowManager?.sendBubbleAudio(petId, {
           bubbleId,
           audioDataUrl: null,
-          voiceFailed: true
+          voiceFailed: !quietMode?.isQuiet?.()
         });
       });
   }
@@ -788,9 +804,10 @@ if (dpi.dpiProbe) {
       style = fallback.style;
     }
 
+    const isQuiet = Boolean(quietMode?.isQuiet?.());
     const wantVoice = manual
-      ? Boolean(cfg.voice?.enabled && !sleeping)
-      : Boolean(cfg.voice?.enabled && cfg.voice?.voiceWhisperEnabled && !sleeping);
+      ? Boolean(cfg.voice?.enabled && !sleeping && !isQuiet)
+      : Boolean(cfg.voice?.enabled && cfg.voice?.voiceWhisperEnabled && !sleeping && !isQuiet);
     const action = sleeping
       ? undefined
       : (llmAction || pickActionForSpeakingStyle(style, {
@@ -810,6 +827,7 @@ if (dpi.dpiProbe) {
         style,
         action,
         voicePending: Boolean(ttsInput),
+        forceShow: true,
         durationMs: 5200
       });
       if (ttsInput) {
@@ -899,7 +917,7 @@ if (dpi.dpiProbe) {
     });
     if (!replyText && !replyAction) return false;
 
-    const wantVoice = Boolean(cfg.voice?.enabled && (replyText || replyJaText));
+    const wantVoice = Boolean(cfg.voice?.enabled && !quietMode?.isQuiet?.() && (replyText || replyJaText));
     const mood = replyStyle || replyAction || 'happy';
     const ttsInput = wantVoice
       ? resolveTtsInput({ text: replyText, jaText: replyJaText, style: replyStyle, mood, config: cfg })
@@ -1636,14 +1654,20 @@ if (dpi.dpiProbe) {
         volume: cfg.voice?.volume ?? 0.85
       };
     };
-    ipcMain.handle('voice:speak', handleVoiceSpeak);
+    ipcMain.handle('voice:speak', async (evt, payload = {}) => {
+      if (quietMode?.isQuiet?.()) {
+        return { quiet: true, audioDataUrl: null, dataUrl: null };
+      }
+      return handleVoiceSpeak(evt, payload);
+    });
     ipcMain.handle('voice:test', handleVoiceSpeak);
     ipcMain.handle('voice:speak-quote', async (_evt, payload = {}) => {
       const cfg = configStore.get();
       if (!cfg.voice?.enabled || cfg.voice?.quoteVoiceEnabled === false) {
         return { audioDataUrl: null, voiceFailed: false, disabled: true };
       }
-      if (quietMode?.isQuiet?.() && !payload?.allowInQuiet) {
+      const qState = quietMode?.getState?.();
+      if (qState?.manualActive || (quietMode?.isQuiet?.() && !payload?.allowInQuiet)) {
         return { audioDataUrl: null, voiceFailed: false, quiet: true };
       }
       const { text = '', voiceText = '', jaText = '', style = null, mood = null } = payload || {};
@@ -1679,7 +1703,8 @@ if (dpi.dpiProbe) {
         if (activeQuoteVoice?.token !== quoteVoiceToken || controller.signal.aborted) {
           return { audioDataUrl: null, voiceFailed: false, superseded: true };
         }
-        if (quietMode?.isQuiet?.() && !payload?.allowInQuiet) {
+        const qStateAfter = quietMode?.getState?.();
+        if (qStateAfter?.manualActive || (quietMode?.isQuiet?.() && !payload?.allowInQuiet)) {
           return { audioDataUrl: null, voiceFailed: false, quiet: true };
         }
         if (res?.audioDataUrl) {

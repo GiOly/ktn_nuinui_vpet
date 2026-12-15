@@ -1724,3 +1724,67 @@ test('#27 Permanent left-click immunity: disable native occlusion, Chrome_Render
   assert.match(srSrc, /function bindReliableActivate\(/, 'star-ring.mjs must use pointerup+click reliable activation');
   assert.match(srSrc, /function getDrawerBridgeRect\(/, 'star-ring.mjs must compute ACT-to-drawer bridge rect');
 });
+
+test('#28 Strict zero-audio quiet mode: manual whisper & chat show text only without TTS synthesis or audio playback', () => {
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const chatSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'chat.mjs'), 'utf8');
+
+  // 1. runWhisper({ manual: true }) suppresses TTS synthesis in quiet mode while still delivering text (`forceShow: true`)
+  assert.match(
+    mainSrc,
+    /const isQuiet = Boolean\(quietMode\?\.isQuiet\?\.\(\)\);\s*const wantVoice = manual\s*\?\s*Boolean\(cfg\.voice\?\.enabled && !sleeping && !isQuiet\)/,
+    'runWhisper must disable TTS synthesis in quiet mode even for manual whisper clicks'
+  );
+  assert.match(
+    mainSrc,
+    /if \(manual\) \{[\s\S]{0,280}voicePending:\s*Boolean\(ttsInput\),[\s\S]{0,60}forceShow:\s*true/,
+    'manual whisper must still display text bubble silently in quiet mode'
+  );
+
+  // 2. emitChatReplyToPet suppresses TTS synthesis in quiet mode
+  assert.match(
+    mainSrc,
+    /function emitChatReplyToPet[\s\S]{0,520}const wantVoice = Boolean\(cfg\.voice\?\.enabled && !quietMode\?\.isQuiet\?\.\(\) && \(replyText \|\| replyJaText\)\)/,
+    'emitChatReplyToPet must disable TTS synthesis while quiet mode is active'
+  );
+
+  // 3. dispatchAsyncVoice and voice:speak / voice:speak-quote refuse audio synthesis & delivery in quiet mode
+  assert.match(
+    mainSrc,
+    /function dispatchAsyncVoice\([\s\S]{0,360}if \(quietMode\?\.isQuiet\?\.\(\)\)/,
+    'dispatchAsyncVoice must abort before TTS synthesis when quiet mode is active'
+  );
+  assert.match(
+    mainSrc,
+    /ipcMain\.handle\('voice:speak',\s*async[\s\S]{0,120}if \(quietMode\?\.isQuiet\?\.\(\)\)[\s\S]{0,80}quiet:\s*true/,
+    'voice:speak chat replay must return silent quiet status instead of synthesizing audio'
+  );
+  assert.match(
+    mainSrc,
+    /ipcMain\.handle\('voice:speak-quote'[\s\S]{0,360}qState\?\.manualActive/,
+    'voice:speak-quote must unconditionally block TTS during manual quiet mode'
+  );
+
+  // 4. Renderer hard mute guards in playAudioForCurrentBubble, onBubbleAudio, speaker badge, mode toggle & startup welcome
+  assert.match(
+    appSrc,
+    /async function playAudioForCurrentBubble[\s\S]{0,140}if \(isManualQuietActive\(\)\)/,
+    'playAudioForCurrentBubble must refuse audio playback during manual quiet mode'
+  );
+  assert.match(
+    appSrc,
+    /if \(ev\.id === 'mode' && ev\.nextMode\)[\s\S]{0,120}if \(ev\.nextMode !== 'quiet'\)/,
+    'switching into quiet mode from Star-Ring must not play pop SFX'
+  );
+  assert.match(
+    appSrc,
+    /if \(!actor \|\| isQuietActive\(\) \|\| actor\.sm\.getFlags\(\)\.sleeping\) return;/,
+    'startup welcome must stay silent when quiet mode is active'
+  );
+  assert.match(
+    chatSrc,
+    /if \(res\?\.quiet\)/,
+    'chat.mjs must handle quiet-muted replay gracefully without error'
+  );
+});

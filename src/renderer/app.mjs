@@ -292,7 +292,9 @@ const starRing = createStarRing({
     } else if (ev.id === 'play-action' && ev.actionId) {
       handleCommand({ type: 'action', action: ev.actionId, oneShot: true });
     } else if (ev.id === 'mode' && ev.nextMode) {
-      playSfx('bubble_pop', { volumeScale: 0.72 });
+      if (ev.nextMode !== 'quiet') {
+        playSfx('bubble_pop', { volumeScale: 0.72 });
+      }
       starRing.setState({ presenceMode: ev.nextMode });
       api.setPresenceMode?.(ev.nextMode)?.catch?.(() => {});
     } else if (ev.id === 'sleep') {
@@ -1267,6 +1269,15 @@ function createPetActor(petCfg, initialPosition) {
 
   async function playAudioForCurrentBubble(seq, audioDataUrl, audioVolume) {
     if (seq !== bubbleSeq || bubble.hidden) return;
+    if (isManualQuietActive()) {
+      stopActiveAudio();
+      activeBubbleAudioDataUrl = null;
+      setVoiceBadgeState(null);
+      if (!activeBubblePersistent) {
+        scheduleBubbleHide(seq, activeBubbleDurationMs);
+      }
+      return;
+    }
     stopActiveAudio();
     activeBubbleAudioDataUrl = audioDataUrl;
     api.claimAudioChannel?.(AUDIO_CHANNEL_ID);
@@ -1439,7 +1450,7 @@ function createPetActor(petCfg, initialPosition) {
           api.openChatWindow?.(inst.id);
           inst.hideBubble();
         } else if (act.id === 'replay-voice') {
-          if (activeBubbleAudioDataUrl && !bubble.hidden) {
+          if (activeBubbleAudioDataUrl && !bubble.hidden && !isManualQuietActive()) {
             playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
           }
         } else if (act.id === 'update-now') {
@@ -1756,10 +1767,10 @@ function createPetActor(petCfg, initialPosition) {
         clearTimeout(bubblePlaybackGuardTimer);
         bubblePlaybackGuardTimer = null;
       }
-      if (audioDataUrl) {
+      if (audioDataUrl && !isManualQuietActive()) {
         playAudioForCurrentBubble(seq, audioDataUrl, activeBubbleAudioVolume);
       } else {
-        if (voiceFailed) {
+        if (voiceFailed && !isManualQuietActive()) {
           setVoiceBadgeState('🔇');
         } else {
           setVoiceBadgeState(null);
@@ -2229,7 +2240,7 @@ function createPetActor(petCfg, initialPosition) {
 
   voiceBadge?.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (activeBubbleAudioDataUrl && !bubble.hidden) {
+    if (activeBubbleAudioDataUrl && !bubble.hidden && !isManualQuietActive()) {
       lastUserActivityAt = performance.now();
       playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
     }
@@ -3723,7 +3734,7 @@ async function boot() {
 
   if (petId === 'main') {
     setTimeout(() => {
-      if (!actor || isManualQuietActive() || actor.sm.getFlags().sleeping) return;
+      if (!actor || isQuietActive() || actor.sm.getFlags().sleeping) return;
       const welcome = quotesMod.pickWelcomeQuote?.({
         date: new Date(),
         userBirthday: config?.ai?.userBirthday,
@@ -3741,7 +3752,6 @@ async function boot() {
         actor.sayPair(welcome, {
           kind: welcome.special || 'welcome',
           force: true,
-          bypassQuiet: true,
           hasAnimation: isBirthday,
           durationMs: Math.max(4800, estimateReadingTimeMs(welcome.text))
         });
@@ -3752,10 +3762,10 @@ async function boot() {
           particles.spawn('cake', cx, cy, 6);
           particles.spawn('heart', cx, cy, 5);
           particles.spawn('sparkle', cx, cy, 8);
-          playSfx('cheer', { bypassQuiet: true });
+          playSfx('cheer');
         }
       } else {
-        actor.sayQuote('welcome', { force: true, bypassQuiet: true, durationMs: 4800 });
+        actor.sayQuote('welcome', { force: true, durationMs: 4800 });
       }
     }, 450);
   }

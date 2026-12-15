@@ -85,7 +85,7 @@
 
 ### 直接下载免安装版（推荐）
 
-1. 前往 [**Releases 页面**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载最新的 `ktn-pet-v0.3.14-win-x64-portable.zip`。
+1. 前往 [**Releases 页面**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载最新的 `ktn-pet-v0.3.15-win-x64-portable.zip`。
 2. **完整解压**压缩包后，双击 **`ktn-pet.exe`** 即可启动（若 Windows 弹出蓝色安全提示，点「更多信息 → 仍要运行」）。
 3. 想随身带着数据走：在 `ktn-pet.exe` 同级新建一个名为 `data` 的空文件夹，设置与聊天记录就会自动存放在里面。
 4. 想体验 AI 自由聊天：右键ことね → **设置** → **AI 聊天**，开启开关并填入自己的接口地址与密钥即可（开启 AI 聊天或定时 AI 碎碎念会消耗你的 API 额度，其中定时 AI 碎碎念默认关闭）。
