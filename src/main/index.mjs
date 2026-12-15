@@ -1133,7 +1133,7 @@ if (dpi.dpiProbe) {
         const st = updaterService?.getState?.();
         if (st?.status === 'ready') {
           updaterService?.applyUpdateAndRestart?.({
-            onBeforeExit: () => cleanupAndExit()
+            onBeforeExit: () => scheduleExitForUpdate()
           });
           return;
         }
@@ -1843,7 +1843,7 @@ if (dpi.dpiProbe) {
     });
     ipcMain.handle('update:apply', () => (
       updaterService?.applyUpdateAndRestart?.({
-        onBeforeExit: () => cleanupAndExit()
+        onBeforeExit: () => scheduleExitForUpdate()
       }) || { ok: false, error: '更新服务未初始化' }
     ));
     ipcMain.handle('update:open-release', async () => {
@@ -1955,6 +1955,11 @@ if (dpi.dpiProbe) {
   }).catch((err) => {
     console.error('[main] fatal startup error:', err);
   });
+
+  function scheduleExitForUpdate() {
+    // Allow IPC reply to flush and the detached cmd.exe bootstrap to spawn PowerShell cleanly before exit
+    setTimeout(() => cleanupAndExit(), 180);
+  }
 
   function cleanupAndExit() {
     if (isExiting) return;

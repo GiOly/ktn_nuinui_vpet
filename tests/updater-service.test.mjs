@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { DEFAULT_CONFIG } from '../src/core/constants.mjs';
 import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
 import {
+  buildWindowsApplierSpawnSpec,
   buildWindowsApplyScript,
   compareSemver,
   computeDeltaPlan,
@@ -91,7 +92,7 @@ test('Updater #1: semver compare, strict resources/ path jail & HTTPS GitHub-onl
 
 test('Updater #2: SHA-256 delta plan downloads only changed files, detects deletions, verifies gzip & refuses tampered hash', async () => {
   const rootTmp = mkdtempSync(join(tmpdir(), 'ktn-upd-delta-'));
-  const installDir = join(rootTmp, '藤田ことね桌宠');
+  const installDir = join(rootTmp, '藤田ことね (v0.3.4) [便携版] & 100%');
   const userDataDir = join(installDir, 'data');
   try {
     mkdirSync(join(installDir, 'resources', 'skins', 'casual', 'assets'), { recursive: true });
@@ -235,16 +236,27 @@ test('Updater #2: SHA-256 delta plan downloads only changed files, detects delet
     assert.deepEqual(readFileSync(join(userDataDir, 'update-staging', 'files', 'resources', 'app.asar')), newAsar);
     assert.deepEqual(readFileSync(join(userDataDir, 'update-staging', 'files', 'resources', 'skins', 'casual', 'assets', 'wave_glowstick.webm')), newWebm);
 
-    // Apply triggers detached hidden PowerShell applier & onBeforeExit callback
+    // Apply triggers detached hidden cmd.exe -> PowerShell applier & onBeforeExit callback
     const applyRes = svc.applyUpdateAndRestart({ onBeforeExit: () => { exitedForUpdate = true; } });
     assert.equal(applyRes.ok, true);
     assert.equal(exitedForUpdate, true);
     assert.equal(spawnCalls.length, 1);
-    assert.equal(spawnCalls[0].cmd, 'powershell.exe');
+    assert.match(spawnCalls[0].cmd, /cmd\.exe$/i, 'Windows applier must bootstrap via cmd.exe /c start "" /b so PowerShell 5.1 does not exit on DETACHED_PROCESS');
+    assert.ok(spawnCalls[0].args.includes('/d') && spawnCalls[0].args.includes('/c') && spawnCalls[0].args.includes('start') && spawnCalls[0].args.includes('/b'));
     assert.equal(spawnCalls[0].opts.detached, true);
     assert.equal(spawnCalls[0].opts.windowsHide, true);
+    assert.equal(spawnCalls[0].opts.windowsVerbatimArguments, true);
+    assert.equal(spawnCalls[0].opts.env.KTN_UPD_SCRIPT, join(userDataDir, 'update-staging', 'apply-update.ps1'));
+    assert.equal(spawnCalls[0].opts.env.KTN_UPD_PLAN, join(userDataDir, 'update-staging', 'apply-plan.json'));
 
-    // On Windows, execute the ACTUAL PowerShell 5.1 applier against the non-ASCII Chinese folder!
+    // Also verify buildWindowsApplierSpawnSpec directly
+    const directSpec = buildWindowsApplierSpawnSpec({
+      scriptPath: join(userDataDir, 'update-staging', 'apply-update.ps1'),
+      planPath: join(userDataDir, 'update-staging', 'apply-plan.json')
+    });
+    assert.match(directSpec.options.env.KTN_UPD_PS, /powershell\.exe$/i);
+
+    // On Windows, execute the ACTUAL PowerShell 5.1 applier against the CJK + brackets + & + % torture folder!
     if (process.platform === 'win32') {
       const planPath = join(userDataDir, 'update-staging', 'apply-plan.json');
       const scriptPath = join(userDataDir, 'update-staging', 'apply-update.ps1');
@@ -365,4 +377,68 @@ test('Updater #3: PowerShell applier automatically rolls back on SHA-256 mismatc
   }
   assert.ok(settingsHtml.includes('id="update-card"'), 'settings.html must render #update-card inside overview tab');
   assert.ok(buildSrc.includes('update-manifest.json') && buildSrc.includes('ktn-pet-app.asar.gz'), 'build-portable.mjs must generate update-manifest.json and ktn-pet-app.asar.gz');
+  assert.match(mainSrc, /scheduleExitForUpdate/, 'main index.mjs must schedule exit slightly after spawning detached applier so IPC replies flush cleanly');
+
+  const psScript = buildWindowsApplyScript();
+  assert.doesNotMatch(psScript, /\bNew-Item\b/, 'applier script must use .NET CreateDirectory instead of wildcard-vulnerable New-Item');
+  assert.doesNotMatch(psScript, /\bCopy-Item\b/, 'applier script must use .NET File::Copy instead of wildcard-vulnerable Copy-Item');
+  assert.doesNotMatch(psScript, /\bStart-Process\b/, 'applier script must use .NET ProcessStartInfo instead of wildcard-vulnerable Start-Process');
+  assert.ok(psScript.indexOf('try {') < psScript.indexOf('Wait-FileUnlocked -path $asarTarget'), 'Wait-FileUnlocked must execute inside outer try/catch/finally so failures always log and relaunch');
+});
+
+test('Updater #4: real detached Windows cmd.exe -> PowerShell applier executes cleanly on CJK + bracket + & + % paths', async () => {
+  if (process.platform !== 'win32') return;
+  const rootTmp = mkdtempSync(join(tmpdir(), 'ktn-upd-live-'));
+  const installDir = join(rootTmp, '藤田ことね (v0.3.15) [便携版] & 100% !test!');
+  const userDataDir = join(installDir, 'data');
+  const stagingDir = join(userDataDir, 'update-staging');
+  const stagingFilesDir = join(stagingDir, 'files');
+  const backupDir = join(userDataDir, 'update-backup');
+  try {
+    mkdirSync(join(installDir, 'resources'), { recursive: true });
+    mkdirSync(join(stagingFilesDir, 'resources'), { recursive: true });
+
+    const oldBytes = Buffer.from('OLD_ASAR_BEFORE_DETACHED_APPLY');
+    const newBytes = Buffer.from('NEW_ASAR_AFTER_DETACHED_CMD_BOOTSTRAP_APPLY');
+    writeFileSync(join(installDir, 'resources', 'app.asar'), oldBytes);
+    writeFileSync(join(stagingFilesDir, 'resources', 'app.asar'), newBytes);
+
+    const planPath = join(stagingDir, 'apply-plan.json');
+    const scriptPath = join(stagingDir, 'apply-update.ps1');
+    writeFileSync(planPath, JSON.stringify({
+      parentPid: 0,
+      installDir,
+      stagingDir,
+      stagingFilesDir,
+      backupDir,
+      exePath: '',
+      userDataDir,
+      fromVersion: '0.3.15',
+      toVersion: '0.3.16',
+      notes: 'detached cmd bootstrap test',
+      files: [{ path: 'resources/app.asar', sha256: sha256(newBytes) }],
+      deletions: []
+    }, null, 2), 'utf8');
+    writeFileSync(scriptPath, `\uFEFF${buildWindowsApplyScript()}`, 'utf8');
+
+    const spec = buildWindowsApplierSpawnSpec({ scriptPath, planPath });
+    const child = spawn(spec.command, spec.args, spec.options);
+    assert.ok(child.pid > 0, 'detached cmd.exe bootstrap must return a valid PID');
+    child.unref();
+
+    const markerPath = join(userDataDir, 'just-updated.json');
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline && (!existsSync(markerPath) || existsSync(stagingDir))) {
+      await new Promise((res) => setTimeout(res, 150));
+    }
+
+    assert.equal(existsSync(markerPath), true, 'detached applier must write just-updated.json');
+    assert.deepEqual(readFileSync(join(installDir, 'resources', 'app.asar')), newBytes, 'detached applier must replace app.asar');
+    assert.equal(existsSync(join(userDataDir, 'update-apply-error.log')), false, 'detached applier must not write error log on clean update');
+    assert.equal(existsSync(stagingDir), false, 'detached applier must clean up update-staging');
+    assert.equal(existsSync(backupDir), false, 'detached applier must clean up update-backup');
+  } finally {
+    await new Promise((res) => setTimeout(res, 250));
+    rmSync(rootTmp, { recursive: true, force: true });
+  }
 });
