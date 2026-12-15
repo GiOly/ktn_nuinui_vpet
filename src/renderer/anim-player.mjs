@@ -21,6 +21,7 @@ const ALPHA_PROBE_H = 54;
 const ALPHA_PROBE_REFRESH_MS = 60;
 const EOF_LEAD_SEC = 0.12;
 const HOLD_LOOP_LEAD_SEC = 0.085;
+const STAY_LOOP_LEAD_SEC = 0.045;
 const LIVE_BLEND_MAX_MS = 33;
 const LIVE_BLEND_INITIAL_WEIGHT = 0.38;
 const NEAR_TRANSITION_WINDOW_SEC = 1.8;
@@ -1904,8 +1905,24 @@ export function createAnimPlayer({
         return;
       }
 
-      // Case 2: Continuous zero-pause predictive pre-cue & pre-emptive EOF / trimOutSec handoff for non-looping clips
-      if (v.currentTime >= Math.max(0.25, effectiveEnd - 1.5)) {
+      // Case 2: Continuous zero-pause predictive pre-cue & pre-emptive EOF / trimOutSec / stayLoop handoff
+      // When `spec.stayLoop = [stayStart, stayEnd]` is configured (e.g. idle.webm [1.333, 5.167]):
+      //   - If the predicted next action stays on the same clip (idle -> idle), wrap seamlessly at stayEnd -> stayStart,
+      //     bypassing the brake-to-halt outro & stiff keyframe intro completely for silky Live2D-like infinite sway.
+      //   - If the predicted next action exits to a different clip (idle -> walk / ambient), let the clip play past
+      //     stayEnd through its natural upright outro to effectiveEnd before handing off cleanly.
+      const stayLoop = Array.isArray(spec?.stayLoop) && spec.stayLoop.length === 2 ? spec.stayLoop : null;
+      const hasStayLoop = Boolean(
+        stayLoop &&
+        Number.isFinite(stayLoop[0]) &&
+        Number.isFinite(stayLoop[1]) &&
+        stayLoop[0] >= 0 &&
+        stayLoop[1] > stayLoop[0] + 0.5 &&
+        stayLoop[1] < effectiveEnd - 0.1
+      );
+      const cueWindowStart = Math.max(0.25, (hasStayLoop ? stayLoop[1] : effectiveEnd) - 1.5);
+
+      if (v.currentTime >= cueWindowStart) {
         let nextActionId = 'idle';
         let nextStartSec = 0;
         if (typeof predictNextAction === 'function') {
@@ -1921,7 +1938,14 @@ export function createAnimPlayer({
         }
         const nextSpec = nextActionId ? skin?.actions?.[nextActionId] : null;
         if (nextActionId && nextSpec?.mode === 'video' && nextSpec?.videoUrl) {
-          if (!Number.isFinite(nextStartSec) || nextStartSec <= 0) {
+          const useStayWrap = Boolean(
+            hasStayLoop &&
+            nextActionId === currentActionId &&
+            v.currentTime <= stayLoop[1] + 0.12
+          );
+          if (useStayWrap) {
+            nextStartSec = stayLoop[0];
+          } else if (!Number.isFinite(nextStartSec) || nextStartSec <= 0) {
             nextStartSec = resolveDefaultStartSec(nextSpec);
           }
           const targetSrc = nextActionId === currentActionId ? v.src : resolveVideoSrc(nextSpec.videoUrl);
@@ -1929,6 +1953,25 @@ export function createAnimPlayer({
             targetRate: nextActionId === 'idle' ? 1.0 : null
           });
         }
+      }
+
+      const stayLeadSec = STAY_LOOP_LEAD_SEC * Math.max(0.5, playbackRate);
+      if (
+        hasStayLoop &&
+        v.currentTime >= stayLoop[1] - stayLeadSec &&
+        v.currentTime <= stayLoop[1] + 0.12 &&
+        preEmptedIdleEpoch !== idleCycleEpoch &&
+        holdCue &&
+        holdCue.gen === videoGen &&
+        holdCue.actionId === currentActionId &&
+        Math.abs(holdCue.startSec - stayLoop[0]) < 0.03 &&
+        holdCue.ready &&
+        !holdCue.swapping
+      ) {
+        preEmptedIdleEpoch = idleCycleEpoch;
+        v.onended = null;
+        onClipEnded?.(currentActionId, { stayLoop: true, nextStartSec: stayLoop[0] });
+        return;
       }
 
       if (
@@ -2112,6 +2155,15 @@ export function createAnimPlayer({
     }
     const spec = currentActionId ? skin?.actions?.[currentActionId] : null;
     const effEnd = getEffectiveEndSec(v, spec);
+    if (
+      Array.isArray(spec?.stayLoop) &&
+      spec.stayLoop.length === 2 &&
+      Number.isFinite(spec.stayLoop[1]) &&
+      spec.stayLoop[1] < effEnd &&
+      Math.abs(spec.stayLoop[1] - (v.currentTime || 0)) <= 0.65
+    ) {
+      return true;
+    }
     if (effEnd > 0 && effEnd - (v.currentTime || 0) <= NEAR_TRANSITION_WINDOW_SEC) {
       return true;
     }

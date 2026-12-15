@@ -999,7 +999,7 @@ function createPetActor(petCfg, initialPosition) {
       lastReadyActionId = readyActionId;
       applyVisualTransform({ ...lastVisualState, targetAct: readyActionId });
     },
-    onClipEnded: (endedId) => {
+    onClipEnded: (endedId, endMeta = null) => {
       if (videoWalk && videoWalk.action === endedId) {
         const finishedWalkLeft = videoWalk.action === 'walk_left';
         const endY = Number.isFinite(videoWalk.targetY) ? videoWalk.targetY : physics.getState().y;
@@ -1053,9 +1053,13 @@ function createPetActor(petCfg, initialPosition) {
           spec: inst.skin?.actions?.[nextAct] || null
         });
         if (check.action === 'idle') {
+          const stayLoopStart = (endedId === 'idle' && endMeta?.stayLoop && Number.isFinite(endMeta.nextStartSec))
+            ? endMeta.nextStartSec
+            : undefined;
           animPlayer.setAction('idle', {
             forceRestart: endedId === 'idle',
             forceLoop: resolveExplicitForceLoop('idle', check.forceLoop),
+            startSec: stayLoopStart,
             instantReveal: true,
             blendMode: nextBlendMode,
             flipX: nextFlipX
@@ -4274,7 +4278,8 @@ async function boot() {
         const curEpoch = actor.getBeatClipEpoch?.() ?? 0;
         if (curEpoch !== lastIdleBeatEpoch || lastRateAction !== 'idle') {
           lastIdleBeatEpoch = curEpoch;
-          idleCycleRate = (isQuietActive() || Boolean(edgePeekSide)) ? 1.0 : (0.96 + Math.random() * 0.08);
+          // Keep steady 1.0x across seamless stayLoop cycles so sway velocity is 100% C1-continuous
+          idleCycleRate = 1.0;
           idleRateReset = true;
         }
         desiredRate = idleCycleRate;

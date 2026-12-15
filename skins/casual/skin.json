@@ -67,8 +67,11 @@
       "video": "idle.webm",
       "loop": false,
       "durationMs": 6000,
+      "trimStartSec": 0.083,
+      "trimOutSec": 5.83,
+      "stayLoop": [1.292, 5.167],
       "breathAmp": 0.024,
-      "blendPolicy": "cut",
+      "blendPolicy": "live",
       "lockGaze": false
     },
     "idle_blink": {
@@ -184,7 +187,7 @@
       "video": "turn.webm",
       "loop": false,
       "durationMs": 6042,
-      "trimOutSec": 5.67,
+      "trimOutSec": 5.9,
       "breathAmp": 0.02,
       "blendPolicy": "cut",
       "lockGaze": true
@@ -307,7 +310,7 @@
       "video": "idol_wink_kiss.webm",
       "loop": false,
       "durationMs": 6042,
-      "trimOutSec": 5.5,
+      "trimOutSec": 5.82,
       "interactStartSec": 0.5,
       "breathAmp": 0.032,
       "blendPolicy": "live",
@@ -371,7 +374,7 @@
       "video": "idol_wink_kiss.webm",
       "loop": false,
       "durationMs": 6042,
-      "trimOutSec": 5.5,
+      "trimOutSec": 5.82,
       "interactStartSec": 0.5,
       "blendPolicy": "live",
       "lockGaze": false,
@@ -385,7 +388,7 @@
       "video": "wave_glowstick.webm",
       "loop": false,
       "durationMs": 6042,
-      "trimOutSec": 5.75,
+      "trimOutSec": 5.9,
       "blendPolicy": "live",
       "lockGaze": false,
       "beats": [
@@ -400,7 +403,7 @@
       "video": "peek_passbook.webm",
       "loop": false,
       "durationMs": 8042,
-      "trimOutSec": 7.5,
+      "trimOutSec": 7.82,
       "blendPolicy": "live",
       "lockGaze": true,
       "beats": [
@@ -454,7 +457,7 @@
       "video": "eat_pudding.webm",
       "loop": false,
       "durationMs": 8042,
-      "trimOutSec": 7.5,
+      "trimOutSec": 7.82,
       "blendPolicy": "live",
       "lockGaze": true,
       "beats": [
@@ -468,7 +471,7 @@
       "video": "eat_onigiri.webm",
       "loop": false,
       "durationMs": 8042,
-      "trimOutSec": 7.5,
+      "trimOutSec": 7.82,
       "blendPolicy": "live",
       "lockGaze": true,
       "beats": [

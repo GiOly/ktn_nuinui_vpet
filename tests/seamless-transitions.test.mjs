@@ -545,3 +545,176 @@ test('Wave 3: airborne dangle + deferred bounce_dizzy, edgeExitSide pivot lock, 
   assert.match(appSrc, /preParkHotAction\?\.\('dangle'/, 'app.mjs must pre-park hot dangle slot');
   assert.match(appSrc, /actor\.resolveVisualFlipX\(/, 'frame() must invoke actor.resolveVisualFlipX (avoid ReferenceError outside createPetActor)');
 });
+
+test('Wave 4: idle stayLoop [1.292, 5.167] loops continuously without keyframe flash while still exiting cleanly to other actions', async () => {
+  const casualSkin = loadCasualSkinPack(join(PROJECT_ROOT, 'skins'));
+  const idleSpec = casualSkin.actions.idle;
+  assert.deepEqual(idleSpec.stayLoop, [1.292, 5.167], 'casual idle must configure verified continuous stayLoop [1.292, 5.167]');
+  assert.equal(idleSpec.trimStartSec, 0.083, 'casual idle must skip f0..f1 bright-eye static PNG flash on entry');
+  assert.equal(idleSpec.trimOutSec, 5.83, 'casual idle exit must hand off before f141..f143 bright-eye static PNG flash');
+  assert.equal(idleSpec.blendPolicy, 'live', 'action -> idle return must allow <=33ms live micro-dissolve (idle -> idle still cuts)');
+
+  function makeMockVid(name, duration = 6.0) {
+    const listeners = new Map();
+    let _src = '';
+    let _ct = 0;
+    const pendingRvfc = [];
+    const cls = new Set();
+    const el = {
+      name,
+      hidden: true,
+      paused: true,
+      ended: false,
+      loop: false,
+      muted: true,
+      readyState: 4,
+      duration,
+      videoWidth: 960,
+      videoHeight: 540,
+      playbackRate: 1.0,
+      defaultPlaybackRate: 1.0,
+      style: { transition: '', opacity: '' },
+      onended: null,
+      classList: {
+        add: (...a) => a.forEach((x) => cls.add(x)),
+        remove: (...a) => a.forEach((x) => cls.delete(x)),
+        contains: (x) => cls.has(x)
+      },
+      addEventListener(t, fn) {
+        if (!listeners.has(t)) listeners.set(t, new Set());
+        listeners.get(t).add(fn);
+      },
+      removeEventListener(t, fn) { listeners.get(t)?.delete(fn); },
+      emit(t) { for (const fn of [...(listeners.get(t) || [])]) fn(); },
+      get src() { return _src; },
+      set src(v) { _src = v; },
+      load() { queueMicrotask(() => el.emit('loadeddata')); },
+      get currentTime() { return _ct; },
+      set currentTime(v) { _ct = v; queueMicrotask(() => el.emit('seeked')); },
+      play() { el.paused = false; el.ended = false; return Promise.resolve(); },
+      pause() { el.paused = true; },
+      requestVideoFrameCallback(cb) { pendingRvfc.push(cb); return pendingRvfc.length; },
+      cancelVideoFrameCallback() {},
+      flushRvfc(mt = _ct) {
+        const batch = pendingRvfc.splice(0);
+        for (const cb of batch) cb(performance.now(), { mediaTime: mt });
+      }
+    };
+    return el;
+  }
+
+  const drawOps = [];
+  const mockCanvas = {
+    width: 960,
+    height: 540,
+    hidden: true,
+    getContext: () => ({
+      _op: 'source-over',
+      _a: 1,
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      clearRect() {},
+      set globalCompositeOperation(v) { this._op = v; },
+      set globalAlpha(v) { this._a = v; },
+      drawImage(src) { drawOps.push({ src: src?.name, op: this._op, a: this._a }); }
+    })
+  };
+  const dummy = { hidden: true, src: '', innerHTML: '', classList: { toggle() {}, remove() {} }, getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const vA = makeMockVid('vA', 6.0);
+  const vB = makeMockVid('vB', 6.0);
+  let predNext = { action: 'idle', startSec: 0 };
+  const endEvents = [];
+
+  const player = createAnimPlayer({
+    videoA: vA,
+    videoB: vB,
+    videoCanvas: mockCanvas,
+    imageEl: { ...dummy },
+    sheetCanvas: { ...dummy },
+    proceduralEl: { ...dummy },
+    predictNextAction: () => predNext,
+    onClipEnded: (id, meta) => {
+      endEvents.push({ id, meta });
+      if (id === 'idle' && predNext.action === 'idle') {
+        player.setAction('idle', {
+          forceRestart: true,
+          forceLoop: false,
+          startSec: meta?.stayLoop ? meta.nextStartSec : undefined,
+          instantReveal: true,
+          blendMode: 'cut',
+          flipX: 1
+        });
+      }
+    }
+  });
+
+  try {
+    player.setSkin({
+      id: 'stay-loop-test',
+      actions: {
+        idle: {
+          mode: 'video',
+          videoUrl: 'file:///idle.webm',
+          loop: false,
+          durationMs: 6000,
+          trimStartSec: 0.083,
+          trimOutSec: 5.83,
+          stayLoop: [1.333, 5.167],
+          blendPolicy: 'live'
+        },
+        walk: {
+          mode: 'video',
+          videoUrl: 'file:///walk.webm',
+          loop: false,
+          durationMs: 5209,
+          blendPolicy: 'cut'
+        }
+      }
+    });
+
+    // Boot idle -> starts cleanly at trimStartSec (0.083s), skipping bright-eye f0..f1
+    player.setAction('idle', { forceLoop: false, flipX: 1 });
+    await new Promise((r) => setTimeout(r, 15));
+    vB.flushRvfc(0.083);
+    assert.ok(Math.abs(vB.currentTime - 0.083) < 0.01, 'initial idle must enter at trimStartSec=0.083');
+
+    // Entering stayLoop pre-cue window (3.7s) while next === 'idle' pre-cues vA to 1.333s (f32)
+    vB.currentTime = 3.8;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(vA.src, 'file:///idle.webm');
+    assert.ok(Math.abs(vA.currentTime - 1.333) < 0.01, `stayLoop must pre-cue standby to 1.333s, got ${vA.currentTime}`);
+
+    // Approaching 5.167s activates 60Hz isNearTransition() window & wraps seamlessly at 5.125s with 0ms cut
+    vB.currentTime = 4.7;
+    assert.equal(player.isNearTransition(), true, 'isNearTransition must engage near stayLoop end');
+    drawOps.length = 0;
+    vB.currentTime = 5.13;
+    player.tickHoldLoop();
+    assert.equal(endEvents.length, 1);
+    assert.equal(endEvents[0].meta?.stayLoop, true);
+    assert.equal(endEvents[0].meta?.nextStartSec, 1.333);
+    vA.flushRvfc(1.333);
+    assert.equal(drawOps.some((d) => d.op === 'lighter'), false, 'idle -> idle stayLoop swap must use 0ms cut (zero ghosting)');
+    assert.equal(vB.paused, true, 'outgoing idle slot must retire immediately');
+    assert.ok(Math.abs(player.getPresentedMediaTime('idle') - 1.333) < 0.01);
+
+    // Branch B: when next rolls 'walk', idle must NOT wrap at 5.13s; it plays through upright outro to trimOutSec (5.83s)
+    predNext = { action: 'walk', startSec: 0 };
+    vA.currentTime = 3.8;
+    player.tickHoldLoop();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(vB.src, 'file:///walk.webm', 'exiting idle must pre-cue next non-idle action');
+    vA.currentTime = 5.14;
+    player.tickHoldLoop();
+    assert.equal(endEvents.length, 1, 'exiting idle must NOT stayLoop-wrap at 5.14s');
+    vA.currentTime = 5.74;
+    player.tickHoldLoop();
+    assert.equal(endEvents.length, 2, 'exiting idle must fire normal EOF handoff at trimOutSec - EOF_LEAD_SEC');
+    assert.equal(endEvents[1].meta, undefined);
+  } finally {
+    player.destroy();
+  }
+});
