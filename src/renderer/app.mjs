@@ -204,8 +204,7 @@ let activeAudio = null;
 let activeAudioPlaying = false;
 let windowFocusable = false;
 let quietState = { active: false, manualActive: false, autoActive: false, presenceMode: 'active', deferredCount: 0 };
-let presenceMode = 'active'; // 'active' | 'focus' | 'quiet'
-let focusTuckedEdge = false;
+let presenceMode = 'active'; // 'active' | 'quiet'
 let deferredDigest = { count: 0, items: [], voiceText: '', style: 'Warm' };
 let lastLocalCursor = { x: 0, y: 0, at: -Infinity };
 let lastUserActivityAt = performance.now();
@@ -221,10 +220,6 @@ function isManualQuietActive() {
     quietState?.manualActive ||
     (presenceMode === 'quiet' && !quietState?.autoActive)
   );
-}
-
-function isFocusActive() {
-  return Boolean(!isQuietActive() && presenceMode === 'focus');
 }
 
 function playSfx(kind, opts = {}) {
@@ -313,20 +308,14 @@ function syncStarRingState({ forceRefresh = false } = {}) {
   starRing.setState({ sleeping, presenceMode, forceRefresh });
 }
 
-function openStarRingAt(clientX, clientY) {
-  if (!actor) return;
-  // Pause active walking / focus-walk so Kotone never slides out from under the Star Ring buttons
-  actor.clearPendingFocusEdgeSide?.({ rescueOffscreen: true });
-  actor.clearPendingWalkAfterEdgeExit?.();
-  actor.brakeVideoWalkIfActive?.({ withDust: false });
-  actor.physics.stopWalk?.();
-
-  const st = actor.physics.getState();
-  const sz = st.size || BASE_PET_SIZE;
+function buildStarRingOpenParams(st = null) {
+  const state = st || actor?.physics?.getState?.();
+  if (!state) return null;
+  const sz = state.size || BASE_PET_SIZE;
   const { winCssW, winCssH } = getWinCssDims(sz);
   const area = actor.physics.getCurrentArea();
-  const winOriginX = st.x - margins.l;
-  const winOriginY = st.y - margins.t;
+  const winOriginX = state.x - margins.l;
+  const winOriginY = state.y - margins.t;
   const bounds = {
     minX: Math.max(0, area.x - winOriginX),
     minY: Math.max(0, area.y - winOriginY),
@@ -336,16 +325,30 @@ function openStarRingAt(clientX, clientY) {
   const anchorX = margins.l + sz / 2;
   const anchorY = margins.t + sz * 0.48;
   const radius = Math.round(Math.max(106, Math.min(144, sz * 0.62)));
-  quickChat.close();
-  actor.hideTip();
-  syncStarRingState({ forceRefresh: true });
-  starRing.open({
+  return {
     anchorX,
     anchorY,
     viewportW: winCssW,
     viewportH: winCssH,
     radius,
-    bounds,
+    bounds
+  };
+}
+
+function openStarRingAt(clientX, clientY) {
+  if (!actor) return;
+  // Pause active walking so Kotone never slides out from under the Star Ring buttons
+  actor.clearPendingWalkAfterEdgeExit?.();
+  actor.brakeVideoWalkIfActive?.({ withDust: false });
+  actor.physics.stopWalk?.();
+
+  const params = buildStarRingOpenParams();
+  if (!params) return;
+  quickChat.close();
+  actor.hideTip();
+  syncStarRingState({ forceRefresh: true });
+  starRing.open({
+    ...params,
     clientX,
     clientY
   });
@@ -586,16 +589,9 @@ function createPetActor(petCfg, initialPosition) {
       const label = lang === 'ja' ? '通知オフ' : '静音中';
       statusBadge.innerHTML = `<span class="psb-star">✦</span><span>${label}</span>`;
       statusBadge.classList.add('is-on', 'is-quiet');
-      statusBadge.classList.remove('is-focus');
-      statusBadge.hidden = false;
-    } else if (isFocusActive()) {
-      const label = lang === 'ja' ? '集中伴走' : '伴读中';
-      statusBadge.innerHTML = `<span class="psb-star">✦</span><span>${label}</span>`;
-      statusBadge.classList.add('is-on', 'is-focus');
-      statusBadge.classList.remove('is-quiet');
       statusBadge.hidden = false;
     } else {
-      statusBadge.classList.remove('is-on', 'is-quiet', 'is-focus');
+      statusBadge.classList.remove('is-on', 'is-quiet');
       statusBadge.hidden = true;
       statusBadge.textContent = '';
     }
@@ -673,207 +669,13 @@ function createPetActor(petCfg, initialPosition) {
   const sm = createStateMachine({ initialNearEdge: physics.getState().edge, skin });
 
   // Video-timeline-synced walk state (dsh-pet leadSec/tailSec precision!)
-  const FOCUS_WALK_SPEED_PX_S = 240;
-  const FOCUS_WALK_PLAYBACK_RATE = 1.28;
-  const FOCUS_WALK_MAX_LEG_PX = 680;
-  const FOCUS_EDGE_HIDE_MS = 200;
-  const FOCUS_EDGE_POP_OUT_MS = 380;
-
-  let videoWalk = null; // { action, startX, startY, targetX, targetY, leadSec, tailSec, startSec, allowOffscreen, enteringEdge, chainFocusWalk, easeIn, easeOut, playbackRate, preParkedChain, startedAt, durationMs }
+  let videoWalk = null; // { action, startX, startY, targetX, targetY, leadSec, tailSec, startSec, allowOffscreen, easeIn, easeOut, playbackRate, startedAt, durationMs }
   let prePlannedWander = null; // { action, effectiveAction, targetX, leadSec, tailSec, fromX, expiresAt }
   let pendingWalkAfterEdgeExit = null; // { targetX, leadSec, tailSec }
-  let focusEdgeWalk = null; // { side, areaIdx, area, edgeX, offscreenX, targetY, phase: 'walking'|'hiding', hideTimer, hideAction }
-  let pendingFocusReveal = false;
   let sleepStartBeganAt = 0;
   let pendingTransitionMeta = null; // { blendMode, useInteractStart, targetAct }
   let beatClipEpoch = 0;
   let lastReadyActionId = null;
-
-  function setFocusWalkHidden(hidden) {
-    root.style.visibility = hidden ? 'hidden' : '';
-  }
-
-  function resolveFocusClingOpenAction(side) {
-    const acts = inst.skin?.actions || {};
-    if (side === 'left') {
-      if (acts.edge_cling_left_open) return 'edge_cling_left_open';
-      if (acts.edge_cling_left) return 'edge_cling_left';
-    }
-    if (acts.edge_cling_open) return 'edge_cling_open';
-    if (acts.edge_cling) return 'edge_cling';
-    return 'idle';
-  }
-
-  function clearFocusEdgeWalk({ rescueOffscreen = true } = {}) {
-    pendingFocusReveal = false;
-    if (!focusEdgeWalk) {
-      setFocusWalkHidden(false);
-      return false;
-    }
-    if (focusEdgeWalk.hideTimer) {
-      clearTimeout(focusEdgeWalk.hideTimer);
-      focusEdgeWalk.hideTimer = null;
-    }
-    focusEdgeWalk = null;
-    setFocusWalkHidden(false);
-    if (rescueOffscreen && !isEdgePeeking()) {
-      physics.clampToDisplays?.();
-    }
-    return true;
-  }
-
-  function beginFocusEdgeHideAndPeek() {
-    if (!focusEdgeWalk || !isFocusActive() || isSleepingState()) {
-      clearFocusEdgeWalk({ rescueOffscreen: true });
-      return false;
-    }
-    const { side, areaIdx, area, targetY } = focusEdgeWalk;
-    const szNow = physics.getState().size || BASE_PET_SIZE;
-    // Park the hidden window at exact enterEdgePeek(startHidden: true) origin (100% behind bezel) so pop-out has 0px jump!
-    const hiddenX = side === 'left' ? area.x - szNow : area.x + area.width;
-    videoWalk = null;
-    prePlannedWander = null;
-    setFocusWalkHidden(true);
-    physics.setPosition(hiddenX, targetY, { clampToScreen: false, vx: 0, vy: 0 });
-    physics.setKinematicVelocity?.(0, 0);
-    if (focusEdgeWalk.hideTimer) {
-      clearTimeout(focusEdgeWalk.hideTimer);
-      focusEdgeWalk.hideTimer = null;
-    }
-    const hideAction = resolveFocusClingOpenAction(side);
-    focusEdgeWalk.phase = 'hiding';
-    focusEdgeWalk.hideAction = hideAction;
-
-    // Pre-paint the edge_cling pose while cleanly hidden behind the outer bezel so pop-out has 0ms swap latency!
-    const peekFacing = side === 'left' ? 1 : -1;
-    const hideFlipX = resolveVisualFlipX({ targetAct: hideAction, edgePeekSide: side, pivotSide: side }, peekFacing);
-    animPlayer.setAction(hideAction, {
-      forceLoop: true,
-      instantReveal: true,
-      blendMode: 'cut',
-      flipX: hideFlipX
-    });
-
-    focusEdgeWalk.hideTimer = setTimeout(() => {
-      if (!focusEdgeWalk || focusEdgeWalk.phase !== 'hiding' || !isFocusActive() || isSleepingState()) {
-        clearFocusEdgeWalk({ rescueOffscreen: true });
-        return;
-      }
-      const tuckSide = focusEdgeWalk.side;
-      const tuckAreaIdx = focusEdgeWalk.areaIdx;
-      focusEdgeWalk.hideTimer = null;
-      focusEdgeWalk = null;
-      physics.enterEdgePeek?.(tuckSide, {
-        areaIdx: tuckAreaIdx,
-        startHidden: true,
-        durationMs: FOCUS_EDGE_POP_OUT_MS
-      });
-      // Reveal inside the next frame() AFTER peek-left/right class, tilt, and bounds are applied (zero 1-frame flash!)
-      pendingFocusReveal = true;
-      focusTuckedEdge = true;
-      reportHitRegionsNow();
-    }, FOCUS_EDGE_HIDE_MS);
-    return true;
-  }
-
-  function launchNextFocusWalkLeg({ skipLead = false } = {}) {
-    if (!focusEdgeWalk || !isFocusActive() || isSleepingState()) {
-      clearFocusEdgeWalk({ rescueOffscreen: true });
-      return false;
-    }
-    const st = physics.getState();
-    const szNow = st.size || BASE_PET_SIZE;
-    const scale = szNow / BASE_PET_SIZE;
-    const remX = focusEdgeWalk.offscreenX - st.x;
-    const absRem = Math.abs(remX);
-    if (absRem < 10) {
-      return beginFocusEdgeHideAndPeek();
-    }
-    const mp = inst.skin?.pools?.moves?.default || {};
-    const baseLeadSec = Number.isFinite(mp.leadSec) ? mp.leadSec : DEFAULT_WALK_LEAD_SEC;
-    const baseTailSec = Number.isFinite(mp.tailSec) ? mp.tailSec : DEFAULT_WALK_TAIL_SEC;
-    const walkingLeft = remX < 0;
-    const effectiveAction = (walkingLeft && inst.skin?.actions?.walk_left?.mode === 'video')
-      ? 'walk_left'
-      : 'walk';
-    const spec = inst.skin?.actions?.[effectiveAction];
-    if (spec?.mode !== 'video') {
-      return beginFocusEdgeHideAndPeek();
-    }
-    const clipDurSec = (Number.isFinite(spec.durationMs) && spec.durationMs > 0 ? spec.durationMs : 5209) / 1000;
-    const maxStrideSec = Math.max(0.6, clipDurSec - baseLeadSec - baseTailSec);
-    const speedMediaPxS = FOCUS_WALK_SPEED_PX_S * scale;
-    const maxLegPx = Math.min(FOCUS_WALK_MAX_LEG_PX * scale, maxStrideSec * speedMediaPxS);
-    const isFinalLeg = absRem <= maxLegPx;
-    const legDist = isFinalLeg ? absRem : maxLegPx;
-    const legFracTotal = Math.min(1, legDist / Math.max(1, absRem));
-    const legTargetX = isFinalLeg
-      ? focusEdgeWalk.offscreenX
-      : (st.x + Math.sign(remX) * legDist);
-    const legTargetY = st.y + (focusEdgeWalk.targetY - st.y) * legFracTotal;
-    const strideSec = Math.max(0.55, Math.min(maxStrideSec, legDist / Math.max(60, speedMediaPxS)));
-    const legTailSec = Math.max(baseTailSec, clipDurSec - (baseLeadSec + strideSec));
-
-    focusEdgeWalk.phase = 'walking';
-    focusEdgeWalk.hideAction = null;
-    inst.startVideoWalk({
-      action: 'walk',
-      targetX: legTargetX,
-      targetY: legTargetY,
-      leadSec: baseLeadSec,
-      tailSec: legTailSec,
-      startSec: skipLead ? baseLeadSec : 0,
-      allowOffscreen: isFinalLeg,
-      enteringEdge: isFinalLeg,
-      chainFocusWalk: !isFinalLeg,
-      easeIn: !skipLead,
-      easeOut: false,
-      playbackRate: FOCUS_WALK_PLAYBACK_RATE
-    });
-    return true;
-  }
-
-  function startFocusWalkIntoEdge() {
-    clearFocusEdgeWalk({ rescueOffscreen: false });
-    inst.stopVideoWalk();
-    physics.stopWalk();
-    const target = physics.getNearestOuterHorizontalEdge?.();
-    if (!target) {
-      const area = physics.getCurrentArea();
-      const st = physics.getState();
-      const fallbackSide = (st.x + st.size / 2) < (area.x + area.width / 2) ? 'left' : 'right';
-      physics.enterEdgePeek?.(fallbackSide, { startHidden: true, durationMs: FOCUS_EDGE_POP_OUT_MS });
-      focusTuckedEdge = true;
-      reportHitRegionsNow();
-      return true;
-    }
-    focusEdgeWalk = {
-      side: target.side,
-      areaIdx: target.areaIdx,
-      area: target.area,
-      edgeX: target.edgeX,
-      offscreenX: target.offscreenX,
-      targetY: target.targetY,
-      phase: 'walking',
-      hideTimer: null,
-      hideAction: null
-    };
-    return launchNextFocusWalkLeg({ skipLead: false });
-  }
-
-  function completeFocusEdgeWalkLeg() {
-    if (!videoWalk) return false;
-    const vwNow = videoWalk;
-    if (!vwNow.enteringEdge && !vwNow.chainFocusWalk) return false;
-    const endY = Number.isFinite(vwNow.targetY) ? vwNow.targetY : physics.getState().y;
-    physics.setPosition(vwNow.targetX, endY, { clampToScreen: !vwNow.allowOffscreen, vx: 0, vy: 0 });
-    physics.setKinematicVelocity?.(0, 0);
-    if (vwNow.enteringEdge) {
-      return beginFocusEdgeHideAndPeek();
-    }
-    videoWalk = null;
-    return launchNextFocusWalkLeg({ skipLead: true });
-  }
 
   function markNextTransition({ blendMode = null, useInteractStart = false, targetAct = null } = {}) {
     pendingTransitionMeta = {
@@ -1031,22 +833,15 @@ function createPetActor(petCfg, initialPosition) {
     return sleepStartBeganAt > 0 ? Math.max(0, performance.now() - sleepStartBeganAt) : 0;
   }
 
-  function setEdgePeekProximity(near, { allowGreet = false } = {}) {
+  function setEdgePeekProximity(near) {
+    // Edge-peek acts as natural quiet watch: silently lean out when the cursor approaches
+    // without unsolicited voice/bubble interruptions; pull Kotone back out to resume full lively chatter.
     const nextNear = Boolean(near) && isEdgePeeking();
-    const wasNear = edgePeekNear;
     edgePeekNear = nextNear;
     if (nextNear) {
       effectiveEdgePeekHover = true;
     }
     physics.setEdgePeekHover?.(nextNear);
-    if (allowGreet && !wasNear && nextNear && !isQuietActive() && !isFocusActive()) {
-      const now = performance.now();
-      if (now - lastEdgeGreetQuoteAt >= 12_000) {
-        lastEdgeGreetQuoteAt = now;
-        playSfx('edge_peek');
-        inst.sayQuote('edge_peek', { force: true, hasAnimation: true });
-      }
-    }
   }
 
   function clearEdgePeekNear() {
@@ -1131,7 +926,7 @@ function createPetActor(petCfg, initialPosition) {
   }
 
   function effectiveAnimationWeights() {
-    if (isQuietActive() || isFocusActive()) {
+    if (isQuietActive() || isEdgePeeking()) {
       return { idle: 100, move: 0, ambient: 0 };
     }
     return config?.animationWeights;
@@ -1158,7 +953,7 @@ function createPetActor(petCfg, initialPosition) {
         remainingVoiceMs: getRemainingVoiceMs(),
         allowVoiceRelay: Boolean(!isQuietActive() && !isSleepingState() && bubbleSlot === 'whisper'),
         suppressSpeakingGesture: activeBubbleHasAnim,
-        enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isFocusActive(),
+        enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isEdgePeeking(st),
         fixedEnabled: Boolean(inst.cfg.fixedEnabled),
         facing: st.facing,
         mirrored: lastAppliedFlipX < 0,
@@ -1204,10 +999,6 @@ function createPetActor(petCfg, initialPosition) {
     },
     onClipEnded: (endedId) => {
       if (videoWalk && videoWalk.action === endedId) {
-        if (videoWalk.enteringEdge || videoWalk.chainFocusWalk) {
-          completeFocusEdgeWalkLeg();
-          return;
-        }
         const finishedWalkLeft = videoWalk.action === 'walk_left';
         const endY = Number.isFinite(videoWalk.targetY) ? videoWalk.targetY : physics.getState().y;
         physics.setPosition(videoWalk.targetX, endY, { clampToScreen: !videoWalk.allowOffscreen, vx: 0, vy: 0 });
@@ -1236,7 +1027,7 @@ function createPetActor(petCfg, initialPosition) {
           speaking: isVoicePlaying(),
           speakingStyle: activeBubbleStyle,
           suppressSpeakingGesture: activeBubbleHasAnim,
-          enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isFocusActive(),
+          enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isEdgePeeking(st),
           fixedEnabled: Boolean(inst.cfg.fixedEnabled),
           facing: st.facing,
           mirrored: lastAppliedFlipX < 0,
@@ -1698,7 +1489,7 @@ function createPetActor(petCfg, initialPosition) {
     if (!actionId) return;
     spawnActionParticles(actionId);
     if (particlesOnly) return;
-    if (isManual ? isManualQuietActive() : (isQuietActive() || isFocusActive())) return;
+    if (isManual ? isManualQuietActive() : (isQuietActive() || isEdgePeeking())) return;
     if (isSleepingState()) return;
     const allowAutoQuietBypass = isManual && !isManualQuietActive();
     if (DAILY_MICRO_THEATER_ACTIONS.has(actionId)) {
@@ -1843,18 +1634,6 @@ function createPetActor(petCfg, initialPosition) {
     getPendingWalkAfterEdgeExit: () => pendingWalkAfterEdgeExit,
     setPendingWalkAfterEdgeExit: (w) => { pendingWalkAfterEdgeExit = w || null; },
     clearPendingWalkAfterEdgeExit: () => { pendingWalkAfterEdgeExit = null; },
-    getPendingFocusEdgeSide: () => focusEdgeWalk?.side || null,
-    isFocusEdgeHiding: () => focusEdgeWalk?.phase === 'hiding',
-    flushPendingFocusReveal() {
-      if (!pendingFocusReveal) return false;
-      pendingFocusReveal = false;
-      setFocusWalkHidden(false);
-      return true;
-    },
-    getFocusEdgeHideAction: () => (focusEdgeWalk?.phase === 'hiding' ? focusEdgeWalk.hideAction : null),
-    startFocusWalkIntoEdge,
-    completeFocusEdgeWalkLeg,
-    clearPendingFocusEdgeSide: (opts) => clearFocusEdgeWalk(opts),
     getEffectiveEdgePeekHover: () => effectiveEdgePeekHover,
     setEffectiveEdgePeekHover: (v) => { effectiveEdgePeekHover = Boolean(v); },
     getTapNudgeTiltDeg: () => tapNudgeTiltDeg,
@@ -1875,8 +1654,6 @@ function createPetActor(petCfg, initialPosition) {
       tailSec = DEFAULT_WALK_TAIL_SEC,
       startSec = 0,
       allowOffscreen = false,
-      enteringEdge = false,
-      chainFocusWalk = false,
       easeIn = true,
       easeOut = true,
       playbackRate = null
@@ -1902,12 +1679,9 @@ function createPetActor(petCfg, initialPosition) {
           tailSec: Number.isFinite(tailSec) ? tailSec : DEFAULT_WALK_TAIL_SEC,
           startSec: resolvedStartSec,
           allowOffscreen: Boolean(allowOffscreen),
-          enteringEdge: Boolean(enteringEdge),
-          chainFocusWalk: Boolean(chainFocusWalk),
           easeIn: Boolean(easeIn),
           easeOut: Boolean(easeOut),
           playbackRate: Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : null,
-          preParkedChain: false,
           startedAt: performance.now(),
           durationMs: Number.isFinite(spec.durationMs) && spec.durationMs > 0 ? spec.durationMs : 5210
         };
@@ -2745,7 +2519,6 @@ function createPetActor(petCfg, initialPosition) {
       }
       pointerDown.moved = true;
       lastUserActivityAt = now;
-      clearFocusEdgeWalk({ rescueOffscreen: false });
       pendingWalkAfterEdgeExit = null;
       clearPendingSayAction({ clearDeferredThinking: true });
       brakeVideoWalkIfActive({ withDust: true });
@@ -3028,10 +2801,7 @@ function createPetActor(petCfg, initialPosition) {
         clearEdgePeekNear();
         physics.enterEdgePeek(endRes.shouldEdgePeek);
         sm.onDragEnd({ ...endRes, thrown: false, dangleRemainingMs: 0, edgePeekSide: endRes.shouldEdgePeek });
-        if (!isQuietActive() && !isFocusActive()) {
-          playSfx('edge_peek');
-          inst.sayQuote('edge_peek', { force: true, hasAnimation: true });
-        }
+        // Tucking Kotone onto the edge enters quiet-watch silently (no unsolicited voice/bubble spam)
         reportHitRegionsNow();
       } else {
         if (!endRes.thrown && !endRes.shouldEdgePeek && !sleepingNow) {
@@ -3085,7 +2855,6 @@ function createPetActor(petCfg, initialPosition) {
       if (!catchFired && !e?.forced && isEdgePeeking()) {
         // VPet SideHide single-click pull-out UX: click peeking pet to smoothly step back onto desktop directly into reaction!
         lastClickAt = 0;
-        clearFocusEdgeWalk({ rescueOffscreen: false });
         pendingWalkAfterEdgeExit = null;
         clearPendingSayAction({ clearDeferredThinking: true });
         clearEdgePeekNear();
@@ -3100,7 +2869,6 @@ function createPetActor(petCfg, initialPosition) {
         return;
       }
       if (!catchFired && !e?.forced) {
-        clearFocusEdgeWalk({ rescueOffscreen: true });
         pendingWalkAfterEdgeExit = null;
         clearPendingSayAction({ clearDeferredThinking: true });
         brakeVideoWalkIfActive({ withDust: true });
@@ -3362,7 +3130,6 @@ window.addEventListener('keydown', (e) => {
     positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
   } else if (k === 's' || k === 'z') {
     e.preventDefault();
-    actor.clearPendingFocusEdgeSide?.();
     actor.clearPendingWalkAfterEdgeExit?.();
     actor.brakeVideoWalkIfActive?.({ withDust: false });
     const res = actor.sm.toggleSleep({ sleepStartElapsedMs: actor.getSleepStartElapsedMs?.() || 0 });
@@ -3469,7 +3236,6 @@ function handleCommand(cmd) {
     }
     case 'action': {
       lastUserActivityAt = performance.now();
-      actor.clearPendingFocusEdgeSide?.();
       if (cmd.action === 'walk') {
         if (actor.sm.getFlags().sleeping) {
           actor.sayQuote('sleep_mumble', { force: true, allowSleepVoice: true, volumeScale: 0.45, hasAnimation: true });
@@ -3519,7 +3285,6 @@ function handleCommand(cmd) {
       break;
     }
     case 'toggle-sleep': {
-      actor.clearPendingFocusEdgeSide?.();
       actor.clearPendingWalkAfterEdgeExit?.();
       actor.brakeVideoWalkIfActive?.({ withDust: false });
       const res = actor.sm.toggleSleep({ sleepStartElapsedMs: actor.getSleepStartElapsedMs?.() || 0 });
@@ -3552,7 +3317,6 @@ function handleCommand(cmd) {
     case 'set-sleep': {
       const wantSleep = Boolean(cmd.sleeping);
       if (wantSleep) {
-        actor.clearPendingFocusEdgeSide?.();
         actor.clearPendingWalkAfterEdgeExit?.();
         const changed = actor.sm.startSleep();
         if (!changed) break;
@@ -3604,7 +3368,6 @@ function handleCommand(cmd) {
       break;
     }
     case 'throw':
-      actor.clearPendingFocusEdgeSide?.();
       actor.clearPendingWalkAfterEdgeExit?.();
       actor.stopVideoWalk();
       if (actor.isEdgePeeking?.()) {
@@ -3691,7 +3454,6 @@ function handleCommand(cmd) {
       break;
     }
     case 'set-position':
-      actor.clearPendingFocusEdgeSide?.();
       actor.stopVideoWalk();
       if (actor.isEdgePeeking?.()) {
         actor.clearEdgePeekNear?.();
@@ -3807,7 +3569,11 @@ async function boot() {
     hovered = false;
     lastSentInteractive = false;
     lastInteractiveTrueSentAt = 0;
-    if (typeof api.onEdgeProximity !== 'function' || !actor?.isEdgePeekHover?.()) {
+    if (
+      (typeof api.onEdgeProximity !== 'function' || !actor?.isEdgePeekHover?.()) &&
+      !starRing.isOpen() &&
+      !quickChat.isOpen()
+    ) {
       actor?.clearEdgePeekNear?.();
     }
     actor?.hideTip();
@@ -3817,7 +3583,9 @@ async function boot() {
   api.onEdgeProximity?.(({ near } = {}) => {
     if (!actor) return;
     if (actor.isEdgePeeking()) {
-      actor.setEdgePeekProximity?.(Boolean(near), { allowGreet: true });
+      // Never retract or slide the peeking window out from under an open Star-Ring or Quick-Chat
+      if (starRing.isOpen() || quickChat.isOpen()) return;
+      actor.setEdgePeekProximity?.(Boolean(near));
     } else {
       actor.clearEdgePeekNear?.();
     }
@@ -3852,16 +3620,12 @@ async function boot() {
 
   function applyPresenceAndQuiet(nextQuiet, explicitMode = null) {
     const wasQuiet = isQuietActive();
-    const wasFocus = isFocusActive();
     if (nextQuiet && typeof nextQuiet === 'object') {
       quietState = { ...quietState, ...nextQuiet };
     }
-    const resolvedMode = explicitMode || nextQuiet?.presenceMode || (quietState.active ? 'quiet' : (presenceMode === 'quiet' ? 'active' : presenceMode));
-    if (['active', 'focus', 'quiet'].includes(resolvedMode)) {
-      presenceMode = resolvedMode;
-    }
+    const rawResolved = explicitMode || nextQuiet?.presenceMode || (quietState.active ? 'quiet' : (presenceMode === 'quiet' ? 'active' : presenceMode));
+    presenceMode = rawResolved === 'quiet' ? 'quiet' : 'active';
     const nowQuiet = isQuietActive();
-    const nowFocus = isFocusActive();
 
     if (Number.isFinite(nextQuiet?.deferredCount)) {
       if (nextQuiet.deferredCount === 0) {
@@ -3878,28 +3642,6 @@ async function boot() {
       actor?.interruptActiveAudio?.();
       if (actor && !actor.bubble.hidden && actor.getBubbleSlot?.() !== 'notice') {
         actor.hideBubble();
-      }
-    }
-
-    if (nowFocus && !wasFocus && actor && !actor.isEdgePeeking?.() && !actor.sm.getFlags().sleeping && !actor.cfg.fixedEnabled) {
-      const st = actor.physics.getState();
-      if (st.mode === 'idle' || st.mode === 'walk') {
-        // Multi-monitor outer-edge targeting + walk-into-bezel -> hidden beat -> pop-out peek choreography
-        actor.startFocusWalkIntoEdge?.();
-      }
-    } else if (!nowFocus && wasFocus) {
-      const hadFocusWalk = Boolean(actor?.getPendingFocusEdgeSide?.() || actor?.isFocusEdgeHiding?.());
-      actor?.clearPendingFocusEdgeSide?.({ rescueOffscreen: true });
-      if (hadFocusWalk) {
-        actor?.stopVideoWalk?.();
-      }
-      if (focusTuckedEdge) {
-        focusTuckedEdge = false;
-        if (actor?.isEdgePeeking?.()) {
-          actor.clearEdgePeekNear?.();
-          actor.physics.exitEdgePeek?.({ pullToDesktop: true });
-          reportHitRegionsNow();
-        }
       }
     }
 
@@ -3942,10 +3684,6 @@ async function boot() {
     lastSentBoundsKey = '';
     lastSentFlightKey = '';
     if (actor) {
-      if (actor.getPendingFocusEdgeSide?.() || actor.isFocusEdgeHiding?.()) {
-        actor.clearPendingFocusEdgeSide?.({ rescueOffscreen: true });
-        actor.stopVideoWalk?.();
-      }
       const st = actor.physics.getState();
       actor.physics.setDesktopGeometry({
         areas: geo.areas,
@@ -3976,7 +3714,6 @@ async function boot() {
   });
 
   const teardownRenderer = () => {
-    try { actor?.clearPendingFocusEdgeSide?.({ rescueOffscreen: false }); } catch {}
     try { actor?.stopActiveAudio?.(); } catch {}
     try { actor?.animPlayer?.destroy?.(); } catch {}
     try { sfx.dispose?.(); } catch {}
@@ -4162,8 +3899,6 @@ async function boot() {
       !starRing.isOpen() &&
       !actor.getVideoWalk() &&
       !actor.getPendingWalkAfterEdgeExit?.() &&
-      !actor.getPendingFocusEdgeSide?.() &&
-      !actor.isFocusEdgeHiding?.() &&
       quickSt.mode === 'idle' &&
       !quickSt.edgeExitSide &&
       !quickSt.edgePeekPoppingOut &&
@@ -4185,7 +3920,7 @@ async function boot() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
     lastFrame = now;
 
-    // 1. Step video-timeline-synced walking (presentedMediaTime + linear-core stride + Focus walk-into-bezel chaining) + physics
+    // 1. Step video-timeline-synced walking (presentedMediaTime + linear-core stride) + physics
     let vw = actor.getVideoWalk();
     if (vw) {
       const presentedSec = actor.animPlayer.getPresentedMediaTime?.(vw.action);
@@ -4199,14 +3934,13 @@ async function boot() {
           const liveTime = Number.isFinite(details.currentTime)
             ? details.currentTime
             : (typeof rawProg === 'number' ? rawProg * details.duration : 0);
-          // Guard against stale presentedMediaTime immediately after a chained-leg seek back to leadSec!
           const usePresented = Number.isFinite(presentedSec) && !details.seeking && Math.abs(presentedSec - liveTime) <= 0.35;
           const curTime = usePresented
             ? Math.max(presentedSec, Math.min(presentedSec + 0.045, liveTime))
             : liveTime;
           // Only cut legacy mirrored `walk` early at 4.45s so hairpins never appear mirrored;
           // dedicated unmirrored `walk_left.webm` plays all the way to its canonical 5.21s standing finish!
-          if (!vw.enteringEdge && !vw.chainFocusWalk && vw.action === 'walk' && vw.targetX < vw.startX && curTime >= 4.45) {
+          if (vw.action === 'walk' && vw.targetX < vw.startX && curTime >= 4.45) {
             actor.physics.setPosition(vw.targetX, actor.physics.getState().y, { vx: 0, vy: 0 });
             actor.stopVideoWalk();
             actor.sm.onClipEnded(vw.action);
@@ -4229,10 +3963,6 @@ async function boot() {
         frac = Math.max(0, Math.min(1, elapsed / dur));
       }
       if (frac !== null) {
-        if (vw.chainFocusWalk && !vw.preParkedChain && frac >= 0.45) {
-          vw.preParkedChain = true;
-          actor.animPlayer.preParkHotAction?.(vw.action, vw.leadSec);
-        }
         const eased = easeWalkLinearCore(frac, 0.08, {
           easeIn: vw.easeIn !== false,
           easeOut: vw.easeOut !== false
@@ -4245,10 +3975,6 @@ async function boot() {
         const walkVx = (nextX - curSt.x) / dt;
         const walkVy = (nextY - curSt.y) / dt;
         actor.physics.setPosition(nextX, nextY, { clampToScreen: !vw.allowOffscreen, vx: walkVx, vy: walkVy });
-        if (frac >= 1 && (vw.enteringEdge || vw.chainFocusWalk)) {
-          actor.completeFocusEdgeWalkLeg?.();
-          vw = actor.getVideoWalk();
-        }
       }
     }
 
@@ -4328,7 +4054,7 @@ async function boot() {
       speaking: actor.isVoicePlaying(),
       speakingStyle: actor.getActiveBubbleStyle?.() || null,
       suppressSpeakingGesture: Boolean(actor.getActiveBubbleHasAnim?.()),
-      enableWander: Boolean(config?.enableWander) && !isQuietActive() && !isFocusActive(),
+      enableWander: Boolean(config?.enableWander) && !isQuietActive() && !edgePeekSide,
       fixedEnabled: Boolean(actor.cfg.fixedEnabled),
       facing: p.facing,
       mirrored: lastAppliedFlipX < 0,
@@ -4379,8 +4105,7 @@ async function boot() {
     const oneShotChanged = nextOneShotToken !== null && nextOneShotToken !== lastOneShotToken;
     lastOneShotToken = nextOneShotToken;
 
-    const focusHideAct = actor.getFocusEdgeHideAction?.();
-    const targetAct = actor.getVideoWalk()?.action || focusHideAct || resolved.action;
+    const targetAct = actor.getVideoWalk()?.action || resolved.action;
     if (targetAct !== lastAutonomousAct) {
       if (
         !resolved.sleeping &&
@@ -4539,7 +4264,7 @@ async function boot() {
         const curEpoch = actor.getBeatClipEpoch?.() ?? 0;
         if (curEpoch !== lastIdleBeatEpoch || lastRateAction !== 'idle') {
           lastIdleBeatEpoch = curEpoch;
-          idleCycleRate = (isQuietActive() || isFocusActive()) ? 1.0 : (0.96 + Math.random() * 0.08);
+          idleCycleRate = (isQuietActive() || Boolean(edgePeekSide)) ? 1.0 : (0.96 + Math.random() * 0.08);
           idleRateReset = true;
         }
         desiredRate = idleCycleRate;
@@ -4747,7 +4472,6 @@ async function boot() {
 
     const allowOffscreen = Boolean(
       vw?.allowOffscreen ||
-      actor.isFocusEdgeHiding?.() ||
       p.edgePeekPoppingOut
     );
     const boundsKey = `${floorWinX},${floorWinY},${Math.round(winW)},${Math.round(winH)},${allowOffscreen ? 1 : 0}`;
@@ -4770,10 +4494,14 @@ async function boot() {
         allowOffscreen
       });
     }
-    actor.flushPendingFocusReveal?.();
 
     if (!actor.bubble.hidden && (boundsChanged || p.mode === 'drag' || p.mode === 'throw' || p.mode === 'walk' || p.mode === 'edge_peek' || isVideoWalking)) {
       actor.alignBubble();
+    }
+
+    if (starRing.isOpen() && boundsChanged) {
+      const nextParams = buildStarRingOpenParams(p);
+      if (nextParams) starRing.reposition(nextParams);
     }
 
     positionFloatingPanel(els.quickChatHost, QUICK_CHAT_PANEL_WIDTH);
@@ -4790,7 +4518,8 @@ async function boot() {
     const flags = actor.sm.getFlags();
     const curAction = actor.animPlayer.getCurrentAction() || 'idle';
     const isDrag = actor.isDragging();
-    const stateKey = `${curAction}|${flags.sleeping}|${isDrag}|${actor.getBubbleText()}`;
+    const isEdgePeek = Boolean(edgePeekSide);
+    const stateKey = `${curAction}|${flags.sleeping}|${isDrag}|${isEdgePeek ? 1 : 0}|${actor.getBubbleText()}`;
     if (stateKey !== lastReportedStateKey) {
       lastReportedStateKey = stateKey;
       syncStarRingState();
@@ -4799,6 +4528,7 @@ async function boot() {
         action: curAction,
         sleeping: flags.sleeping,
         dragging: isDrag,
+        edgePeeking: isEdgePeek,
         bubbleText: actor.getBubbleText()
       });
     }
@@ -4806,7 +4536,7 @@ async function boot() {
     // Persist position only when coordinates actually changed (zero idle disk thrashing)
     if (now - lastReportedPosAt > 3000) {
       lastReportedPosAt = now;
-      if (p.mode === 'idle' && !vw && !actor.isFocusEdgeHiding?.()) {
+      if (p.mode === 'idle' && !vw) {
         const rx = Math.round(p.x);
         const ry = Math.round(p.y);
         if (!lastReportedPos || lastReportedPos.x !== rx || lastReportedPos.y !== ry) {

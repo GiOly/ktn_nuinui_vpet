@@ -180,6 +180,7 @@ if (dpi.dpiProbe) {
     action: 'idle',
     sleeping: false,
     dragging: false,
+    edgePeeking: false,
     bubbleText: '',
     petsState: {},
     x: 0,
@@ -195,6 +196,12 @@ if (dpi.dpiProbe) {
     const per = runtimeState.petsState?.[MAIN_PET_ID];
     if (per && typeof per.sleeping === 'boolean') return per.sleeping;
     return Boolean(runtimeState.sleeping);
+  }
+
+  function isPetEdgePeeking() {
+    const per = runtimeState.petsState?.[MAIN_PET_ID];
+    if (per && typeof per.edgePeeking === 'boolean') return per.edgePeeking;
+    return Boolean(runtimeState.edgePeeking);
   }
 
   function isBackgroundPaused() {
@@ -457,12 +464,13 @@ if (dpi.dpiProbe) {
 
   function applyPresenceMode(rawMode) {
     if (!quietMode) return null;
-    const mode = String(rawMode || 'active').trim().toLowerCase();
+    const raw = String(rawMode || 'active').trim().toLowerCase();
+    const mode = raw === 'quiet' ? 'quiet' : 'active';
     const state = quietMode.setPresenceMode(mode);
-    if (mode === 'active' || mode === 'focus') {
+    if (mode === 'active') {
       const cur = configStore.get();
-      if (cur?.quiet?.presenceMode !== mode) {
-        configStore.update({ quiet: { ...(cur.quiet || {}), presenceMode: mode } }, { background: true });
+      if (cur?.quiet?.presenceMode !== 'active') {
+        configStore.update({ quiet: { ...(cur.quiet || {}), presenceMode: 'active' } }, { background: true });
       }
     }
     return state;
@@ -517,13 +525,13 @@ if (dpi.dpiProbe) {
 
   /**
    * Unified main-process proactive interruption arbitrator.
-   * Coordinates quiet/focus modes, 45s minimum proactive cooldown, and user continuous typing guard (idle < 2s).
+   * Coordinates quiet mode, edge-peek quiet watch, 45s minimum proactive cooldown, and user continuous typing guard (idle < 2s).
    */
   function evaluateProactiveGate({ kind = 'whisper', manual = false } = {}) {
     if (manual) return { allow: true, reason: 'manual' };
     if (isExiting || isPowerPaused) return { allow: false, reason: 'paused' };
     if (quietMode?.isQuiet?.()) return { allow: false, reason: 'quiet' };
-    if (quietMode?.isFocusMode?.()) return { allow: false, reason: 'focus' };
+    if (isPetEdgePeeking()) return { allow: false, reason: 'edge-peek' };
 
     if (kind === 'whisper') {
       if (Date.now() - lastProactiveBubbleAt < PROACTIVE_MIN_INTERVAL_MS) {
@@ -834,7 +842,7 @@ if (dpi.dpiProbe) {
       voiceFailed = voiceRes.voiceFailed;
     }
 
-    if (isBackgroundPaused() || quietMode?.isQuiet?.() || (!sleeping && quietMode?.isFocusMode?.())) {
+    if (isBackgroundPaused() || quietMode?.isQuiet?.() || (!sleeping && !manual && isPetEdgePeeking())) {
       return { text, jaText, style, skipped: 'paused-or-quiet' };
     }
 
@@ -1061,7 +1069,7 @@ if (dpi.dpiProbe) {
     const aiWhisperOn = cfg.ai?.whisperEnabled === true && cfg.pets?.[0]?.whisperEnabled !== false;
     if (cfg.ai?.enabled && cfg.ai?.apiKey && aiWhisperOn) {
       whisperTimer = setInterval(() => {
-        if (isBackgroundPaused() || quietMode?.isQuiet?.() || quietMode?.isFocusMode?.()) return;
+        if (isBackgroundPaused() || quietMode?.isQuiet?.() || isPetEdgePeeking()) return;
         const cur = configStore.get();
         const curWhisperOn = cur.ai?.whisperEnabled === true && cur.pets?.[0]?.whisperEnabled !== false;
         if (!cur.ai?.enabled || !cur.ai?.apiKey || !curWhisperOn || isPetSleeping()) return;
@@ -1073,7 +1081,7 @@ if (dpi.dpiProbe) {
     // Sleep-talk is opt-in (default OFF) and uses local offline quotes (never burns LLM API quota)
     if (cfg.ai?.sleepTalkEnabled === true) {
       sleepTalkTimer = setInterval(() => {
-        if (isBackgroundPaused() || quietMode?.isQuiet?.() || quietMode?.isFocusMode?.()) return;
+        if (isBackgroundPaused() || quietMode?.isQuiet?.() || isPetEdgePeeking()) return;
         const cur = configStore.get();
         if (cur.ai?.sleepTalkEnabled !== true) return;
         if (!isPetSleeping()) return;
@@ -1487,16 +1495,19 @@ if (dpi.dpiProbe) {
     ipcMain.on('pet:runtime-state', (_evt, snapshot) => {
       if (!snapshot || typeof snapshot !== 'object') return;
       const prevSleep = isPetSleeping();
+      const edgePeeking = Boolean(snapshot.edgePeeking);
       runtimeState.petsState = {
         [MAIN_PET_ID]: {
           sleeping: Boolean(snapshot.sleeping),
           action: snapshot.action || 'idle',
-          dragging: Boolean(snapshot.dragging)
+          dragging: Boolean(snapshot.dragging),
+          edgePeeking
         }
       };
       runtimeState = {
         ...runtimeState,
         ...snapshot,
+        edgePeeking,
         petsState: runtimeState.petsState
       };
       if (prevSleep !== runtimeState.sleeping) appTray?.refresh();
@@ -1882,7 +1893,7 @@ if (dpi.dpiProbe) {
         const latestCfg = configStore?.get?.();
         if (latestCfg?.updates?.skippedVersion === nextSt.latestVersion) return;
         const q = quietMode?.getState?.();
-        if (q?.active || q?.presenceMode === 'focus' || isPetSleeping()) return;
+        if (q?.active || isPetEdgePeeking() || isPetSleeping()) return;
         const langNow = latestCfg?.language === 'ja' ? 'ja' : 'zh';
         const mb = Math.max(0.1, (nextSt.downloadBytes || 0) / (1024 * 1024)).toFixed(1);
         const text = nextSt.requiresFullPackage

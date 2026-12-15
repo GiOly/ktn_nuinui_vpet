@@ -138,7 +138,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   quiet: {
     autoFullscreen: true,
     blacklistApps: ['Zoom', 'Teams', 'TencentMeeting', 'wemeetapp', 'obs64', 'POWERPNT'],
-    presenceMode: 'active' // 'active' | 'focus' | 'quiet'
+    presenceMode: 'active' // 'active' | 'quiet'
   },
   ai: {
     enabled: false,

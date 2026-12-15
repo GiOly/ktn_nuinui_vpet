@@ -1,5 +1,5 @@
 /**
- * Process-wide Quiet Mode (Do Not Disturb), 3-tier Presence Mode (`active` / `focus` / `quiet`),
+ * Process-wide Quiet Mode (Do Not Disturb), 2-state Presence Mode (`active` / `quiet`),
  * low-overhead Windows environment sensing (`SHQueryUserNotificationState` + foreground fullscreen
  * + configurable process blacklist with 3s gentle recovery), and persistent deferred queue
  * (`quiet-deferred.json`) with delivery-acknowledgement semantics.
@@ -18,7 +18,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_ENV_POLL_MS = 4_000;
 export const DEFAULT_AUTO_RECOVER_DELAY_MS = 3_000;
 
-export const PRESENCE_MODES = Object.freeze(['active', 'focus', 'quiet']);
+export const PRESENCE_MODES = Object.freeze(['active', 'quiet']);
 
 export const DEFAULT_BLACKLIST_APPS = Object.freeze([
   'Zoom',
@@ -817,8 +817,7 @@ export function createQuietMode({
   }
 
   function isFocusMode() {
-    syncExpiry();
-    return !effectiveQuiet() && basePresenceMode === 'focus';
+    return false;
   }
 
   function getState() {

@@ -561,9 +561,10 @@ test('Polish v2 #4: QuietMode env/3-tier/persist, Voice abort isolation & Edge r
   try {
     qm1 = createQuietMode({ dataDir: quietDir, autoRecoverDelayMs: 0 });
     assert.equal(qm1.getPresenceMode(), 'active');
+    // Legacy 'focus' presenceMode normalizes cleanly to 'active' (edge-peek handles quiet watch naturally)
     qm1.setPresenceMode('focus');
-    assert.equal(qm1.getPresenceMode(), 'focus');
-    assert.equal(qm1.isFocusMode(), true);
+    assert.equal(qm1.getPresenceMode(), 'active');
+    assert.equal(qm1.isFocusMode(), false);
     assert.equal(qm1.isQuiet(), false);
 
     qm1.setPresenceMode('quiet');

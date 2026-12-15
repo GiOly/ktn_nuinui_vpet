@@ -767,38 +767,42 @@ export function createWindowManager({
             }
 
             if (petMeta.edgePeekSide === 'left' || petMeta.edgePeekSide === 'right') {
-              const r0 = Array.isArray(petMeta.hitRects) && petMeta.hitRects.length > 0 ? petMeta.hitRects[0] : null;
-              let rectLeft;
-              let rectTop;
-              let rectRight;
-              let rectBottom;
-              if (r0 && r0.width > 0 && r0.height > 0) {
-                rectLeft = bounds.x + r0.x * scale;
-                rectTop = bounds.y + r0.y * scale;
-                rectRight = rectLeft + r0.width * scale;
-                rectBottom = rectTop + r0.height * scale;
-              } else {
-                rectLeft = bounds.x;
-                rectTop = bounds.y;
-                rectRight = bounds.x + bounds.width;
-                rectBottom = bounds.y + bounds.height;
-              }
-              const wasNear = Boolean(petMeta.edgeProximityNear);
-              const padX = (wasNear ? 180 : 125) * scale;
-              const padY = (wasNear ? 140 : 95) * scale;
-              const inHalo =
-                cursor.x >= rectLeft - padX &&
-                cursor.x <= rectRight + padX &&
-                cursor.y >= rectTop - padY &&
-                cursor.y <= rectBottom + padY;
-              if (!petMeta.edgeProximityArmed) {
-                if (!inHalo) petMeta.edgeProximityArmed = true;
-              } else if (inHalo !== wasNear) {
-                petMeta.edgeProximityNear = inHalo;
-                try {
-                  petWin.webContents.send('pet:edge-proximity', { near: inHalo, side: petMeta.edgePeekSide });
-                } catch {
-                  // Ignore transient send errors during teardown
+              // Keep edge-peek frozen while Star-Ring or Quick-Chat is open so moving the cursor
+              // onto Star-Ring buttons or drawer chips never slides Kotone back into the bezel.
+              if (!petMeta.busyUi) {
+                const r0 = Array.isArray(petMeta.hitRects) && petMeta.hitRects.length > 0 ? petMeta.hitRects[0] : null;
+                let rectLeft;
+                let rectTop;
+                let rectRight;
+                let rectBottom;
+                if (r0 && r0.width > 0 && r0.height > 0) {
+                  rectLeft = bounds.x + r0.x * scale;
+                  rectTop = bounds.y + r0.y * scale;
+                  rectRight = rectLeft + r0.width * scale;
+                  rectBottom = rectTop + r0.height * scale;
+                } else {
+                  rectLeft = bounds.x;
+                  rectTop = bounds.y;
+                  rectRight = bounds.x + bounds.width;
+                  rectBottom = bounds.y + bounds.height;
+                }
+                const wasNear = Boolean(petMeta.edgeProximityNear);
+                const padX = (wasNear ? 180 : 125) * scale;
+                const padY = (wasNear ? 140 : 95) * scale;
+                const inHalo =
+                  cursor.x >= rectLeft - padX &&
+                  cursor.x <= rectRight + padX &&
+                  cursor.y >= rectTop - padY &&
+                  cursor.y <= rectBottom + padY;
+                if (!petMeta.edgeProximityArmed) {
+                  if (!inHalo) petMeta.edgeProximityArmed = true;
+                } else if (inHalo !== wasNear) {
+                  petMeta.edgeProximityNear = inHalo;
+                  try {
+                    petWin.webContents.send('pet:edge-proximity', { near: inHalo, side: petMeta.edgePeekSide });
+                  } catch {
+                    // Ignore transient send errors during teardown
+                  }
                 }
               }
             } else if (petMeta.edgeProximityNear) {

@@ -7,7 +7,7 @@
  *   - Adaptive 200-deg arc automatically mirrors right near left edges and flips downward near top edges,
  *     strictly clamping every satellite node inside the visible viewport/workArea.
  *   - 6 focused companion nodes: TALK (orange-gold primary), VOICE (whisper), ACT (4-tile micro-drawer),
- *     MODE (active/focus/quiet cycle), SLEEP/WAKE, CONF (settings).
+ *     MODE (active / quiet 1-click toggle), SLEEP/WAKE, CONF (settings).
  */
 
 export const STAR_RING_QUICK_ACTIONS = Object.freeze([
@@ -75,12 +75,6 @@ const MODE_META = Object.freeze({
     ja: 'アクティブ',
     dot: '#F8C112'
   },
-  focus: {
-    eyebrow: 'FOCUS',
-    zh: '专注伴读',
-    ja: '集中サポート',
-    dot: '#5CCEB8'
-  },
   quiet: {
     eyebrow: 'QUIET',
     zh: '免打扰中',
@@ -89,7 +83,7 @@ const MODE_META = Object.freeze({
   }
 });
 
-const MODE_CYCLE = ['active', 'focus', 'quiet'];
+const MODE_CYCLE = ['active', 'quiet'];
 const DEG2RAD = Math.PI / 180;
 const AUTO_CLOSE_BUFFER_MS = 420;
 const CLOSE_ANIM_MS = 125;
@@ -99,9 +93,308 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function computeArcUnitBounds(startDeg, endDeg) {
+  const lo = Math.min(startDeg, endDeg);
+  const hi = Math.max(startDeg, endDeg);
+  const sampleAngles = [lo, hi];
+  const firstCardinal = Math.ceil(lo / 90) * 90;
+  for (let deg = firstCardinal; deg <= hi; deg += 90) {
+    sampleAngles.push(deg);
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const deg of sampleAngles) {
+    const rad = deg * DEG2RAD;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    if (c < minX) minX = c;
+    if (c > maxX) maxX = c;
+    if (s < minY) minY = s;
+    if (s > maxY) maxY = s;
+  }
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    spanX: Math.max(1e-6, maxX - minX),
+    spanY: Math.max(1e-6, maxY - minY)
+  };
+}
+
+function pickNodeLabelSide(x, y, cx, cy, bounds, halfNode) {
+  const TAG_W = 104;
+  const TAG_H = 38;
+  const TAG_GAP = 9;
+  const { minX, minY, maxX, maxY } = bounds;
+  const fit = {
+    left: x - halfNode - TAG_GAP - TAG_W >= minX && y - TAG_H / 2 >= minY && y + TAG_H / 2 <= maxY,
+    right: x + halfNode + TAG_GAP + TAG_W <= maxX && y - TAG_H / 2 >= minY && y + TAG_H / 2 <= maxY,
+    top: y - halfNode - TAG_GAP - TAG_H >= minY && x - TAG_W / 2 >= minX && x + TAG_W / 2 <= maxX,
+    bottom: y + halfNode + TAG_GAP + TAG_H <= maxY && x - TAG_W / 2 >= minX && x + TAG_W / 2 <= maxX
+  };
+
+  const dx = x - cx;
+  const dy = y - cy;
+  const hOut = dx < 0 ? 'left' : 'right';
+  const hIn = dx < 0 ? 'right' : 'left';
+  const vOut = dy <= 0 ? 'top' : 'bottom';
+  const vIn = dy <= 0 ? 'bottom' : 'top';
+  const order = Math.abs(dx) >= Math.abs(dy) * 0.65
+    ? [hOut, vOut, vIn, hIn]
+    : [vOut, hOut, hIn, vIn];
+
+  for (const side of order) {
+    if (fit[side]) return side;
+  }
+
+  // Fallback for ultra-compact bounds: maximize available margin on the chosen side
+  const scores = {
+    left: x - halfNode - TAG_GAP - minX,
+    right: maxX - (x + halfNode + TAG_GAP),
+    top: y - halfNode - TAG_GAP - minY,
+    bottom: maxY - (y + halfNode + TAG_GAP)
+  };
+  let best = order[0];
+  let bestScore = -Infinity;
+  for (const side of order) {
+    if (scores[side] > bestScore) {
+      bestScore = scores[side];
+      best = side;
+    }
+  }
+  return best;
+}
+
+function solveMoreButtonPosition({
+  ax,
+  ay,
+  cx,
+  cy,
+  r,
+  startAngleDeg,
+  endAngleDeg,
+  nodes,
+  bounds,
+  halfNode
+}) {
+  const { minX, minY, maxX, maxY } = bounds;
+  const moreHalf = 12;
+  const morePad = Math.min(18, Math.max(moreHalf, (maxX - minX) / 2), Math.max(moreHalf, (maxY - minY) / 2));
+  const loX = minX + morePad;
+  const hiX = maxX - morePad;
+  const loY = minY + morePad;
+  const hiY = maxY - morePad;
+
+  const midRad = ((startAngleDeg + endAngleDeg) / 2) * DEG2RAD;
+  const oppRad = midRad + Math.PI;
+  const sweepSign = endAngleDeg >= startAngleDeg ? 1 : -1;
+  const first = nodes[0] || { x: cx, y: cy };
+  const last = nodes[nodes.length - 1] || first;
+  const stepClear = halfNode + moreHalf + 15; // ~48px crisp visual separation
+
+  const rawCandidates = [
+    // 1. Calm opposite side of the arc (ideal when open space exists opposite the 6 buttons)
+    { x: cx + Math.cos(oppRad) * r * 0.78, y: cy + Math.sin(oppRad) * r * 0.78, prio: 0 },
+    { x: cx + Math.cos(oppRad + 0.42) * r * 0.80, y: cy + Math.sin(oppRad + 0.42) * r * 0.80, prio: 1 },
+    { x: cx + Math.cos(oppRad - 0.42) * r * 0.80, y: cy + Math.sin(oppRad - 0.42) * r * 0.80, prio: 1 },
+    // 2. Orbit continuations slightly past CONF (end) or TALK (start)
+    {
+      x: cx + Math.cos((endAngleDeg + sweepSign * 26) * DEG2RAD) * r,
+      y: cy + Math.sin((endAngleDeg + sweepSign * 26) * DEG2RAD) * r,
+      prio: 2
+    },
+    {
+      x: cx + Math.cos((startAngleDeg - sweepSign * 26) * DEG2RAD) * r,
+      y: cy + Math.sin((startAngleDeg - sweepSign * 26) * DEG2RAD) * r,
+      prio: 3
+    },
+    // 3. Clean tangent satellites beside CONF or TALK (ideal along vertical screen edges & corners)
+    { x: last.x, y: last.y + stepClear, prio: 4 },
+    { x: last.x, y: last.y - stepClear, prio: 4 },
+    { x: last.x + stepClear, y: last.y, prio: 4 },
+    { x: last.x - stepClear, y: last.y, prio: 4 },
+    { x: first.x, y: first.y - stepClear, prio: 5 },
+    { x: first.x, y: first.y + stepClear, prio: 5 },
+    { x: first.x + stepClear, y: first.y, prio: 5 },
+    { x: first.x - stepClear, y: first.y, prio: 5 },
+    // 4. Diagonal calm pockets around center
+    { x: cx + r * 0.62, y: cy + r * 0.58, prio: 6 },
+    { x: cx - r * 0.62, y: cy + r * 0.58, prio: 6 },
+    { x: cx + r * 0.62, y: cy - r * 0.58, prio: 6 },
+    { x: cx - r * 0.62, y: cy - r * 0.58, prio: 6 }
+  ];
+
+  const minReqClear = halfNode + moreHalf + 11; // 44px center-to-center => >=11px visible gap
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (const cand of rawCandidates) {
+    const x = Math.round(clamp(cand.x, loX, hiX) * 10) / 10;
+    const y = Math.round(clamp(cand.y, loY, hiY) * 10) / 10;
+    const clampShift = Math.hypot(x - cand.x, y - cand.y);
+    let minNodeDist = Infinity;
+    for (const node of nodes) {
+      const d = Math.hypot(x - node.x, y - node.y);
+      if (d < minNodeDist) minNodeDist = d;
+    }
+    const anchorDist = Math.hypot(x - ax, y - ay);
+    const meetsClear = minNodeDist >= minReqClear;
+    const clearOfFace = anchorDist >= 56;
+
+    // Prioritize zero overlap with ring buttons first, then staying off Kotone's face, then natural ergonomics
+    let score = 0;
+    if (meetsClear) {
+      score += 10000;
+      score += clearOfFace ? 1000 : anchorDist * 10;
+      score -= cand.prio * 35;
+      score -= Math.min(180, clampShift * 2.2);
+      // Prefer compact proximity to the ring (around 50–120px from nearest button)
+      score -= Math.abs(minNodeDist - 64) * 0.6;
+    } else {
+      score += minNodeDist * 100 + anchorDist * 2 - cand.prio * 5;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x, y };
+    }
+  }
+
+  return best || { x: Math.round(clamp(cx, loX, hiX) * 10) / 10, y: Math.round(clamp(cy, loY, hiY) * 10) / 10 };
+}
+
+function rectOverlapArea(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2) {
+  const ox = Math.max(0, Math.min(ax2, bx2) - Math.max(ax1, bx1));
+  const oy = Math.max(0, Math.min(ay2, by2) - Math.max(ay1, by1));
+  return ox * oy;
+}
+
+/**
+ * Pure geometry solver for the 4-tile ACT mini-drawer.
+ * Selects a position around `nodes[2]` (ACT) strictly inside `layout.bounds` that avoids
+ * covering both `ACT` itself and all sibling Star-Ring buttons whenever open room exists.
+ */
+export function computeStarRingDrawerPosition(layout, drawerW = 208, drawerH = 104, { nodeSize = 42, edgePad = 8 } = {}) {
+  const actNode = layout?.nodes?.[2];
+  if (!layout || !actNode) return { left: 0, top: 0, side: 'right' };
+  const { minX, minY, maxX, maxY } = layout.bounds;
+  const dw = Math.max(80, Number(drawerW) || 208);
+  const dh = Math.max(48, Number(drawerH) || 104);
+  const halfNode = Math.max(14, (Number(nodeSize) || 42) / 2);
+  const gap = halfNode + 8;
+  const loX = minX + edgePad;
+  const hiX = Math.max(loX, maxX - dw - edgePad);
+  const loY = minY + edgePad;
+  const hiY = Math.max(loY, maxY - dh - edgePad);
+
+  const refX = Number.isFinite(layout.centerX) ? layout.centerX : layout.anchorX;
+  const refY = Number.isFinite(layout.centerY) ? layout.centerY : layout.anchorY;
+  const dx = actNode.x - refX;
+  const dy = actNode.y - refY;
+  const hOut = dx < 0 ? 'left' : 'right';
+  const vOut = dy <= 0 ? 'top' : 'bottom';
+
+  let minRingY = Infinity;
+  let maxRingY = -Infinity;
+  for (const node of layout.nodes) {
+    if (node.y < minRingY) minRingY = node.y;
+    if (node.y > maxRingY) maxRingY = node.y;
+  }
+
+  const rawCandidates = [
+    { side: 'right', left: actNode.x + gap, top: actNode.y - dh / 2, prio: hOut === 'right' ? 0 : 2 },
+    { side: 'left', left: actNode.x - gap - dw, top: actNode.y - dh / 2, prio: hOut === 'left' ? 0 : 2 },
+    { side: 'top', left: actNode.x - dw / 2, top: actNode.y - gap - dh, prio: vOut === 'top' ? 1 : 3 },
+    { side: 'bottom', left: actNode.x - dw / 2, top: actNode.y + gap, prio: vOut === 'bottom' ? 1 : 3 },
+    { side: 'top-left', left: actNode.x - dw - 10, top: actNode.y - dh - 14, prio: 2 },
+    { side: 'top-right', left: actNode.x + 10, top: actNode.y - dh - 14, prio: 2 },
+    { side: 'bottom-left', left: actNode.x - dw - 10, top: actNode.y + 14, prio: 3 },
+    { side: 'bottom-right', left: actNode.x + 10, top: actNode.y + 14, prio: 3 },
+    { side: 'top', left: actNode.x - dw / 2, top: minRingY - halfNode - 10 - dh, prio: 4 },
+    { side: 'bottom', left: actNode.x - dw / 2, top: maxRingY + halfNode + 10, prio: 4 }
+  ];
+
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (const cand of rawCandidates) {
+    const left = clamp(cand.left, loX, hiX);
+    const top = clamp(cand.top, loY, hiY);
+    const right = left + dw;
+    const bottom = top + dh;
+
+    const actPad = halfNode + 4;
+    const actOverlap = rectOverlapArea(
+      left,
+      top,
+      right,
+      bottom,
+      actNode.x - actPad,
+      actNode.y - actPad,
+      actNode.x + actPad,
+      actNode.y + actPad
+    );
+
+    let siblingOverlap = 0;
+    const sibPad = halfNode + 3;
+    for (const node of layout.nodes) {
+      if (node.index === actNode.index) continue;
+      siblingOverlap += rectOverlapArea(
+        left,
+        top,
+        right,
+        bottom,
+        node.x - sibPad,
+        node.y - sibPad,
+        node.x + sibPad,
+        node.y + sibPad
+      );
+    }
+
+    const faceOverlap = rectOverlapArea(
+      left,
+      top,
+      right,
+      bottom,
+      layout.anchorX - 46,
+      layout.anchorY - 46,
+      layout.anchorX + 46,
+      layout.anchorY + 46
+    );
+
+    const nearX = clamp(actNode.x, left, right);
+    const nearY = clamp(actNode.y, top, bottom);
+    const gapToAct = Math.hypot(actNode.x - nearX, actNode.y - nearY);
+
+    let score = 100000;
+    score -= actOverlap * 500;
+    score -= siblingOverlap * 60;
+    score -= faceOverlap * 0.4;
+    score -= gapToAct * 1.4;
+    score -= cand.prio * 12;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = { left: Math.round(left), top: Math.round(top), side: cand.side };
+    }
+  }
+
+  return best || { left: Math.round(loX), top: Math.round(loY), side: 'right' };
+}
+
 /**
  * Pure geometry solver for the 6-node Hatsuboshi Star-Ring arc.
  * Safe to import and unit test directly under Node without DOM globals.
+ *
+ * Analytical arc-in-box invariant:
+ *   Instead of clamping individual buttons onto screen borders (which decouples them from
+ *   the circular SVG orbit path), we compute the exact unit-circle bounding box of the arc
+ *   (including interior cardinal extrema), fit the radius cleanly inside `bounds`, and clamp
+ *   the shared circle center `(centerX, centerY)` ONCE. Every button therefore sits strictly
+ *   inside `bounds` AND lies on the EXACT same SVG circle `(centerX, centerY, radius)`.
  */
 export function computeStarRingLayout({
   anchorX,
@@ -124,65 +417,107 @@ export function computeStarRingLayout({
   const ax = Number.isFinite(anchorX) ? anchorX : (minX + maxX) / 2;
   const ay = Number.isFinite(anchorY) ? anchorY : (minY + maxY) / 2;
   const n = Math.max(1, Math.round(Number(count) || 6));
-  const halfNode = Math.max(14, (Number(nodeSize) || 42) / 2);
+  const nodeDiam = Math.max(28, Number(nodeSize) || 42);
+  const halfNode = nodeDiam / 2;
   const pad = halfNode + Math.max(4, Number(margin) || 12);
+  const reqR = Math.max(56, Number(radius) || 136);
 
-  const availW = Math.max(60, maxX - minX - pad * 2);
-  const availH = Math.max(60, maxY - minY - pad * 2);
-  const r = Math.max(76, Math.min(Number(radius) || 136, Math.min(availW, availH) * 0.56));
+  const effPadX = Math.min(pad, Math.max(halfNode, (maxX - minX) / 2));
+  const effPadY = Math.min(pad, Math.max(halfNode, (maxY - minY) / 2));
+  let safeMinX = Math.ceil((minX + effPadX) * 10) / 10;
+  let safeMaxX = Math.floor((maxX - effPadX) * 10) / 10;
+  if (safeMaxX < safeMinX) {
+    const mid = Math.round(((minX + maxX) / 2) * 10) / 10;
+    safeMinX = mid;
+    safeMaxX = mid;
+  }
+  let safeMinY = Math.ceil((minY + effPadY) * 10) / 10;
+  let safeMaxY = Math.floor((maxY - effPadY) * 10) / 10;
+  if (safeMaxY < safeMinY) {
+    const mid = Math.round(((minY + maxY) / 2) * 10) / 10;
+    safeMinY = mid;
+    safeMaxY = mid;
+  }
+  const safeW = Math.max(0, safeMaxX - safeMinX);
+  const safeH = Math.max(0, safeMaxY - safeMinY);
 
   const relX = ax - minX;
   const relY = ay - minY;
   const spaceRight = maxX - ax;
-  const nearLeft = relX < 180;
+  const spaceBottom = maxY - ay;
+
+  const edgeThreshX = Math.max(180, reqR + pad + 10);
+  const rightThreshX = Math.max(155, reqR + pad + 10);
+  const bottomThreshY = Math.max(155, reqR + pad + 10);
+
+  const nearLeft = relX < edgeThreshX;
+  const nearRight = !nearLeft && spaceRight < rightThreshX;
   const nearTop = relY < 140;
-  const nearRight = !nearLeft && spaceRight < 155;
+  const nearBottom = !nearTop && spaceBottom < bottomThreshY;
 
   let placement = 'upper-left';
-  let startAngleDeg = -225;
-  let endAngleDeg = -25;
+  let startAngleDeg = -215;
+  let endAngleDeg = -15;
 
   if (nearTop && nearLeft) {
     placement = 'lower-right';
-    startAngleDeg = -18;
-    endAngleDeg = 142;
+    startAngleDeg = -40;
+    endAngleDeg = 90;
   } else if (nearTop && nearRight) {
     placement = 'lower-left';
-    startAngleDeg = 38;
-    endAngleDeg = 198;
+    startAngleDeg = 220;
+    endAngleDeg = 90;
   } else if (nearTop) {
     placement = 'lower';
     startAngleDeg = -10;
     endAngleDeg = 190;
+  } else if (nearBottom && nearLeft) {
+    placement = 'upper-right';
+    startAngleDeg = -90;
+    endAngleDeg = 40;
+  } else if (nearBottom && nearRight) {
+    placement = 'upper-left';
+    startAngleDeg = -90;
+    endAngleDeg = -220;
+  } else if (nearBottom) {
+    placement = 'upper-left';
+    startAngleDeg = -190;
+    endAngleDeg = 10;
   } else if (nearLeft) {
     placement = 'upper-right';
-    startAngleDeg = -115;
+    startAngleDeg = -85;
     endAngleDeg = 85;
   } else if (nearRight) {
     placement = 'upper-left';
-    startAngleDeg = -255;
-    endAngleDeg = -55;
+    startAngleDeg = -95;
+    endAngleDeg = -265;
   }
 
+  const unit = computeArcUnitBounds(startAngleDeg, endAngleDeg);
+  const maxFitR = Math.min(safeW / unit.spanX, safeH / unit.spanY);
+  const r = Math.max(20, Math.min(reqR, maxFitR));
+  const cx = clamp(ax, safeMinX - unit.minX * r, safeMaxX - unit.maxX * r);
+  const cy = clamp(ay, safeMinY - unit.minY * r, safeMaxY - unit.maxY * r);
+
+  const boundsRect = { minX, minY, maxX, maxY };
   const nodes = [];
   const step = n > 1 ? (endAngleDeg - startAngleDeg) / (n - 1) : 0;
-  let minNodeX = ax;
-  let maxNodeX = ax;
-  let minNodeY = ay;
-  let maxNodeY = ay;
+
+  let minNodeX = Math.min(cx + unit.minX * r, cx + unit.maxX * r);
+  let maxNodeX = Math.max(cx + unit.minX * r, cx + unit.maxX * r);
+  let minNodeY = Math.min(cy + unit.minY * r, cy + unit.maxY * r);
+  let maxNodeY = Math.max(cy + unit.minY * r, cy + unit.maxY * r);
 
   for (let i = 0; i < n; i++) {
     const angleDeg = startAngleDeg + step * i;
     const rad = angleDeg * DEG2RAD;
-    const rawX = ax + Math.cos(rad) * r;
-    const rawY = ay + Math.sin(rad) * r;
-    const x = Math.round(clamp(rawX, minX + pad, maxX - pad) * 10) / 10;
-    const y = Math.round(clamp(rawY, minY + pad, maxY - pad) * 10) / 10;
-    const dx = x - ax;
-    const dy = y - ay;
-    const labelSide = Math.abs(dx) >= Math.abs(dy) * 0.65
-      ? (dx < 0 ? 'left' : 'right')
-      : (dy <= 0 ? 'top' : 'bottom');
+    const rawX = cx + Math.cos(rad) * r;
+    const rawY = cy + Math.sin(rad) * r;
+    const x = Math.round(rawX * 10) / 10;
+    const y = Math.round(rawY * 10) / 10;
+    const dx = x - cx;
+    const dy = y - cy;
+    const labelSide = pickNodeLabelSide(x, y, cx, cy, boundsRect, halfNode);
 
     nodes.push({
       index: i,
@@ -199,29 +534,34 @@ export function computeStarRingLayout({
     if (y > maxNodeY) maxNodeY = y;
   }
 
-  // Compact [⋯] native fallback micro-button tucked on the calm side of Kotone
-  const moreOffsetX = (placement === 'upper-right' || placement === 'lower-right')
-    ? -r * 0.56
-    : (nearRight ? -r * 0.58 : r * 0.58);
-  const moreOffsetY = nearTop ? -r * 0.36 : r * 0.62;
-  const morePad = 18;
-  const moreBtn = {
-    x: Math.round(clamp(ax + moreOffsetX, minX + morePad, maxX - morePad) * 10) / 10,
-    y: Math.round(clamp(ay + moreOffsetY, minY + morePad, maxY - morePad) * 10) / 10
-  };
+  // Compact [⋯] native fallback micro-button guaranteed clear of all 6 buttons and inside bounds
+  const moreBtn = solveMoreButtonPosition({
+    ax,
+    ay,
+    cx,
+    cy,
+    r,
+    startAngleDeg,
+    endAngleDeg,
+    nodes,
+    bounds: boundsRect,
+    halfNode
+  });
 
   if (moreBtn.x < minNodeX) minNodeX = moreBtn.x;
   if (moreBtn.x > maxNodeX) maxNodeX = moreBtn.x;
   if (moreBtn.y < minNodeY) minNodeY = moreBtn.y;
   if (moreBtn.y > maxNodeY) maxNodeY = moreBtn.y;
 
-  const first = nodes[0] || { x: ax, y: ay };
+  const first = nodes[0] || { x: cx, y: cy };
   const last = nodes[nodes.length - 1] || first;
   const spanAbs = Math.abs(endAngleDeg - startAngleDeg);
   const largeArc = spanAbs > 180 ? 1 : 0;
   const sweepFlag = endAngleDeg >= startAngleDeg ? 1 : 0;
+  const chordHalf = Math.hypot(last.x - first.x, last.y - first.y) / 2;
+  const rSvg = Math.max(r, chordHalf);
   const arcPath = nodes.length >= 2
-    ? `M ${first.x} ${first.y} A ${r.toFixed(1)} ${r.toFixed(1)} 0 ${largeArc} ${sweepFlag} ${last.x} ${last.y}`
+    ? `M ${first.x} ${first.y} A ${rSvg.toFixed(2)} ${rSvg.toFixed(2)} 0 ${largeArc} ${sweepFlag} ${last.x} ${last.y}`
     : '';
 
   const haloPad = halfNode + 20;
@@ -234,6 +574,8 @@ export function computeStarRingLayout({
     placement,
     anchorX: ax,
     anchorY: ay,
+    centerX: Math.round(cx * 10) / 10,
+    centerY: Math.round(cy * 10) / 10,
     radius: Math.round(r * 10) / 10,
     startAngleDeg,
     endAngleDeg,
@@ -242,7 +584,7 @@ export function computeStarRingLayout({
     startStar: { x: first.x, y: first.y },
     endStar: { x: last.x, y: last.y },
     arcPath,
-    bounds: { minX, minY, maxX, maxY },
+    bounds: boundsRect,
     orbitBox: {
       x: Math.round(bx1),
       y: Math.round(by1),
@@ -253,7 +595,7 @@ export function computeStarRingLayout({
   };
 }
 
-function renderIconSvg(id, { sleeping = false } = {}) {
+function renderIconSvg(id, { sleeping = false, quiet = false } = {}) {
   switch (id) {
     case 'talk':
       // Official Hatsuboshi Commu bubble with diagonal highlight slash
@@ -273,10 +615,17 @@ function renderIconSvg(id, { sleeping = false } = {}) {
         <path d="M5 5l.9 2.1L8 8l-2.1.9L5 11l-.9-2.1L2 8l2.1-.9L5 5Z" fill="currentColor" stroke="none"/>
       </svg>`;
     case 'mode':
+      if (quiet) {
+        return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10.3 4.2A6 6 0 0 1 18 10v3.2c0 .9.3 1.7.8 2.3"/>
+          <path d="M6.4 6.4A6 6 0 0 0 6 10v3.5c0 1.2-.5 2.2-1.4 3h11.9"/>
+          <path d="M10 19.5a2.2 2.2 0 0 0 4 0"/>
+          <line x1="3.5" y1="3.5" x2="20.5" y2="20.5"/>
+        </svg>`;
+      }
       return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M4.5 13a7.5 7.5 0 0 1 15 0"/>
-        <rect x="4" y="13" width="3.5" height="6" rx="1.6"/>
-        <rect x="16.5" y="13" width="3.5" height="6" rx="1.6"/>
+        <path d="M18 10a6 6 0 1 0-12 0v3.5c0 1.2-.5 2.2-1.4 3h14.8c-.9-.8-1.4-1.8-1.4-3V10Z"/>
+        <path d="M10 19.5a2.2 2.2 0 0 0 4 0"/>
       </svg>`;
     case 'sleep':
       if (sleeping) {
@@ -487,11 +836,14 @@ export function createStarRing({
       const lblEl = btn.querySelector('.sr-tag-label');
 
       if (item.id === 'mode') {
-        const meta = MODE_META[presenceMode] || MODE_META.active;
+        const isQuiet = presenceMode === 'quiet';
+        const meta = isQuiet ? MODE_META.quiet : MODE_META.active;
         eyeEl.textContent = meta.eyebrow;
         lblEl.textContent = meta[L] || meta.zh;
         btn.setAttribute('aria-label', meta[L] || meta.zh);
-        btn.dataset.mode = presenceMode;
+        btn.dataset.mode = isQuiet ? 'quiet' : 'active';
+        btn.classList.toggle('is-quiet', isQuiet);
+        iconEl.innerHTML = renderIconSvg('mode', { quiet: isQuiet });
         dotEl.hidden = false;
         dotEl.style.backgroundColor = meta.dot;
       } else if (item.id === 'sleep') {
@@ -521,27 +873,11 @@ export function createStarRing({
 
   function positionDrawer() {
     if (!currentLayout) return;
-    const actNode = currentLayout.nodes[2];
-    if (!actNode) return;
-    const { minX, minY, maxX, maxY } = currentLayout.bounds;
     const dw = drawerEl.offsetWidth || 208;
     const dh = drawerEl.offsetHeight || 104;
-
-    let left = actNode.x < currentLayout.anchorX
-      ? actNode.x - dw - 28
-      : actNode.x + 28;
-    if (left < minX + 8) {
-      left = actNode.x + 28;
-    }
-    if (left + dw > maxX - 8) {
-      left = Math.max(minX + 8, maxX - dw - 8);
-    }
-
-    let top = actNode.y - dh / 2;
-    top = clamp(top, minY + 8, maxY - dh - 8);
-
-    drawerEl.style.left = `${Math.round(left)}px`;
-    drawerEl.style.top = `${Math.round(top)}px`;
+    const pos = computeStarRingDrawerPosition(currentLayout, dw, dh);
+    drawerEl.style.left = `${pos.left}px`;
+    drawerEl.style.top = `${pos.top}px`;
   }
 
   function setDrawerOpen(next) {
@@ -573,9 +909,13 @@ export function createStarRing({
   }
 
   function applyLayoutToDom(layout, viewportW, viewportH) {
-    orbitSvg.setAttribute('width', String(Math.round(viewportW)));
-    orbitSvg.setAttribute('height', String(Math.round(viewportH)));
-    orbitSvg.setAttribute('viewBox', `0 0 ${Math.round(viewportW)} ${Math.round(viewportH)}`);
+    const rw = Math.round(viewportW);
+    const rh = Math.round(viewportH);
+    orbitSvg.setAttribute('width', String(rw));
+    orbitSvg.setAttribute('height', String(rh));
+    orbitSvg.setAttribute('viewBox', `0 0 ${rw} ${rh}`);
+    orbitSvg.style.width = `${rw}px`;
+    orbitSvg.style.height = `${rh}px`;
     arcPathEl.setAttribute('d', layout.arcPath);
     startStarG.setAttribute('transform', `translate(${layout.startStar.x}, ${layout.startStar.y})`);
     endStarG.setAttribute('transform', `translate(${layout.endStar.x}, ${layout.endStar.y})`);
@@ -594,6 +934,32 @@ export function createStarRing({
 
     moreBtnEl.style.left = `${layout.moreBtn.x}px`;
     moreBtnEl.style.top = `${layout.moreBtn.y}px`;
+  }
+
+  function reposition({
+    anchorX,
+    anchorY,
+    viewportW,
+    viewportH,
+    radius = 136,
+    bounds = null
+  } = {}) {
+    if (!openState) return;
+    const layout = computeStarRingLayout({
+      anchorX,
+      anchorY,
+      viewportW,
+      viewportH,
+      radius,
+      count: STAR_RING_ITEMS.length,
+      bounds
+    });
+    currentLayout = layout;
+    applyLayoutToDom(layout, viewportW, viewportH);
+    if (drawerOpen && !drawerEl.hidden) {
+      positionDrawer();
+    }
+    onHitChange?.();
   }
 
   function open({
@@ -691,8 +1057,15 @@ export function createStarRing({
 
   function isPointInSafeBuffer(cx, cy) {
     if (!currentLayout) return false;
-    const dist = Math.hypot(cx - currentLayout.anchorX, cy - currentLayout.anchorY);
-    if (dist <= currentLayout.radius + 64) return true;
+    const distAnchor = Math.hypot(cx - currentLayout.anchorX, cy - currentLayout.anchorY);
+    if (distAnchor <= currentLayout.radius + 64) return true;
+    const centerX = Number.isFinite(currentLayout.centerX) ? currentLayout.centerX : currentLayout.anchorX;
+    const centerY = Number.isFinite(currentLayout.centerY) ? currentLayout.centerY : currentLayout.anchorY;
+    if (Math.hypot(cx - centerX, cy - centerY) <= currentLayout.radius + 64) return true;
+    const ob = currentLayout.orbitBox;
+    if (ob && cx >= ob.x - 14 && cx <= ob.x + ob.width + 14 && cy >= ob.y - 14 && cy <= ob.y + ob.height + 14) {
+      return true;
+    }
     if (drawerOpen && !drawerEl.hidden) {
       const dr = drawerEl.getBoundingClientRect();
       if (cx >= dr.left - 20 && cx <= dr.right + 20 && cy >= dr.top - 20 && cy <= dr.bottom + 20) {
@@ -757,6 +1130,7 @@ export function createStarRing({
 
   return {
     open,
+    reposition,
     close,
     isOpen: () => openState,
     onPointerLeft: () => {
@@ -768,9 +1142,12 @@ export function createStarRing({
         sleeping = next.sleeping;
         changed = true;
       }
-      if (typeof next.presenceMode === 'string' && MODE_META[next.presenceMode] && next.presenceMode !== presenceMode) {
-        presenceMode = next.presenceMode;
-        changed = true;
+      if (typeof next.presenceMode === 'string') {
+        const normalized = next.presenceMode === 'quiet' ? 'quiet' : 'active';
+        if (normalized !== presenceMode) {
+          presenceMode = normalized;
+          changed = true;
+        }
       }
       if (changed || next.forceRefresh) {
         refreshLabelsAndState();

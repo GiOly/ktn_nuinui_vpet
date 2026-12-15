@@ -478,10 +478,10 @@
       color: var(--ktn-danger);
     }
 
-    /* 3-Column Presence Triptych */
+    /* 2-Column Presence Mode Switch */
     .presence-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
       gap: 10px;
       padding-bottom: 6px;
     }
@@ -512,7 +512,6 @@
       background: var(--presence-accent, var(--ktn-yellow));
     }
     .presence-btn[data-presence="active"] { --presence-accent: var(--ktn-yellow); --presence-tint: var(--ktn-yellow-tint); }
-    .presence-btn[data-presence="focus"]  { --presence-accent: var(--ktn-mint);   --presence-tint: var(--ktn-mint-tint); }
     .presence-btn[data-presence="quiet"]  { --presence-accent: var(--gk-producer); --presence-tint: var(--gk-producer-soft); }
     .presence-btn:hover {
       border-color: var(--presence-accent);
@@ -553,7 +552,6 @@
       box-shadow: 0 2px 6px rgba(36, 40, 48, 0.10);
     }
     .presence-btn[data-presence="active"].is-active::after { color: var(--ktn-yellow-deep); }
-    .presence-btn[data-presence="focus"].is-active::after  { color: var(--ktn-mint-deep); }
 
     .quiet-btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
     .quiet-btn { padding: 5px 12px; font-size: 12px; }
@@ -766,15 +764,11 @@
         <div class="presence-grid">
           <button type="button" class="presence-btn" data-presence="active">
             <span class="p-title">活跃陪伴</span>
-            <span class="p-desc">正常互动、偶尔做小动作和碎碎念</span>
-          </button>
-          <button type="button" class="presence-btn" data-presence="focus">
-            <span class="p-title">专注伴读</span>
-            <span class="p-desc">贴在屏幕边安静守望，不打扰你</span>
+            <span class="p-desc">正常互动与偶发小动作；拖到屏幕边缘自动安静守望</span>
           </button>
           <button type="button" class="presence-btn" data-presence="quiet">
             <span class="p-title">免打扰</span>
-            <span class="p-desc">暂停所有气泡和声音</span>
+            <span class="p-desc">彻底静音并暂停全部气泡和语音</span>
           </button>
         </div>
         <div class="row">
@@ -787,7 +781,7 @@
             <button type="button" class="gk-btn-secondary quiet-btn" data-quiet="indefinite">一直开启</button>
           </div>
         </div>
-        <div id="quiet-status-text" class="quiet-status-bar">当前为活跃陪伴模式，ことね会按设定正常陪着你哦♪</div>
+        <div id="quiet-status-text" class="quiet-status-bar">当前为活跃陪伴模式，拖到屏幕边缘即可安静守望哦♪</div>
         <div class="checks">
           <label class="check"><input type="checkbox" class="gk-check" id="quiet-auto-fullscreen" /> 全屏看剧 / 玩游戏时自动免打扰</label>
         </div>

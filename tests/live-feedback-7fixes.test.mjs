@@ -1498,7 +1498,7 @@ test('#24 Portable voice reliability, quiet-mode anti-false-mute & slimmed asset
   assert.match(packagerSrc, /点我看使用说明\.txt/, 'build-portable.mjs must bundle a friendly Chinese user guide');
 });
 
-test('#25 Focus Mode multi-monitor outer-edge targeting & walk-into-bezel then pop-out peek choreography', () => {
+test('#25 Multi-monitor outer-edge targeting, pop-out peek physics & 2-state + drag-to-edge quiet watch', () => {
   const dualAreas = [
     { x: 0, y: 0, width: 1920, height: 1040 },
     { x: 1920, y: 0, width: 1920, height: 1040 }
@@ -1640,14 +1640,23 @@ test('#25 Focus Mode multi-monitor outer-edge targeting & walk-into-bezel then p
   const offscreenRight = projectPetBoundsToDisplay(3840, 820, 220, dualAreas, { minOnscreenPx: 0, maxOffscreenRatio: 1.05 });
   assert.equal(offscreenRight.x, 3840, 'allowOffscreen projection must permit full right bezel walk-out');
 
-  // 7. Renderer & window-manager wiring for Focus walk-into-bezel -> hidden beat -> pop-out peek
+  // 7. 2-state presence (active/quiet) + drag-to-edge quiet watch wiring across renderer, main, menu & settings
   const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  const menuSrc = readFileSync(join(PROJECT_ROOT, 'src', 'core', 'menu-builder.mjs'), 'utf8');
+  const starRingSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'star-ring.mjs'), 'utf8');
+  const settingsHtml = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.html'), 'utf8');
   const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
-  assert.match(appSrc, /function startFocusWalkIntoEdge\(/, 'app.mjs must implement startFocusWalkIntoEdge');
-  assert.match(appSrc, /physics\.getNearestOuterHorizontalEdge\?\.\(/, 'app.mjs must resolve true outer multi-monitor edge');
-  assert.match(appSrc, /startHidden:\s*true/, 'app.mjs Focus peek must pop out from hidden behind bezel');
-  assert.match(appSrc, /allowOffscreen/, 'app.mjs must forward allowOffscreen during walk-into-bezel & pop-out');
+
   assert.match(wmSrc, /allowOffscreen\s*=\s*false/, 'window-manager updatePetBounds must accept allowOffscreen');
+  assert.doesNotMatch(appSrc, /isFocusActive|startFocusWalkIntoEdge|focusTuckedEdge/, 'retired focus-mode choreography must be removed from app.mjs');
+  assert.match(appSrc, /edgePeeking:\s*isEdgePeek/, 'app.mjs must report edgePeeking in runtime state to main process');
+  assert.match(appSrc, /if\s*\(isQuietActive\(\)\s*\|\|\s*isEdgePeeking\(\)\)\s*\{\s*return\s*\{\s*idle:\s*100,\s*move:\s*0,\s*ambient:\s*0\s*\}/, 'edge_peek must suppress autonomous wander/ambient actions while keeping active mode');
+  assert.match(mainSrc, /function isPetEdgePeeking\(/, 'main/index.mjs must track isPetEdgePeeking()');
+  assert.match(mainSrc, /if\s*\(isPetEdgePeeking\(\)\)\s*return\s*\{\s*allow:\s*false,\s*reason:\s*'edge-peek'\s*\}/, 'main proactive gate must suppress unprompted whispers while Kotone peeks at screen edge');
+  assert.doesNotMatch(menuSrc, /presence-focus|专注伴读/, 'menu-builder must remove retired focus mode item');
+  assert.match(starRingSrc, /const MODE_CYCLE\s*=\s*\['active',\s*'quiet'\]/, 'Star-Ring MODE node must toggle cleanly between active and quiet (2 states)');
+  assert.doesNotMatch(settingsHtml, /data-presence="focus"|专注伴读/, 'settings.html must use clean 2-mode presence selector');
 });
 
 test('#26 Voice tail polish, 97/2/1 weights (turn folded into ambient), Edge-TTS/hotkey/meme removal, live volume & clean Settings UI', () => {

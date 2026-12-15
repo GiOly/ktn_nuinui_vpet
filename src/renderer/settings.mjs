@@ -239,9 +239,7 @@ function renderQuietState(state) {
   const isIndefinite = Boolean(state?.indefinite);
   const isAutoOnly = Boolean(state?.autoActive && !state?.manualActive);
   const pendingCount = Math.max(0, Number(state?.deferredCount ?? state?.pendingCount) || 0);
-  const presenceMode = isActive
-    ? 'quiet'
-    : (state?.presenceMode || config?.quiet?.presenceMode || 'active');
+  const presenceMode = isActive ? 'quiet' : 'active';
 
   if (!isActive) {
     activeQuietPresetKey = '0';
@@ -257,7 +255,7 @@ function renderQuietState(state) {
     if (until > 0) lastQuietUntil = until;
   }
 
-  statusEl.classList.toggle('is-active', isActive || presenceMode === 'focus');
+  statusEl.classList.toggle('is-active', isActive);
   if (isActive) {
     let text = lang === 'ja' ? '🌙 通知オフ中' : '🌙 免打扰进行中';
     if (isAutoOnly) {
@@ -294,16 +292,11 @@ function renderQuietState(state) {
         }
       }, 15_000);
     }
-  } else if (presenceMode === 'focus') {
-    stopQuietTickTimer();
-    statusEl.textContent = lang === 'ja'
-      ? '🎧 集中サポート中：ことねは端っこで静かに見守っています♪'
-      : '🎧 专注伴读中：ことね贴在屏幕边安静陪着你哦♪';
   } else {
     stopQuietTickTimer();
     statusEl.textContent = pendingCount > 0
       ? (lang === 'ja' ? `✨ アクティブ中 · 未読メモ ${pendingCount} 件` : `✨ 活跃陪伴中 · 有 ${pendingCount} 条暂存消息`)
-      : (lang === 'ja' ? '✨ アクティブ中：ことねがいつものペースでお話ししますよぉ♪' : '✨ 当前为活跃陪伴模式，ことね会按设定正常陪着你哦♪');
+      : (lang === 'ja' ? '✨ アクティブ中：端っこへドラッグすると静かに見守りますよぉ♪' : '✨ 当前为活跃陪伴模式，拖到屏幕边缘即可安静守望哦♪');
   }
 
   document.querySelectorAll('.presence-btn').forEach((btn) => {
@@ -345,7 +338,6 @@ function setupQuietControls() {
         }
         const msgMap = {
           active: '✓ 已切换到活跃陪伴',
-          focus: '✓ 已切换到专注伴读',
           quiet: '✓ 已开启免打扰'
         };
         setToast(msgMap[mode] || '✓ 模式已切换');

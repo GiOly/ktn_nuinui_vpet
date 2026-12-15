@@ -297,15 +297,6 @@ img.anim-layer:not(.is-wide-16x9) {
   transform: translateY(0) scale(1);
 }
 
-.pet-status-badge.is-focus.is-on {
-  animation: gkFocusBreathe 3.6s ease-in-out infinite;
-}
-
-@keyframes gkFocusBreathe {
-  0%, 100% { opacity: 0.78; }
-  50% { opacity: 0.96; }
-}
-
 .pet-status-badge.is-quiet {
   border-radius: 999px;
   background: rgba(36, 40, 48, 0.92);
@@ -869,6 +860,12 @@ img.anim-layer:not(.is-wide-16x9) {
   border-color: var(--ktn-yellow, #F8C112);
   background: var(--ktn-yellow-tint, #FFF9DF);
   color: #9E6800;
+}
+
+.star-ring-node.is-quiet {
+  border-color: #2B3548;
+  background: #2B3548;
+  color: #FFFFFF;
 }
 
 .star-ring-node.is-expanded {

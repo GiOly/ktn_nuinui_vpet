@@ -153,9 +153,6 @@ function formatTrayTooltip(deps) {
   const cfg = deps?.config || {};
   const lang = cfg.language === 'ja' ? 'ja' : 'zh';
   const quiet = deps?.quietState || deps?.state?.quietState || deps?.runtime?.quietState || null;
-  const presenceMode = quiet?.active
-    ? 'quiet'
-    : (quiet?.presenceMode || cfg.quiet?.presenceMode || 'active');
   const parts = ['ことね Desktop Pet'];
 
   if (quiet?.active) {
@@ -167,8 +164,6 @@ function formatTrayTooltip(deps) {
       const mins = Math.max(1, Math.ceil((Number(quiet.remainingMs) || 0) / 60_000));
       parts.push(lang === 'ja' ? `通知オフ 残り${mins}分` : `免打扰 剩余${mins}分钟`);
     }
-  } else if (presenceMode === 'focus') {
-    parts.push(lang === 'ja' ? '集中サポート中' : '专注伴读中');
   }
 
   if (cfg.clickThrough) {

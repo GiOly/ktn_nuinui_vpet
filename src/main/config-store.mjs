@@ -128,6 +128,10 @@ function sanitizeNestedSection(section, baseObj, overrideObj) {
     if (off !== 'bundled-only' && off !== 'silent') {
       merged.offlineFallbackMode = 'bundled-only';
     }
+  } else if (section === 'quiet') {
+    const pm = String(merged.presenceMode || 'active').trim().toLowerCase();
+    // Legacy 'focus' presenceMode retired in favor of natural drag-to-edge quiet watch
+    merged.presenceMode = pm === 'quiet' ? 'quiet' : 'active';
   }
   return merged;
 }

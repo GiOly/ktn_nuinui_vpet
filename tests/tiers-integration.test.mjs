@@ -730,6 +730,10 @@ test('Tier S #6: config-store v12 defaults (AI whisper default OFF), preserveSec
     assert.equal(kept.voice.irodoriPythonPath, 'C:\\venv\\python.exe');
     assert.equal(kept.voice.irodoriServerScript, 'C:\\irodori\\server_fastapi.py');
 
+    // Legacy quiet.presenceMode='focus' normalizes cleanly to 'active'
+    const normalizedFocus = store.update({ quiet: { presenceMode: 'focus' } });
+    assert.equal(normalizedFocus.quiet.presenceMode, 'active');
+
     // Reset with preserveSecrets: false wipes everything
     const wiped = store.reset({ preserveSecrets: false });
     assert.equal(wiped.ai.apiKey, '');
@@ -773,6 +777,11 @@ test('Tier S #6: config-store v12 defaults (AI whisper default OFF), preserveSec
 
   const quietItem = menuActive.find((i) => i.id === 'quiet-menu');
   assert.ok(quietItem && Array.isArray(quietItem.submenu));
+  assert.equal(
+    quietItem.submenu.some((i) => i.id === 'presence-focus'),
+    false,
+    'quiet submenu must not expose retired presence-focus item'
+  );
   assert.ok(quietItem.label.includes('免打扰中'));
   const quietOffItem = quietItem.submenu.find((i) => i.id === 'quiet-off');
   assert.ok(quietOffItem && quietOffItem.label.includes('3 条消息'));

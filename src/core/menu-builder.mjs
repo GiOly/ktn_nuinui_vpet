@@ -85,18 +85,16 @@ const LABELS = {
     whisper: '💭 碎碎念一句',
     actions: '🎬 动作点播',
     sleep: (s) => (s ? '☀️ 叫醒ことね' : '🌙 让ことね睡觉'),
-    quietMenu: (q, presenceMode) => {
+    quietMenu: (q) => {
       if (q?.active) {
         if (q.indefinite) return '🔕 免打扰中（手动）';
         if (q.autoActive && !q.manualActive) return '🔕 自动免打扰中';
         const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
         return `🔕 免打扰（剩余 ${mins} 分钟）`;
       }
-      if (presenceMode === 'focus') return '🎧 专注伴读中';
-      return '🔕 陪伴模式 / 免打扰';
+      return '🔕 免打扰';
     },
     presenceActive: '✨ 活跃陪伴',
-    presenceFocus: '🎧 专注伴读（靠边安静守望）',
     quietOff: (n) => (n > 0 ? `🔔 结束免打扰（查看 ${n} 条消息）` : '🔔 结束免打扰'),
     quiet15m: '⏱️ 免打扰 15 分钟',
     quiet30m: '⏱️ 免打扰 30 分钟',
@@ -126,18 +124,16 @@ const LABELS = {
     whisper: '💭 ひとりごと',
     actions: '🎬 アクション再生',
     sleep: (s) => (s ? '☀️ ことねを起こす' : '🌙 ことねを寝かせる'),
-    quietMenu: (q, presenceMode) => {
+    quietMenu: (q) => {
       if (q?.active) {
         if (q.indefinite) return '🔕 通知オフ中（手動）';
         if (q.autoActive && !q.manualActive) return '🔕 自動通知オフ中';
         const mins = Math.max(1, Math.ceil((Number(q.remainingMs) || 0) / 60_000));
         return `🔕 通知オフ（残り ${mins} 分）`;
       }
-      if (presenceMode === 'focus') return '🎧 集中サポート中';
-      return '🔕 モード切替 / 通知オフ';
+      return '🔕 通知オフ';
     },
     presenceActive: '✨ アクティブ',
-    presenceFocus: '🎧 集中サポート（端っこで静かに見守り）',
     quietOff: (n) => (n > 0 ? `🔔 通知オフを解除（保留 ${n} 件）` : '🔔 通知オフを解除'),
     quiet15m: '⏱️ 15分間 通知オフ',
     quiet30m: '⏱️ 30分間 通知オフ',
@@ -181,9 +177,7 @@ export function buildPetMenuTemplate({
     ? perPetState.sleeping
     : Boolean(runtime?.sleeping);
   const resolvedQuietState = quietState || state?.quietState || runtime?.quietState || null;
-  const presenceMode = resolvedQuietState?.active
-    ? 'quiet'
-    : (resolvedQuietState?.presenceMode || config?.quiet?.presenceMode || 'active');
+  const presenceMode = resolvedQuietState?.active ? 'quiet' : 'active';
 
   // Categorized action submenu with localized category labels
   const actionSubmenu = [];
@@ -272,13 +266,6 @@ export function buildPetMenuTemplate({
       type: 'radio',
       checked: presenceMode === 'active',
       click: () => dispatchPresenceMode(handlers, 'active')
-    },
-    {
-      id: 'presence-focus',
-      label: L.presenceFocus,
-      type: 'radio',
-      checked: presenceMode === 'focus',
-      click: () => dispatchPresenceMode(handlers, 'focus')
     },
     { type: 'separator' },
     {
