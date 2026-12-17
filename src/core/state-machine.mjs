@@ -17,7 +17,7 @@ const GENTLE_PAT_MAX_GAP_MS = 18_000;
 const TAP_COMBO_ABSORB_MS = 1400;
 const VOICE_RELAY_MIN_REMAINING_MS = 2800;
 const VOICE_RELAY_MAX_CHAIN = 3;
-const EDGE_PEEK_GREET_COOLDOWN_MS = 1500;
+const EDGE_PEEK_GREET_COOLDOWN_MS = 250;
 const DRAG_SUSTAINED_DEFAULT_MS = 2500;
 const DRAG_QUOTE_COOLDOWN_MS = 25_000;
 const DIZZY_QUOTE_COOLDOWN_MS = 18_000;
@@ -488,6 +488,22 @@ export function createStateMachine({ clock = Date.now, random = Math.random, ini
       landingRecovery = true;
     }
     return { thrown, landingRecovery };
+  }
+
+  function onThrowSettled({ dangleRemainingMs = 0 } = {}) {
+    if (sleeping || sleepStage === 'sleep_wake' || dragging || pendingImpact) {
+      return { landingRecovery: false };
+    }
+    if (oneShot && oneShot.action !== 'dangle') {
+      return { landingRecovery: false };
+    }
+    const rem = Number(dangleRemainingMs);
+    if (Number.isFinite(rem) && rem > 80 && rem <= 4000) {
+      const ttlMs = Math.min(3000, Math.ceil(rem * 1.25) + 400);
+      setOneShot('dangle', ttlMs, { force: true, continueCurrent: true });
+      return { landingRecovery: true };
+    }
+    return { landingRecovery: false };
   }
 
   function flushPendingImpact() {
@@ -1420,6 +1436,7 @@ export function createStateMachine({ clock = Date.now, random = Math.random, ini
     onDragStart,
     onDragSustained,
     onDragEnd,
+    onThrowSettled,
     onImpact,
     flushPendingImpact,
     onTap,

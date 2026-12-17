@@ -81,6 +81,19 @@ public static class KtnEnvNative {
     public uint dwFlags;
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  public struct SYSTEM_POWER_STATUS {
+    public byte ACLineStatus;
+    public byte BatteryFlag;
+    public byte BatteryLifePercent;
+    public byte SystemStatusFlag;
+    public int BatteryLifeTime;
+    public int BatteryFullLifeTime;
+  }
+
+  [DllImport("kernel32.dll")]
+  public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+
   [DllImport("shell32.dll")]
   public static extern int SHQueryUserNotificationState(out int pquns);
 
@@ -155,10 +168,20 @@ while ($true) {
       }
     }
   } catch {}
+  $onBatt = $false
+  $battPct = -1
+  try {
+    $ps = New-Object KtnEnvNative+SYSTEM_POWER_STATUS
+    if ([KtnEnvNative]::GetSystemPowerStatus([ref]$ps)) {
+      $onBatt = ($ps.ACLineStatus -eq 0)
+      if ($ps.BatteryLifePercent -le 100) { $battPct = [int]$ps.BatteryLifePercent }
+    }
+  } catch {}
   $escaped = if ($fgProc) { $fgProc.Replace('\\', '\\\\').Replace('"', '\\"') } else { '' }
   $fsStr = if ($fullscreen) { 'true' } else { 'false' }
   $maxStr = if ($maximizedWindow) { 'true' } else { 'false' }
-  [Console]::Out.WriteLine(('{"quns":' + $quns + ',"fullscreen":' + $fsStr + ',"maximizedWindow":' + $maxStr + ',"pid":' + $fgPid + ',"processName":"' + $escaped + '"}'))
+  $battStr = if ($onBatt) { 'true' } else { 'false' }
+  [Console]::Out.WriteLine(('{"quns":' + $quns + ',"fullscreen":' + $fsStr + ',"maximizedWindow":' + $maxStr + ',"pid":' + $fgPid + ',"processName":"' + $escaped + '","onBattery":' + $battStr + ',"batteryPct":' + $battPct + '}'))
   [Console]::Out.Flush()
 }
 `;
@@ -485,6 +508,7 @@ export function createQuietMode({
   let envMonitorTimer = null;
   let envProbeInFlight = false;
   let ownedWinProbe = null;
+  let latestEnvSample = null;
   let disposed = false;
 
   const deferred = [];
@@ -686,6 +710,9 @@ export function createQuietMode({
   }
 
   function applyEnvironmentSample(sample) {
+    if (sample && typeof sample === 'object') {
+      latestEnvSample = { ...sample };
+    }
     syncExpiry();
     const evalRes = evaluateEnvironmentSample(sample, {
       autoFullscreen,
@@ -944,6 +971,11 @@ export function createQuietMode({
     getPresenceMode,
     isQuiet,
     isAutoQuiet,
+    isManualQuiet: () => {
+      syncExpiry();
+      return Boolean(manualActive);
+    },
+    getLatestEnvSample: () => (latestEnvSample ? { ...latestEnvSample } : null),
     isFocusMode,
     getState,
     getDeferred,

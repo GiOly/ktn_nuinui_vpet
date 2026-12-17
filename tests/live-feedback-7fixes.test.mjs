@@ -11,7 +11,17 @@ import { createAnimPlayer } from '../src/renderer/anim-player.mjs';
 import { ACTION_LABELS, DEFAULT_CONFIG } from '../src/core/constants.mjs';
 import { actionPercent, DEFAULT_WEIGHTS, rollNextWeightedAnimation } from '../src/core/animation-scheduler.mjs';
 import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
-import { getPrecacheQuoteEntries } from '../src/core/quotes.mjs';
+import {
+  CONTEXT_WHISPER_QUOTES,
+  getPrecacheQuoteEntries,
+  getWhisperTimeSlot,
+  pickLocalWhisper
+} from '../src/core/quotes.mjs';
+import {
+  classifyForegroundApp,
+  createPcContextCollector,
+  getSeasonForMonth
+} from '../src/main/services/pc-context.mjs';
 import { createVoiceService } from '../src/main/services/voice-service.mjs';
 import { projectPetBoundsToDisplay } from '../src/main/display-geometry.mjs';
 import {
@@ -1016,7 +1026,7 @@ test('#17 Latest 6 UX fixes: no wake/ambient clip interruption, plush throw boun
   assert.match(appSrc, /if \(canLeft && canRight\)\s*\{\s*dir = Math\.random\(\) < 0\.5 \? -1 : 1;/, 'startWanderFromResolved must choose left/right equally (50/50) when both sides have room');
 });
 
-test('#18 Bundled offline fktn voice pack covers all 68 built-in quotes natively (zero fake aliases, zero network/GPU)', async () => {
+test('#18 Bundled offline fktn voice pack covers all 100 built-in quotes natively (zero fake aliases, zero network/GPU)', async () => {
   assert.equal(DEFAULT_CONFIG.voice.enabled, true, 'fresh portable installs should have voice enabled out of the box');
   const voicePackDir = join(PROJECT_ROOT, 'voice-pack');
   const manifestPath = join(voicePackDir, 'manifest.json');
@@ -1024,8 +1034,8 @@ test('#18 Bundled offline fktn voice pack covers all 68 built-in quotes natively
 
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const expectedEntries = getPrecacheQuoteEntries();
-  assert.equal(expectedEntries.length, 68, 'built-in quote catalog should expose all 68 pure companion lines');
-  assert.ok(manifest.entries.length >= 68, 'voice-pack must ship native bundled audio entries for every quote');
+  assert.equal(expectedEntries.length, 100, 'built-in quote catalog should expose all 100 pure companion lines');
+  assert.ok(manifest.entries.length >= 100, 'voice-pack must ship native bundled audio entries for every quote');
   for (const e of manifest.entries) {
     const abs = join(voicePackDir, e.file);
     assert.ok(existsSync(abs) && statSync(abs).size > 2000, `missing/empty bundled voice file: ${e.file}`);
@@ -1491,7 +1501,7 @@ test('#24 Portable voice reliability, quiet-mode anti-false-mute & slimmed asset
   assert.match(mainSrc, /プロデューサー、ひと段落したらちゃんと水分取ってくださいね？ 倒れられたら困りますから！/, 'index.mjs fallback whisper must hit bundled voice-pack');
 
   // 5. Retired WebMs & retired voice-pack MP3s pruned; portable builder ships user guide
-  assert.equal(manifest.entries.length, 68, 'voice-pack/manifest.json should retain exactly the 68 active quotes');
+  assert.equal(manifest.entries.length, 100, 'voice-pack/manifest.json should retain exactly the 100 active quotes');
   for (const retired of ['balance_0.webm', 'work_waiting.webm', 'work_focus.webm', 'work_result.webm', 'work_error.webm']) {
     assert.equal(existsSync(join(PROJECT_ROOT, 'skins', 'casual', 'assets', retired)), false, `retired asset ${retired} must be pruned`);
   }
@@ -1651,7 +1661,7 @@ test('#25 Multi-monitor outer-edge targeting, pop-out peek physics & 2-state + d
   assert.match(wmSrc, /allowOffscreen\s*=\s*false/, 'window-manager updatePetBounds must accept allowOffscreen');
   assert.doesNotMatch(appSrc, /isFocusActive|startFocusWalkIntoEdge|focusTuckedEdge/, 'retired focus-mode choreography must be removed from app.mjs');
   assert.match(appSrc, /edgePeeking:\s*isEdgePeek/, 'app.mjs must report edgePeeking in runtime state to main process');
-  assert.match(appSrc, /if\s*\(isQuietActive\(\)\s*\|\|\s*isEdgePeeking\(\)\)\s*\{\s*return\s*\{\s*idle:\s*100,\s*move:\s*0,\s*ambient:\s*0\s*\}/, 'edge_peek must suppress autonomous wander/ambient actions while keeping active mode');
+  assert.match(appSrc, /if\s*\(isEdgePeeking\(\)\s*\|\|\s*isAutoOnlyQuietActive\(\)\)\s*\{\s*return\s*\{\s*idle:\s*100,\s*move:\s*0,\s*ambient:\s*0\s*\}/, 'edge_peek and fullscreen auto-quiet must suppress autonomous wander/ambient actions');
   assert.match(mainSrc, /function isPetEdgePeeking\(/, 'main/index.mjs must track isPetEdgePeeking()');
   assert.match(mainSrc, /if\s*\(isPetEdgePeeking\(\)\)\s*return\s*\{\s*allow:\s*false,\s*reason:\s*'edge-peek'\s*\}/, 'main proactive gate must suppress unprompted whispers while Kotone peeks at screen edge');
   assert.doesNotMatch(menuSrc, /presence-focus|专注伴读/, 'menu-builder must remove retired focus mode item');
@@ -1682,9 +1692,9 @@ test('#26 Voice tail polish, 97/2/1 weights (turn folded into ambient), Edge-TTS
   const smallActions = CASUAL_SKIN.pools.categories.find((c) => c.id === '小动作');
   assert.ok(smallActions && smallActions.actions.includes('turn'), 'turn must live inside 小动作 category');
 
-  // 5. All 68 bundled MP3 entries in voice-pack/manifest.json exist with updated byte counts
+  // 5. All 100 bundled MP3 entries in voice-pack/manifest.json exist with updated byte counts
   const manifest = JSON.parse(readFileSync(join(PROJECT_ROOT, 'voice-pack', 'manifest.json'), 'utf8'));
-  assert.equal(manifest.entries.length, 68, 'voice-pack must contain 68 entries');
+  assert.equal(manifest.entries.length, 100, 'voice-pack must contain 100 entries');
   for (const entry of manifest.entries) {
     const abs = join(PROJECT_ROOT, 'voice-pack', entry.file);
     assert.ok(existsSync(abs), `missing bundled voice file: ${entry.file}`);
@@ -1779,12 +1789,116 @@ test('#28 Strict zero-audio quiet mode: manual whisper & chat show text only wit
   );
   assert.match(
     appSrc,
-    /if \(!actor \|\| isQuietActive\(\) \|\| actor\.sm\.getFlags\(\)\.sleeping\) return;/,
-    'startup welcome must stay silent when quiet mode is active'
+    /if \(!actor \|\| isAutoQuietActive\(\) \|\| actor\.sm\.getFlags\(\)\.sleeping\) return;/,
+    'startup welcome must skip during fullscreen auto-quiet while staying strictly silent (0 audio) in manual quiet'
   );
   assert.match(
     chatSrc,
     /if \(res\?\.quiet\)/,
     'chat.mjs must handle quiet-muted replay gracefully without error'
   );
+});
+
+test('#29 Silent-stationary quiet mode (actions + subtitles, 0 audio/wander) & PC-context-aware Kotone idle whispers', () => {
+  // 1. Coarse foreground app classifier & season resolver
+  assert.equal(classifyForegroundApp('Code.exe'), 'coding');
+  assert.equal(classifyForegroundApp('Cursor'), 'coding');
+  assert.equal(classifyForegroundApp('Spotify.exe'), 'music');
+  assert.equal(classifyForegroundApp('cloudmusic'), 'music');
+  assert.equal(classifyForegroundApp('WINWORD.EXE'), 'office');
+  assert.equal(classifyForegroundApp('Notion'), 'office');
+  assert.equal(classifyForegroundApp('Photoshop.exe'), 'creative');
+  assert.equal(classifyForegroundApp('blender'), 'creative');
+  assert.equal(classifyForegroundApp('explorer.exe'), null);
+
+  assert.equal(getSeasonForMonth(4), 'spring');
+  assert.equal(getSeasonForMonth(7), 'summer');
+  assert.equal(getSeasonForMonth(10), 'autumn');
+  assert.equal(getSeasonForMonth(1), 'winter');
+
+  // 2. Time slot classification covers all 7 daily rhythm windows
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 7, 15)), 'time_morning');
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 10, 0)), 'time_forenoon');
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 12, 10)), 'time_lunch');
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 15, 0)), 'time_afternoon');
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 18, 0)), 'time_evening');
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 21, 0)), 'time_night');
+  assert.equal(getWhisperTimeSlot(new Date(2026, 5, 10, 1, 30)), 'time_late_night');
+
+  // 3. PC context collector tracks away-return, long continuous session, low battery & high memory load
+  let fakeNow = Date.UTC(2026, 11, 17, 14, 0, 0);
+  const collector = createPcContextCollector({ clock: () => fakeNow, awayThresholdSec: 600 });
+  const baseSample = collector.sample({
+    now: new Date(fakeNow),
+    idleSec: 5,
+    displayCount: 2,
+    envSample: { processName: 'Code', onBattery: true, batteryPct: 18 },
+    totalMem: 16e9,
+    freeMem: 1.5e9
+  });
+  assert.equal(baseSample.appCategory, 'coding');
+  assert.equal(baseSample.displayCount, 2);
+  assert.equal(baseSample.lowBattery, true);
+  assert.equal(baseSample.highLoad, true);
+  assert.equal(baseSample.longSession, false);
+
+  // Simulate 70m continuous active session -> triggers longSession
+  fakeNow += 70 * 60_000;
+  const longSample = collector.sample({
+    now: new Date(fakeNow),
+    idleSec: 3,
+    displayCount: 1,
+    envSample: { processName: 'Spotify', onBattery: false, batteryPct: 100 },
+    totalMem: 16e9,
+    freeMem: 8e9
+  });
+  assert.equal(longSample.longSession, true);
+  assert.equal(longSample.appCategory, 'music');
+
+  // Simulate user leaving for 15m then returning -> one-shot returnedFromAway
+  fakeNow += 15 * 60_000;
+  collector.sample({ now: new Date(fakeNow), idleSec: 900 });
+  fakeNow += 30_000;
+  const retSample = collector.sample({ now: new Date(fakeNow), idleSec: 2 });
+  assert.equal(retSample.returnedFromAway, true);
+  const retFollowup = collector.sample({ now: new Date(fakeNow + 1000), idleSec: 2 });
+  assert.equal(retFollowup.returnedFromAway, false, 'returnedFromAway must fire once per away cycle');
+
+  // 4. pickLocalWhisper selects matching context quotes (low battery, away-return, long session, app category, time slot)
+  const totalCtxLines = Object.values(CONTEXT_WHISPER_QUOTES).reduce((sum, arr) => sum + arr.length, 0);
+  assert.equal(totalCtxLines, 32, 'CONTEXT_WHISPER_QUOTES must provide 32 rich PC-context Kotone lines');
+
+  const battQuote = pickLocalWhisper('zh', { pcContext: { ...baseSample, returnedFromAway: false }, random: () => 0.1 });
+  assert.equal(battQuote.contextTag, 'pc_low_battery');
+  assert.ok(battQuote.voiceText && battQuote.style === 'Surprised');
+
+  const awayQuote = pickLocalWhisper('zh', { pcContext: { ...retSample, lowBattery: false, highLoad: false, longSession: false }, random: () => 0.1 });
+  assert.equal(awayQuote.contextTag, 'pc_return_idle');
+
+  const longQuote = pickLocalWhisper('zh', { pcContext: { ...longSample, lowBattery: false, highLoad: false, returnedFromAway: false }, random: () => 0.1 });
+  assert.equal(longQuote.contextTag, 'pc_long_session');
+
+  const codingQuote = pickLocalWhisper('zh', {
+    date: new Date(2026, 5, 10, 10, 0),
+    pcContext: { date: new Date(2026, 5, 10, 10, 0), appCategory: 'coding', displayCount: 1, lowBattery: false, highLoad: false, longSession: false, returnedFromAway: false },
+    random: () => 0.4 // hits app_coding slot in weightedTags
+  });
+  assert.equal(codingQuote.contextTag, 'app_coding');
+
+  // 5. Wiring contracts: manual quiet keeps ambient actions + silent subtitles while banning wandering & audio;
+  //    offline local idle whisper timer runs without AI API key and passes pcContext
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+  const quietSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'services', 'quiet-mode.mjs'), 'utf8');
+  const settingsHtml = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.html'), 'utf8');
+
+  assert.match(appSrc, /function effectiveAnimationWeights\(\)[\s\S]{0,460}move:\s*0,\s*ambient:\s*amb/, 'manual quiet mode must disable wandering (move: 0) while preserving ambient small actions');
+  assert.match(appSrc, /sayPair\(pair,\s*opts = \{\}\)\s*\{[\s\S]{0,280}if\s*\(isAutoQuietActive\(\)\s*&&\s*!opts\.bypassQuiet\)/, 'sayPair must allow silent text subtitles in manual quiet while blocking unprompted fullscreen auto-quiet popups');
+  assert.match(appSrc, /const wantVoice = Boolean\([\s\S]{0,120}!isQuietActive\(\)/, 'sayPair must strictly disable voice playback whenever quiet mode is active');
+  assert.match(appSrc, /if\s*\(nowQuiet && !wasQuiet\)\s*\{[\s\S]{0,120}brakeVideoWalkIfActive/, 'entering quiet mode must stop active wandering cleanly');
+  assert.match(mainSrc, /createPcContextCollector\(/, 'main/index.mjs must instantiate PC context collector');
+  assert.match(mainSrc, /if\s*\(quietMode\?\.isAutoQuiet\?\.\(\)\)\s*return\s*\{\s*allow:\s*false,\s*reason:\s*'quiet'\s*\}/, 'proactive gate must suppress fullscreen auto-quiet while allowing silent text whispers in manual quiet');
+  assert.match(mainSrc, /runWhisper\(\{\s*manual:\s*false,\s*localOnly:\s*!useAiNow\s*\}\)/, 'whisperTimer must deliver offline PC-context Kotone whispers even when AI whisper is OFF');
+  assert.match(quietSrc, /GetSystemPowerStatus/, 'Win32 env probe must read laptop battery state without extra process spawns');
+  assert.match(settingsHtml, /静音且不来回走动，保留原地动作与文字字幕/, 'settings.html must clearly describe manual quiet mode');
 });

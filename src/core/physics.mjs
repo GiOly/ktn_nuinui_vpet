@@ -30,7 +30,8 @@ export const DEFAULT_CEILING_BOUNCE = true;
 export const DEFAULT_MAX_TILT_DEG = 16;
 export const DEFAULT_TILT_VELOCITY_FACTOR = 0.012;
 
-export const GROUND_BOUNCE_STOP_VY = 110;
+export const GROUND_BOUNCE_STOP_VY = 320;
+export const MIN_FLOOR_REBOUND_VY = 140;
 export const WALL_BOUNCE_STOP_VX = 55;
 export const DEFAULT_SIDE_ALLOW_RATIO = 0.12;
 
@@ -68,9 +69,12 @@ function easeOutBack(t, overshoot = 0.95) {
 
 const REST_NORMAL = 40;
 const REST_NORMAL_EPS = 1;
-const REST_TANGENT = 15;
+const REST_TANGENT = 24;
 const SUBSTEP_PX = 8;
 const SUBSTEP_MAX = 64;
+const FLOOR_IMPACT_FRICTION_COEFF = 0.065; // Coulomb impact friction per unit groundFriction (0.1625 at default 2.5)
+const WALL_IMPACT_FRICTION_COEFF = 0.035;
+const FLOOR_COULOMB_DECEL_BASE = 70; // px/s^2 frame-rate-independent floor kinetic skid decel at groundFriction=2.5
 
 const CONTACT_NORMALS = Object.freeze({
   left: { nx: 1, ny: 0 },
@@ -79,18 +83,49 @@ const CONTACT_NORMALS = Object.freeze({
   floor: { nx: 0, ny: -1 }
 });
 
-/** Exact dsh-pet resolveContact: normal bounce with tuned convergence clamp + frame-rate-independent tangential friction (/s). */
+/** Realistic plush contact solver: viscoelastic bounce convergence, Coulomb bounce impact grip & frame-rate-independent floor skid friction. */
 export function resolveContact(vx, vy, edge, restitution, groundFriction, dt) {
   const { nx, ny } = CONTACT_NORMALS[edge];
   const tx = -ny;
   const ty = nx;
   const vn = vx * nx + vy * ny;
   const vt = vx * tx + vy * ty;
+  const absVn = Math.abs(vn);
+  const fric = Math.max(0, Number.isFinite(groundFriction) ? groundFriction : 0);
   const stopThreshold = edge === 'floor'
     ? GROUND_BOUNCE_STOP_VY
     : (edge === 'left' || edge === 'right' ? WALL_BOUNCE_STOP_VX : REST_NORMAL);
-  const normalSpeed = Math.abs(vn) < stopThreshold ? 0 : Math.abs(vn) * restitution;
-  const tangentSpeed = vt * Math.max(0, 1 - Math.max(0, groundFriction) * dt);
+
+  let normalSpeed = 0;
+  if (absVn >= stopThreshold && restitution > 0) {
+    if (edge === 'floor') {
+      // Soft plush viscoelastic taper: big slams bounce lively; weak hops absorb cleanly without 1-4px micro-jitter
+      const effE = restitution * clamp((absVn - 120) / 520, 0.72, 1.0);
+      const rawRebound = absVn * effE;
+      normalSpeed = rawRebound < MIN_FLOOR_REBOUND_VY ? 0 : rawRebound;
+    } else {
+      normalSpeed = absVn * restitution;
+    }
+  }
+
+  let tangentSpeed = vt * Math.max(0, 1 - fric * dt);
+  if (fric > 0 && Math.abs(tangentSpeed) > 0) {
+    if (edge === 'floor' && absVn >= stopThreshold) {
+      // Coulomb bounce-impact impulse: shoes/plush body catch real grip on the floor while preserving natural forward follow-through
+      const mu = clamp(FLOOR_IMPACT_FRICTION_COEFF * fric, 0, 0.28);
+      const maxRetentionFloor = Math.abs(tangentSpeed) > 80 ? Math.abs(tangentSpeed) * 0.42 : 0;
+      const impLoss = mu * (absVn + normalSpeed);
+      tangentSpeed = Math.sign(tangentSpeed) * Math.max(maxRetentionFloor, Math.abs(tangentSpeed) - impLoss);
+    } else if (edge === 'floor' && normalSpeed === 0) {
+      // Coulomb kinetic friction during final ground skid: brings sliding plush to a crisp natural stop
+      const coulombLoss = FLOOR_COULOMB_DECEL_BASE * (fric / 2.5) * dt;
+      tangentSpeed = Math.sign(tangentSpeed) * Math.max(0, Math.abs(tangentSpeed) - coulombLoss);
+    } else if ((edge === 'left' || edge === 'right') && absVn >= stopThreshold) {
+      const muW = clamp(WALL_IMPACT_FRICTION_COEFF * fric, 0, 0.16);
+      const impLoss = muW * (absVn + normalSpeed);
+      tangentSpeed = Math.sign(tangentSpeed) * Math.max(0, Math.abs(tangentSpeed) - impLoss);
+    }
+  }
   return {
     vx: normalSpeed * nx + tangentSpeed * tx,
     vy: normalSpeed * ny + tangentSpeed * ty
@@ -157,6 +192,25 @@ export function squashScale(u, depth = SQ_SQUASH) {
     return clamp(val, 0.9, Math.max(1.28, depth));
   }
   return Math.min(1.12, val);
+}
+
+/** Impact-synced squash curve: compresses rapidly ON ground contact (first 16% / ~32ms), then springs smoothly back as she rebounds. */
+function impactSquashScale(u, depth = SQ_SQUASH) {
+  const p0 = clamp(u, 0, 1);
+  if (p0 < 0.16) {
+    const p = p0 / 0.16;
+    const easeOut = 1 - (1 - p) * (1 - p);
+    return 1 - (1 - depth) * easeOut;
+  }
+  const p = (p0 - 0.16) / 0.84;
+  const c1 = 1.35;
+  const c3 = c1 + 1;
+  const f = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+  const val = depth + (1 - depth) * Math.max(f, 0);
+  if (depth > 1) {
+    return clamp(val, 0.92, Math.max(1.24, depth));
+  }
+  return Math.min(1.07, val);
 }
 
 /** dsh-pet flightTiltDeg: velocity vector -> body rotation in (-180, 180] (0 = upright, clockwise positive). */
@@ -552,13 +606,14 @@ export function createPlushPhysics(initial = {}) {
     };
   }
 
-  function triggerSquash(depth = SQ_SQUASH, durationMs = SQ_DURATION_MS) {
+  function triggerSquash(depth = SQ_SQUASH, durationMs = SQ_DURATION_MS, { impact = false } = {}) {
     const startScaleY = squashAnim ? currentScaleY : 1;
     squashAnim = {
       elapsedSec: 0,
       durationSec: Math.max(0.08, durationMs / 1000),
       depth: clamp(depth, 0.45, 1.28),
-      startScaleY
+      startScaleY,
+      impact: Boolean(impact)
     };
   }
 
@@ -1099,6 +1154,7 @@ export function createPlushPhysics(initial = {}) {
       impactSpeed: 0,
       landingSpeed: 0,
       landed: false,
+      floorBounce: false,
       arrivedWalk: false
     };
 
@@ -1168,6 +1224,7 @@ export function createPlushPhysics(initial = {}) {
       let ceilImpactSpeed = 0;
       let atRest = false;
 
+      let slidingOnGroundNow = false;
       for (let i = 0; i < subSteps && !atRest; i++) {
         vy += g * subDt;
         x += vx * subDt;
@@ -1260,16 +1317,20 @@ export function createPlushPhysics(initial = {}) {
         const impactVy = Math.max(Math.abs(fallingVyBeforeFrame), events.landingSpeed);
         if (impactVy > 120) {
           events.landed = true;
-          triggerSquash(landingSquash(impactVy), SQ_DURATION_MS);
+          events.floorBounce = true;
+          const sqDepth = impactVy >= 380
+            ? landingSquash(impactVy)
+            : clamp(0.94 - ((impactVy - 120) / 260) * 0.12, 0.82, 0.94);
+          triggerSquash(sqDepth, impactVy >= 380 ? 210 : 170, { impact: true });
           triggeredSquashThisFrame = true;
         }
       }
       if (!triggeredSquashThisFrame && hitCeiling && !prevCeilContact && ceilImpactSpeed > 150) {
-        triggerSquash(landingSquash(ceilImpactSpeed * 0.9), SQ_DURATION_MS);
+        triggerSquash(landingSquash(ceilImpactSpeed * 0.9), SQ_DURATION_MS, { impact: true });
         triggeredSquashThisFrame = true;
       }
       if (!triggeredSquashThisFrame && hitWall && !prevWallContact && wallImpactSpeed > 150) {
-        triggerSquash(landingSquash(wallImpactSpeed * 0.85), SQ_DURATION_MS);
+        triggerSquash(landingSquash(wallImpactSpeed * 0.85), SQ_DURATION_MS, { impact: true });
       }
 
       prevGroundedThrow = (hitFloor || prevGroundedThrow) && nearFloor;
@@ -1279,17 +1340,22 @@ export function createPlushPhysics(initial = {}) {
       const speedNow = Math.hypot(vx, vy);
       const resting = atRest || (g === 0 && speedNow < 15);
       const slidingOnGround = (nearFloor || hitFloor) && Math.abs(vy) < 25;
+      slidingOnGroundNow = Boolean(slidingOnGround && !resting);
 
-      // Smooth eased flight tilt: zero 180-deg upside-down flips, zero 1-frame snap on bounce,
-      // and immediate smooth recovery to upright 0 deg while sliding on the taskbar!
+      // Realistic arc-aligned flight tilt: leans naturally along high arcs, attenuates cleanly on low hops
+      // so Kotone straightens upright before touchdown instead of hovering sideways near the floor!
       if (flightTiltOn && !resting && !slidingOnGround && speedNow > 40) {
+        const heightAboveFloor = Math.max(0, curBounds.maxY - y);
+        const airEnergy = g > 0
+          ? clamp(Math.max(heightAboveFloor / 40, Math.abs(vy) / 280), 0, 1)
+          : 1;
         const leanDir = Math.abs(vx) > 20 ? Math.sign(vx) : facing;
-        const targetTilt = clamp(
-          (vx / 850) * 35 + leanDir * clamp(vy / 1800, -0.35, 0.35) * 18,
-          -48,
-          48
+        const rawTargetTilt = clamp(
+          (vx / 900) * 32 + leanDir * clamp(vy / 1800, -0.35, 0.35) * 16,
+          -44,
+          44
         );
-        tiltDeg = easeTiltDeg(tiltDeg, targetTilt, dt);
+        tiltDeg = easeTiltDeg(tiltDeg, rawTargetTilt * airEnergy, dt);
       } else {
         tiltDeg = easeTiltDeg(tiltDeg, 0, dt);
       }
@@ -1301,6 +1367,7 @@ export function createPlushPhysics(initial = {}) {
         prevGroundedThrow = false;
         prevWallContact = false;
         prevCeilContact = false;
+        slidingOnGroundNow = false;
         mode = 'idle';
       }
     } else if (mode === 'edge_peek') {
@@ -1388,16 +1455,19 @@ export function createPlushPhysics(initial = {}) {
     if (squashAnim) {
       squashAnim.elapsedSec += dt;
       const u = squashAnim.elapsedSec / squashAnim.durationSec;
+      const peakU = squashAnim.impact ? 0.16 : 0.45;
       if (u >= 1) {
         squashAnim = null;
         scaleY = 1;
-      } else if (squashAnim.startScaleY !== 1 && u < 0.45) {
+      } else if (squashAnim.startScaleY !== 1 && u < peakU) {
         // Continuous re-triggered squash: smoothly bridge from currentScaleY to target depth with zero 1-frame snap to 1.0!
-        const p = u / 0.45;
-        const smooth = p * p * (3 - 2 * p);
+        const p = u / peakU;
+        const smooth = squashAnim.impact ? (1 - (1 - p) * (1 - p)) : (p * p * (3 - 2 * p));
         scaleY = squashAnim.startScaleY + (squashAnim.depth - squashAnim.startScaleY) * smooth;
       } else {
-        scaleY = squashScale(u, squashAnim.depth);
+        scaleY = squashAnim.impact
+          ? impactSquashScale(u, squashAnim.depth)
+          : squashScale(u, squashAnim.depth);
       }
     }
     currentScaleY = scaleY;
@@ -1459,6 +1529,7 @@ export function createPlushPhysics(initial = {}) {
       scaleY,
       hopY,
       grounded: isGrounded(),
+      slidingOnGround: Boolean(mode === 'throw' && isGrounded() && Math.abs(vy) < 25),
       edge: nearHorizontalEdge(),
       events
     };

@@ -111,6 +111,25 @@ const EDGE_CLING_STATIC_ACTIONS = new Set([
   'edge_cling_left_open',
   'edge_cling_left_blink'
 ]);
+const EDGE_CLING_ALL_ACTIONS = new Set([
+  'edge_cling',
+  'edge_cling_open',
+  'edge_cling_blink',
+  'edge_cling_left',
+  'edge_cling_left_open',
+  'edge_cling_left_blink'
+]);
+const EDGE_PEEK_MOTION_BLEND_MS = 44;
+const THROW_LANDING_START_SEC = 6.58; // dangle.webm f158: brisk foot-drop & pigtail settle into canonical standing idle
+
+function isEdgePeekPoseTransition(fromAct, toAct) {
+  if (!fromAct || !toAct || fromAct === toAct) return false;
+  const fromCling = EDGE_CLING_ALL_ACTIONS.has(fromAct);
+  const toCling = EDGE_CLING_ALL_ACTIONS.has(toAct);
+  if (fromCling && toCling) return false;
+  return (fromCling && (toAct === 'idle_wave' || toAct === 'idle')) ||
+    (toCling && (fromAct === 'idle_wave' || fromAct === 'idle'));
+}
 
 /**
  * Maps drag-release timestamp on dangle.webm (1.25s..6.00s) to the height-matched landing frame
@@ -137,6 +156,7 @@ function resolveSeamBlendMode(fromAct, toAct, { isInterrupt = false, isCrossFlip
   if (fromAct && toAct && fromAct === toAct) return 'cut';
   if (EDGE_CLING_STATIC_ACTIONS.has(fromAct) && EDGE_CLING_STATIC_ACTIONS.has(toAct)) return 'cut';
   if (isInterrupt) return 'kinetic';
+  if (isEdgePeekPoseTransition(fromAct, toAct)) return 'live';
   if (spec?.blendPolicy === 'cut' || spec?.blendPolicy === 'kinetic' || spec?.blendPolicy === 'live') {
     return spec.blendPolicy;
   }
@@ -220,6 +240,14 @@ function isManualQuietActive() {
     quietState?.manualActive ||
     (presenceMode === 'quiet' && !quietState?.autoActive)
   );
+}
+
+function isAutoOnlyQuietActive() {
+  return Boolean(quietState?.autoActive && !isManualQuietActive());
+}
+
+function isAutoQuietActive() {
+  return Boolean(quietState?.autoActive);
 }
 
 function playSfx(kind, opts = {}) {
@@ -814,6 +842,8 @@ function createPetActor(petCfg, initialPosition) {
   let dangleTouchdownSquashed = false;
   let dangleLandingSeeked = false;
   let dangleLandingStartedAt = 0;
+  let throwLandingStarted = false;
+  let throwFloorKissActive = false;
   let edgePeekNear = false;
   let effectiveEdgePeekHover = false;
   let lastEdgeGreetQuoteAt = 0;
@@ -928,8 +958,14 @@ function createPetActor(petCfg, initialPosition) {
   }
 
   function effectiveAnimationWeights() {
-    if (isQuietActive() || isEdgePeeking()) {
+    if (isEdgePeeking() || isAutoOnlyQuietActive()) {
       return { idle: 100, move: 0, ambient: 0 };
+    }
+    if (isQuietActive()) {
+      // Manual quiet mode = muted + stationary (no wandering), while keeping gentle ambient actions alive!
+      const w = config?.animationWeights || {};
+      const amb = Math.max(0, Math.min(100, Number(w.ambient) || 0));
+      return { idle: Math.max(0, 100 - amb), move: 0, ambient: amb };
     }
     return config?.animationWeights;
   }
@@ -1052,6 +1088,9 @@ function createPetActor(petCfg, initialPosition) {
           isCrossFlip: nextFlipX !== lastAppliedFlipX,
           spec: inst.skin?.actions?.[nextAct] || null
         });
+        const nextBlendDurationMs = nextBlendMode === 'live' && isEdgePeekPoseTransition(endedId, nextAct)
+          ? EDGE_PEEK_MOTION_BLEND_MS
+          : undefined;
         if (check.action === 'idle') {
           const stayLoopStart = (endedId === 'idle' && endMeta?.stayLoop && Number.isFinite(endMeta.nextStartSec))
             ? endMeta.nextStartSec
@@ -1062,6 +1101,7 @@ function createPetActor(petCfg, initialPosition) {
             startSec: stayLoopStart,
             instantReveal: true,
             blendMode: nextBlendMode,
+            blendDurationMs: nextBlendDurationMs,
             flipX: nextFlipX
           });
         } else if (check.action) {
@@ -1070,6 +1110,7 @@ function createPetActor(petCfg, initialPosition) {
             forceLoop: resolveExplicitForceLoop(check.action, check.forceLoop),
             instantReveal: nextBlendMode === 'cut',
             blendMode: nextBlendMode,
+            blendDurationMs: nextBlendDurationMs,
             flipX: nextFlipX
           });
         }
@@ -1504,11 +1545,11 @@ function createPetActor(petCfg, initialPosition) {
     if (!actionId) return;
     spawnActionParticles(actionId);
     if (particlesOnly) return;
-    if (isManual ? isManualQuietActive() : (isQuietActive() || isEdgePeeking())) return;
+    if (!isManual && (isAutoQuietActive() || isEdgePeeking())) return;
     if (isSleepingState()) return;
     const allowAutoQuietBypass = isManual && !isManualQuietActive();
     if (DAILY_MICRO_THEATER_ACTIONS.has(actionId)) {
-      if (!isManual && (!bubble.hidden || inst.isVoiceBusy() || Math.random() > 0.25)) return;
+      if (!isManual && (!bubble.hidden || inst.isVoiceBusy() || Math.random() > 0.35)) return;
       const pair = quotesMod.pickActionMicroQuote?.(actionId, config?.language || 'zh');
       if (pair?.text) {
         inst.sayPair(pair, {
@@ -2010,7 +2051,8 @@ function createPetActor(petCfg, initialPosition) {
     },
     sayPair(pair, opts = {}) {
       if (!pair?.text) return { shown: false, spokeVoice: false };
-      if (isQuietActive() && !opts.bypassQuiet) return { shown: false, spokeVoice: false };
+      // Fullscreen/meeting auto-quiet suppresses unprompted popups; manual quiet shows text subtitles silently (0 audio)!
+      if (isAutoQuietActive() && !opts.bypassQuiet) return { shown: false, spokeVoice: false };
       const forceShow = Boolean(opts.forceShow);
       if (!canShowQuoteBubble({ forceShow })) return { shown: false, spokeVoice: false };
 
@@ -2025,11 +2067,11 @@ function createPetActor(petCfg, initialPosition) {
       const volumeScale = Number.isFinite(opts.volumeScale)
         ? opts.volumeScale
         : (isSleepEntry ? 0.65 : isSleepMumble ? 0.45 : 1);
-      const allowInQuiet = Boolean(opts.bypassQuiet);
+      const allowInQuiet = Boolean(opts.bypassQuiet && !isManualQuietActive());
       const wantVoice = Boolean(
         !opts.silent &&
         !isSleepingSilent &&
-        (!isQuietActive() || allowInQuiet) &&
+        !isQuietActive() &&
         config?.voice?.enabled &&
         config?.voice?.quoteVoiceEnabled !== false &&
         typeof api.speakQuote === 'function'
@@ -2163,7 +2205,7 @@ function createPetActor(petCfg, initialPosition) {
       return { shown: true, spokeVoice: true };
     },
     sayQuote(kind, opts = {}) {
-      if (isQuietActive() && !opts.bypassQuiet) return { shown: false, spokeVoice: false };
+      if (isAutoQuietActive() && !opts.bypassQuiet) return { shown: false, spokeVoice: false };
       const lang = config?.language || 'zh';
       let pair = null;
       if (typeof quotePicker.pickPair === 'function') {
@@ -2217,10 +2259,19 @@ function createPetActor(petCfg, initialPosition) {
     markDangleLandingSeeked: () => { dangleLandingSeeked = true; },
     getDangleLandingStartedAt: () => dangleLandingStartedAt,
     setDangleLandingStartedAt: (ts) => { dangleLandingStartedAt = Number(ts) || 0; },
+    isThrowLandingStarted: () => throwLandingStarted,
+    markThrowLandingStarted: () => { throwLandingStarted = true; },
+    resetThrowLandingState: () => { throwLandingStarted = false; },
+    isThrowFloorKissActive: () => throwFloorKissActive,
+    setThrowFloorKissActive: (v) => { throwFloorKissActive = Boolean(v); },
     resetDangleLandingState: () => {
       dangleTouchdownSquashed = false;
       dangleLandingSeeked = false;
       dangleLandingStartedAt = 0;
+      throwLandingStarted = false;
+      if (physics.getState().mode !== 'throw') {
+        throwFloorKissActive = false;
+      }
     },
     isEdgePeekHover: () => Boolean(edgePeekNear && isEdgePeeking()),
     setEdgePeekProximity,
@@ -2538,6 +2589,8 @@ function createPetActor(petCfg, initialPosition) {
       clearPendingSayAction({ clearDeferredThinking: true });
       brakeVideoWalkIfActive({ withDust: true });
       clearEdgePeekNear();
+      throwLandingStarted = false;
+      throwFloorKissActive = false;
       hitbox.classList.add('dragging');
       if (pointerDown.slingshotMode) {
         hitbox.classList.add('slingshot');
@@ -3655,7 +3708,8 @@ async function boot() {
 
     if (nowQuiet && !wasQuiet) {
       actor?.interruptActiveAudio?.();
-      if (actor && !actor.bubble.hidden && actor.getBubbleSlot?.() !== 'notice') {
+      actor?.brakeVideoWalkIfActive?.({ withDust: false });
+      if (isAutoQuietActive() && actor && !actor.bubble.hidden && actor.getBubbleSlot?.() !== 'notice') {
         actor.hideBubble();
       }
     }
@@ -3738,7 +3792,7 @@ async function boot() {
 
   if (petId === 'main') {
     setTimeout(() => {
-      if (!actor || isQuietActive() || actor.sm.getFlags().sleeping) return;
+      if (!actor || isAutoQuietActive() || actor.sm.getFlags().sleeping) return;
       const welcome = quotesMod.pickWelcomeQuote?.({
         date: new Date(),
         userBirthday: config?.ai?.userBirthday,
@@ -4010,6 +4064,12 @@ async function boot() {
       }
     }
 
+    if (p.events.floorBounce && p.events.landingSpeed > 180) {
+      const bounceScale = Math.max(0.55, Math.min(1.25, p.events.landingSpeed / 950));
+      const dustCount = p.events.landingSpeed >= 650 ? 4 : 2;
+      particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.94, dustCount, { scale: bounceScale });
+    }
+
     if (p.events.impactSpeed > 260) {
       const intensity = Math.max(0, Math.min(1, (p.events.impactSpeed - 260) / 1340));
       if (now - lastBounceSfxAt > 90) {
@@ -4044,6 +4104,56 @@ async function boot() {
     const isVideoWalking = Boolean(actor.getVideoWalk());
     const curPlayedAct = actor.animPlayer.getCurrentAction();
     const hasIdleVideo = Boolean(actor.skin?.actions?.idle?.mode === 'video');
+
+    if (prevPhysicsMode !== 'throw' && p.mode === 'throw') {
+      actor.resetThrowLandingState?.();
+      actor.setThrowFloorKissActive?.(true);
+    } else if (p.mode === 'throw') {
+      actor.setThrowFloorKissActive?.(true);
+      // Once bouncing finishes and Kotone enters her final low-speed ground skid (non-dizzy),
+      // drop her feet straight onto the taskbar using pre-parked dangle@6.58s so landing flows seamlessly!
+      if (
+        p.slidingOnGround &&
+        Math.abs(p.vx) < 280 &&
+        !actor.sm.getFlags().pendingImpact &&
+        !actor.isThrowLandingStarted?.() &&
+        actor.animPlayer.getCurrentAction?.() === 'dangle'
+      ) {
+        const dProgThrow = actor.animPlayer.getVideoProgress?.('dangle');
+        if (dProgThrow && Number.isFinite(dProgThrow.duration) && dProgThrow.currentTime < THROW_LANDING_START_SEC - 0.04) {
+          actor.markThrowLandingStarted?.();
+          actor.animPlayer.seekCurrentTo?.(THROW_LANDING_START_SEC);
+        }
+      }
+    } else if (prevPhysicsMode === 'throw' && p.mode === 'idle') {
+      // Non-dizzy throw settled: keep dangle playing through its natural foot-plant & pigtail settle outro
+      // BEFORE sm.resolve() runs so she NEVER hard-teleports 1 frame from mid-air dangle to standing idle!
+      if (!actor.sm.getFlags().pendingImpact && !actor.isSleepingState?.()) {
+        const dProgEnd = actor.animPlayer.getCurrentAction?.() === 'dangle'
+          ? actor.animPlayer.getVideoProgress?.('dangle')
+          : null;
+        if (dProgEnd && Number.isFinite(dProgEnd.duration)) {
+          let remMs;
+          if (!actor.isThrowLandingStarted?.() && dProgEnd.currentTime < THROW_LANDING_START_SEC - 0.04) {
+            actor.markThrowLandingStarted?.();
+            actor.animPlayer.seekCurrentTo?.(THROW_LANDING_START_SEC);
+            remMs = Math.max(400, (dProgEnd.duration - THROW_LANDING_START_SEC) * 1000);
+          } else {
+            remMs = Math.max(0, (dProgEnd.duration - dProgEnd.currentTime) * 1000);
+          }
+          actor.markDangleLandingSeeked?.();
+          actor.setDangleLandingStartedAt?.(now);
+          const settleRes = actor.sm.onThrowSettled?.({ dangleRemainingMs: remMs });
+          if (!settleRes?.landingRecovery) {
+            actor.markNextTransition?.({ blendMode: 'live', targetAct: 'idle' });
+            particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.9 });
+          }
+        } else {
+          actor.markNextTransition?.({ blendMode: 'live', targetAct: 'idle' });
+          particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.9 });
+        }
+      }
+    }
 
     const edgePeekSide = actor.getEdgePeekSide(p);
     if (!edgePeekSide) {
@@ -4081,6 +4191,7 @@ async function boot() {
 
     if (resolved.flushedImpact) {
       const fi = resolved.flushedImpact;
+      actor.setThrowFloorKissActive?.(false);
       actor.markNextTransition?.({ blendMode: 'kinetic', useInteractStart: true, targetAct: fi.action });
       const hasDizzyBeats = Boolean(actor.skin?.actions?.[fi.action]?.beats?.length);
       if (!hasDizzyBeats) {
@@ -4090,10 +4201,6 @@ async function boot() {
       if (fi.quoteKind) {
         actor.sayQuote(fi.quoteKind, { force: true, bypassQuiet: !isManualQuietActive(), hasAnimation: true });
       }
-    } else if (prevPhysicsMode === 'throw' && p.mode === 'idle') {
-      // Gentle throw touchdown without dizzy impact: tactile foot dust + kinetic handoff into standing idle
-      actor.markNextTransition?.({ blendMode: 'kinetic', targetAct: 'idle' });
-      particles.spawn('brake_dust', margins.l + sz / 2, margins.t + sz * 0.90, 3, { scale: 0.9 });
     }
     prevPhysicsMode = p.mode;
 
@@ -4146,6 +4253,9 @@ async function boot() {
       isCrossFlip,
       spec: targetSpec
     });
+    const blendDurationMs = blendMode === 'live' && isEdgePeekPoseTransition(curPlayedAct, targetAct)
+      ? EDGE_PEEK_MOTION_BLEND_MS
+      : undefined;
     let resolvedStartSec;
     if (targetAct === 'dangle' && !shouldContinueCurrent) {
       resolvedStartSec = dangleSpec?.startSec;
@@ -4153,7 +4263,7 @@ async function boot() {
       resolvedStartSec = 0.25;
     } else if (
       isSwitchingAct &&
-      (transitionMeta?.useInteractStart || oneShotChanged) &&
+      (transitionMeta?.useInteractStart || oneShotChanged || resolved.edgePeekGreeting) &&
       Number.isFinite(targetSpec?.interactStartSec) &&
       targetSpec.interactStartSec > 0
     ) {
@@ -4166,24 +4276,45 @@ async function boot() {
       fastReveal: inAirDangle,
       instantReveal: fromTurn || blendMode === 'cut' || blendMode === 'kinetic',
       blendMode,
+      blendDurationMs,
       flipX: targetFlipX,
       notifyReady: actor.getHoldTurnFlip(),
       startSec: resolvedStartSec,
       holdLoop: targetAct === 'dangle'
-        ? (inAirDangle ? (dangleSpec?.holdLoop || null) : null)
+        ? (inAirDangle && !actor.isThrowLandingStarted?.() ? (dangleSpec?.holdLoop || null) : null)
         : (targetSpec?.holdLoop || null)
     });
     actor.animPlayer.tickHoldLoop();
 
     // Hot-interrupt slot pre-parking:
     //   - Calm idle pre-parks dangle@startSec (0ms pickup!)
+    //   - Edge-peek rest pre-parks idle_wave@interactStartSec (0ms instant wave summon!)
     //   - Active aerial drag pre-parks dangle@holdEnd (0ms gentle drop landing!)
+    //   - Active throw flight pre-parks dangle@6.58s (0ms foot-plant landing!) or bounce_dizzy@0.50s (when heavy impact armed!)
     const holdEndSec = Array.isArray(dangleSpec?.holdLoop) ? Number(dangleSpec.holdLoop[1]) : 6.0;
     if (targetAct === 'idle' && p.mode === 'idle' && !resolved.sleeping && !edgePeekSide && !actor.animPlayer.isNearTransition?.()) {
       actor.animPlayer.preParkHotAction?.('dangle', Number.isFinite(dangleSpec?.startSec) ? dangleSpec.startSec : 1.25);
+    } else if (edgePeekSide && !edgePeekHover && !resolved.sleeping && !actor.animPlayer.isNearTransition?.()) {
+      const waveSpec = actor.skin?.actions?.idle_wave;
+      if (waveSpec?.mode === 'video') {
+        const waveStart = Number.isFinite(waveSpec.interactStartSec) && waveSpec.interactStartSec > 0
+          ? waveSpec.interactStartSec
+          : 1.0;
+        actor.animPlayer.preParkHotAction?.('idle_wave', waveStart);
+      }
     } else if (targetAct === 'dangle' && inAirDangle) {
       const airDangleProg = actor.animPlayer.getVideoProgress?.('dangle');
-      if (airDangleProg && Number.isFinite(airDangleProg.currentTime) && airDangleProg.currentTime >= 1.55) {
+      if (p.mode === 'throw') {
+        if (actor.sm.getFlags().pendingImpact === 'bounce_dizzy') {
+          const dizzySpec = actor.skin?.actions?.bounce_dizzy;
+          const dizzyStart = Number.isFinite(dizzySpec?.interactStartSec) && dizzySpec.interactStartSec > 0
+            ? dizzySpec.interactStartSec
+            : 0.5;
+          actor.animPlayer.preParkHotAction?.('bounce_dizzy', dizzyStart);
+        } else if (!actor.isThrowLandingStarted?.() && airDangleProg && Number.isFinite(airDangleProg.currentTime) && airDangleProg.currentTime >= 1.55) {
+          actor.animPlayer.preParkHotAction?.('dangle', THROW_LANDING_START_SEC);
+        }
+      } else if (airDangleProg && Number.isFinite(airDangleProg.currentTime) && airDangleProg.currentTime >= 1.55) {
         actor.animPlayer.preParkHotAction?.('dangle', Number.isFinite(holdEndSec) ? holdEndSec : 6.0);
       }
     }
@@ -4207,8 +4338,15 @@ async function boot() {
       actor.resetDangleLandingState?.();
       voiceSyncedClipKey = '';
     } else if (p.mode === 'throw') {
-      desiredRate = 1.0 + Math.min(flightSpeed / 1400, 1) * 0.75;
-      actor.resetDangleLandingState?.();
+      if (actor.isThrowLandingStarted?.()) {
+        const dProgSlide = actor.animPlayer.getVideoProgress?.('dangle');
+        desiredRate = (dProgSlide && Number.isFinite(dProgSlide.currentTime) && dProgSlide.currentTime >= 7.10)
+          ? 0.85
+          : 1.35;
+      } else {
+        desiredRate = 1.0 + Math.min(flightSpeed / 1400, 1) * 0.75;
+        actor.resetDangleLandingState?.();
+      }
       voiceSyncedClipKey = '';
     } else if (isVideoWalking && vw) {
       if (Number.isFinite(vw.playbackRate) && vw.playbackRate > 0) {
@@ -4415,7 +4553,34 @@ async function boot() {
     const sy = p.scaleY * slingScaleY * (1 + breath);
     const poutJitter = (targetAct === 'pout' && !videoActive) ? Math.sin(now / 28) * 2.5 : 0;
     const cheerBounce = (targetAct === 'idol_cheer' && !videoActive) ? -Math.abs(Math.sin(now / 145)) * 7 : 0;
-    const visualHopY = p.hopY;
+
+    // Align aerial dangle shoes cleanly onto the taskbar during throw bounces & landing recovery
+    // (dangle [4.0..6.45] lifts shoes ~24px above standing bY=505; smoothly ramps to 0 by 6.79s as video feet plant!)
+    const areaNowForFloor = actor.physics.getCurrentArea();
+    const heightAboveFloorNow = Math.max(0, (areaNowForFloor.y + areaNowForFloor.height - sz) - p.y);
+    let throwFloorKissY = 0;
+    if (actor.isThrowFloorKissActive?.()) {
+      if (targetAct === 'dangle' && videoActive) {
+        const dTimeKiss = actor.animPlayer.getPresentedMediaTime?.('dangle') ?? actor.animPlayer.getVideoProgress?.('dangle')?.currentTime;
+        let shoeLiftRatio = 1;
+        if (Number.isFinite(dTimeKiss)) {
+          if (dTimeKiss < 1.35) shoeLiftRatio = 0;
+          else if (dTimeKiss < 3.00) shoeLiftRatio = Math.min(1, (dTimeKiss - 1.35) / 1.65);
+          else if (dTimeKiss <= 6.45) shoeLiftRatio = 1;
+          else if (dTimeKiss < 6.79) shoeLiftRatio = Math.max(0, 1 - (dTimeKiss - 6.45) / 0.34);
+          else shoeLiftRatio = 0;
+        }
+        const rawNear = Math.max(0, Math.min(1, 1 - heightAboveFloorNow / (sz * 0.45)));
+        const smoothNear = rawNear * rawNear * (3 - 2 * rawNear);
+        throwFloorKissY = smoothNear * shoeLiftRatio * (sz * 0.105);
+        if (p.mode !== 'throw' && shoeLiftRatio <= 0.001) {
+          actor.setThrowFloorKissActive?.(false);
+        }
+      } else if (p.mode !== 'throw') {
+        actor.setThrowFloorKissActive?.(false);
+      }
+    }
+    const visualHopY = p.hopY + throwFloorKissY;
 
     const tiltDeg = Number.isFinite(p.tiltDeg) ? p.tiltDeg : (Number.isFinite(p.tilt) ? p.tilt : 0);
 

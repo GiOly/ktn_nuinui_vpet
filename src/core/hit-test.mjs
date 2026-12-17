@@ -6,6 +6,52 @@
 
 export const DEFAULT_ALPHA_THRESHOLD = 24;
 
+// Tight edge-peek hover trigger around Kotone's visible peeking body (CSS px at default 220px size),
+// paired with wider exit hysteresis covering her 22-deg leaned-out head/waving hand so interaction never jitters.
+export const EDGE_PROXIMITY_ENTER_PAD_X = 14;
+export const EDGE_PROXIMITY_ENTER_PAD_Y = 10;
+export const EDGE_PROXIMITY_EXIT_PAD_X = 76;
+export const EDGE_PROXIMITY_EXIT_PAD_Y = 42;
+const EDGE_PROXIMITY_REF_RECT_H = 189; // 220 * (1 - 0.14)
+
+export function isCursorInEdgeProximityHalo({
+  cursor,
+  bounds,
+  hitRect = null,
+  scale = 1,
+  wasNear = false
+} = {}) {
+  if (!cursor || !bounds) return false;
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  let rectLeft;
+  let rectTop;
+  let rectRight;
+  let rectBottom;
+  let sizeRatio = 1;
+  if (hitRect && hitRect.width > 0 && hitRect.height > 0) {
+    rectLeft = bounds.x + hitRect.x * s;
+    rectTop = bounds.y + hitRect.y * s;
+    rectRight = rectLeft + hitRect.width * s;
+    rectBottom = rectTop + hitRect.height * s;
+    sizeRatio = Math.max(0.7, Math.min(1.6, hitRect.height / EDGE_PROXIMITY_REF_RECT_H));
+  } else {
+    rectLeft = bounds.x;
+    rectTop = bounds.y;
+    rectRight = bounds.x + bounds.width;
+    rectBottom = bounds.y + bounds.height;
+  }
+  const basePadX = wasNear ? EDGE_PROXIMITY_EXIT_PAD_X : EDGE_PROXIMITY_ENTER_PAD_X;
+  const basePadY = wasNear ? EDGE_PROXIMITY_EXIT_PAD_Y : EDGE_PROXIMITY_ENTER_PAD_Y;
+  const padX = Math.round(basePadX * sizeRatio) * s;
+  const padY = Math.round(basePadY * sizeRatio) * s;
+  return (
+    cursor.x >= rectLeft - padX &&
+    cursor.x <= rectRight + padX &&
+    cursor.y >= rectTop - padY &&
+    cursor.y <= rectBottom + padY
+  );
+}
+
 export const PET_HITBOX_INSETS = Object.freeze({
   standing: Object.freeze({ insetX: 0.17, insetY: 0.12, cornerRadius: 0.22 }),
   sleeping: Object.freeze({ insetX: 0.19, insetY: 0.14, cornerRadius: 0.24 }),

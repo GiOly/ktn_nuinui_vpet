@@ -5,7 +5,22 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { rollNextWeightedAnimation } from '../src/core/animation-scheduler.mjs';
-import { createPlushPhysics } from '../src/core/physics.mjs';
+import {
+  computePetHitRect,
+  isCursorInEdgeProximityHalo,
+  EDGE_PROXIMITY_ENTER_PAD_X,
+  EDGE_PROXIMITY_ENTER_PAD_Y,
+  EDGE_PROXIMITY_EXIT_PAD_X,
+  EDGE_PROXIMITY_EXIT_PAD_Y
+} from '../src/core/hit-test.mjs';
+import {
+  createPlushPhysics,
+  EDGE_PEEK_DEFAULT_EXPOSURE,
+  EDGE_PEEK_HOVER_EXPOSURE,
+  GROUND_BOUNCE_STOP_VY,
+  MIN_FLOOR_REBOUND_VY,
+  resolveContact
+} from '../src/core/physics.mjs';
 import { loadCasualSkinPack, loadSkinPack } from '../src/core/skin-loader.mjs';
 import { createStateMachine } from '../src/core/state-machine.mjs';
 import { createAnimPlayer } from '../src/renderer/anim-player.mjs';
@@ -717,4 +732,311 @@ test('Wave 4: idle stayLoop [1.292, 5.167] loops continuously without keyframe f
   } finally {
     player.destroy();
   }
+});
+
+test('Wave 5: tight edge-peek proximity halo, instant pre-parked wave@1.0s & ghost-free 44ms motion blend', async () => {
+  // 5a. Tight proximity enter halo & tilted-head exit hysteresis (both edges + DPI scaling)
+  assert.ok(EDGE_PROXIMITY_ENTER_PAD_X <= 20, `enter padX must stay tight (<=20px), got ${EDGE_PROXIMITY_ENTER_PAD_X}`);
+  assert.ok(EDGE_PROXIMITY_ENTER_PAD_Y <= 16, `enter padY must stay tight (<=16px), got ${EDGE_PROXIMITY_ENTER_PAD_Y}`);
+  assert.ok(EDGE_PROXIMITY_EXIT_PAD_X >= 64 && EDGE_PROXIMITY_EXIT_PAD_X <= 96);
+  assert.ok(EDGE_PROXIMITY_EXIT_PAD_Y >= 32 && EDGE_PROXIMITY_EXIT_PAD_Y <= 60);
+
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  const sz = 220;
+  const margins = { l: 198, r: 198, t: 320, b: 150 };
+  const rightPeekX = area.width - Math.round(sz * EDGE_PEEK_DEFAULT_EXPOSURE); // 1819
+  const rightPeekY = 400;
+  const rightHit = computePetHitRect({ margins, size: sz, posture: 'edge_peek', edgePeekSide: 'right', x: rightPeekX, area });
+  const rightBounds = { x: rightPeekX - margins.l, y: rightPeekY - margins.t, width: sz + margins.l + margins.r, height: sz + margins.t + margins.b };
+  const rightBodyLeft = rightBounds.x + rightHit.x; // ~1858.6
+  const rightBodyTop = rightBounds.y + rightHit.y;  // ~430.8
+  const rightBodyMidY = rightBodyTop + rightHit.height / 2;
+
+  // Far desktop cursor (45px / 110px away from peeking body) must NOT summon Kotone
+  assert.equal(
+    isCursorInEdgeProximityHalo({ cursor: { x: rightBodyLeft - 110, y: rightBodyMidY }, bounds: rightBounds, hitRect: rightHit, scale: 1, wasNear: false }),
+    false,
+    'cursor 110px away must NOT summon edge-peeking Kotone'
+  );
+  assert.equal(
+    isCursorInEdgeProximityHalo({ cursor: { x: rightBodyLeft - 45, y: rightBodyMidY }, bounds: rightBounds, hitRect: rightHit, scale: 1, wasNear: false }),
+    false,
+    'cursor 45px away must NOT summon edge-peeking Kotone'
+  );
+  assert.equal(
+    isCursorInEdgeProximityHalo({ cursor: { x: rightBodyLeft + 10, y: rightBodyTop - 35 }, bounds: rightBounds, hitRect: rightHit, scale: 1, wasNear: false }),
+    false,
+    'cursor 35px above peeking head must NOT summon Kotone'
+  );
+  // Approaching right beside her peeking silhouette (10px outside r0) MUST summon cleanly
+  assert.equal(
+    isCursorInEdgeProximityHalo({ cursor: { x: rightBodyLeft - 10, y: rightBodyMidY }, bounds: rightBounds, hitRect: rightHit, scale: 1, wasNear: false }),
+    true,
+    'cursor right beside peeking body (10px) must summon Kotone'
+  );
+
+  // Once leaned out (74% exposure + 22-deg tilt), exit hysteresis keeps her out while hovering her tilted head (~55px past r0)
+  const rightHoverX = area.width - Math.round(sz * EDGE_PEEK_HOVER_EXPOSURE);
+  const rightHoverHit = computePetHitRect({ margins, size: sz, posture: 'edge_peek', edgePeekSide: 'right', x: rightHoverX, area });
+  const rightHoverBounds = { x: rightHoverX - margins.l, y: rightPeekY - margins.t, width: rightBounds.width, height: rightBounds.height };
+  const hoverBodyLeft = rightHoverBounds.x + rightHoverHit.x;
+  assert.equal(
+    isCursorInEdgeProximityHalo({ cursor: { x: hoverBodyLeft - 55, y: rightBodyMidY }, bounds: rightHoverBounds, hitRect: rightHoverHit, scale: 1, wasNear: true }),
+    true,
+    'hovering leaned-out tilted head must stay inside exit hysteresis'
+  );
+  assert.equal(
+    isCursorInEdgeProximityHalo({ cursor: { x: hoverBodyLeft - 110, y: rightBodyMidY }, bounds: rightHoverBounds, hitRect: rightHoverHit, scale: 1, wasNear: true }),
+    false,
+    'moving clearly away (110px past leaned-out body) must cleanly retract Kotone'
+  );
+
+  // DPI scale = 1.25 preserves proportional enter/exit bounds
+  assert.equal(
+    isCursorInEdgeProximityHalo({
+      cursor: { x: rightBounds.x + rightHit.x * 1.25 - 40 * 1.25, y: rightBounds.y + (rightHit.y + 80) * 1.25 },
+      bounds: rightBounds,
+      hitRect: rightHit,
+      scale: 1.25,
+      wasNear: false
+    }),
+    false,
+    '40 CSS px away at 125% DPI must NOT summon Kotone'
+  );
+
+  // 5b. casual skin.json metadata for instant wave@1.0s and live retract blends
+  const casualSkin = loadSkinPack(join(PROJECT_ROOT, 'skins'), 'casual');
+  assert.equal(casualSkin.actions.idle_wave?.interactStartSec, 1.0, 'idle_wave interactStartSec must skip frozen intro to keyframe f24 (1.0s)');
+  assert.equal(casualSkin.actions.edge_cling_open?.blendPolicy, 'live', 'edge_cling_open must allow live blend on video -> cling retract');
+  assert.equal(casualSkin.actions.edge_cling_left_open?.blendPolicy, 'live', 'edge_cling_left_open must allow live blend on video -> cling retract');
+  assert.equal(casualSkin.actions.edge_cling_blink?.blendPolicy, 'cut', 'edge_cling_blink must keep crisp 0ms eyelid cut');
+  assert.equal(casualSkin.actions.edge_cling_left_blink?.blendPolicy, 'cut', 'edge_cling_left_blink must keep crisp 0ms eyelid cut');
+
+  // 5c. State machine re-waves reliably after retracting (short 250ms debounce instead of 1500ms lockout)
+  let clockMs = 10_000;
+  const sm = createStateMachine({ skin: casualSkin, clock: () => clockMs, random: () => 0.5 });
+  assert.equal(sm.resolve({ edgePeekSide: 'right', edgePeekHover: false, walking: false, thrown: false, facing: -1 }).action, 'edge_cling_open');
+  assert.equal(sm.resolve({ edgePeekSide: 'right', edgePeekHover: true, walking: false, thrown: false, facing: -1 }).action, 'idle_wave');
+  sm.resolve({ edgePeekSide: 'right', edgePeekHover: false, walking: false, thrown: false, facing: -1 });
+  clockMs += 350;
+  const reGreet = sm.resolve({ edgePeekSide: 'right', edgePeekHover: true, walking: false, thrown: false, facing: -1 });
+  assert.equal(reGreet.action, 'idle_wave', 're-summoning after full retract (>250ms) must immediately wave again');
+  assert.equal(reGreet.edgePeekGreeting, true);
+
+  // 5d. anim-player supports blendDurationMs motion-coupled live blend + warm hotCue slot reuse after showImage
+  function makeMockVid(name, duration = 6.0) {
+    const listeners = new Map();
+    let _src = '';
+    let _ct = 0;
+    const pendingRvfc = [];
+    return {
+      name,
+      hidden: true,
+      muted: true,
+      loop: false,
+      paused: true,
+      ended: false,
+      readyState: 4,
+      videoWidth: 960,
+      videoHeight: 540,
+      duration,
+      style: { transition: '', opacity: '' },
+      classList: { add() {}, remove() {}, contains: () => false },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      emit(type) { for (const fn of [...(listeners.get(type) || [])]) fn(); },
+      get src() { return _src; },
+      set src(v) { _src = v; },
+      load() { queueMicrotask(() => this.emit('loadeddata')); },
+      get currentTime() { return _ct; },
+      set currentTime(v) { _ct = v; queueMicrotask(() => this.emit('seeked')); },
+      play() { this.paused = false; this.ended = false; return Promise.resolve(); },
+      pause() { this.paused = true; },
+      requestVideoFrameCallback(cb) { pendingRvfc.push(cb); return pendingRvfc.length; },
+      cancelVideoFrameCallback() {},
+      flushRvfc(mediaTime = _ct) {
+        const list = pendingRvfc.splice(0, pendingRvfc.length);
+        for (const cb of list) {
+          cb(performance.now(), { mediaTime });
+        }
+      }
+    };
+  }
+
+  const drawOps = [];
+  const mockCanvas = {
+    width: 960,
+    height: 540,
+    hidden: true,
+    getContext: () => ({
+      _op: 'source-over',
+      _a: 1,
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      clearRect() {},
+      set globalCompositeOperation(v) { this._op = v; },
+      set globalAlpha(v) { this._a = v; },
+      drawImage(src) { drawOps.push({ src: src?.name || src?.src || 'img', op: this._op, a: this._a }); }
+    })
+  };
+  const dummy = { hidden: true, src: '', innerHTML: '', classList: { toggle() {}, remove() {} }, getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const vA = makeMockVid('vA', 6.0);
+  const vB = makeMockVid('vB', 6.0);
+  const origImage = globalThis.Image;
+  const origCreateImageBitmap = globalThis.createImageBitmap;
+  globalThis.Image = class FakeImage {
+    set src(u) {
+      this._src = u;
+      this.naturalWidth = 960;
+      this.naturalHeight = 540;
+      queueMicrotask(() => this.onload?.());
+    }
+    get src() { return this._src; }
+  };
+  globalThis.createImageBitmap = undefined;
+
+  const player = createAnimPlayer({
+    videoA: vA,
+    videoB: vB,
+    videoCanvas: mockCanvas,
+    imageEl: { ...dummy },
+    sheetCanvas: { ...dummy },
+    proceduralEl: { ...dummy }
+  });
+
+  try {
+    player.setSkin({
+      id: 'edge-peek-wave-test',
+      actions: {
+        edge_cling_open: { mode: 'image', imageUrl: 'file:///edge_cling_open.png', loop: true, aspect: '16:9', blendPolicy: 'live' },
+        idle_wave: { mode: 'video', videoUrl: 'file:///idle_wave.webm', loop: false, durationMs: 6042, interactStartSec: 1.0, blendPolicy: 'kinetic' }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    player.setAction('edge_cling_open', { forceLoop: true, blendMode: 'cut', flipX: 1 });
+    assert.equal(player.preParkHotAction('idle_wave', 1.0), true, 'must pre-park idle_wave@1.0s while clinging');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(Math.abs(vB.currentTime - 1.0) < 0.01, 'hotCue must seek standby to 1.0s');
+
+    // Summon -> live-to-live image-to-video motion blend (overrides idle_wave kinetic policy!)
+    drawOps.length = 0;
+    player.setAction('idle_wave', { forceLoop: false, startSec: 1.0, blendMode: 'live', blendDurationMs: 44, flipX: 1 });
+    vB.flushRvfc(1.0);
+    assert.equal(drawOps.some((d) => d.op === 'lighter'), true, 'edge_cling_open -> idle_wave must run live-to-live canvas blend');
+    const incomingOp = drawOps.find((d) => d.op === 'lighter');
+    assert.ok(incomingOp.a >= 0.30 && incomingOp.a <= 0.45, `motion blend initial weight should start smoothly (~0.32), got ${incomingOp.a}`);
+
+    // Wait for 44ms blend to complete, then retract back to edge_cling_open with live blend
+    await new Promise((r) => setTimeout(r, 65));
+    drawOps.length = 0;
+    player.setAction('edge_cling_open', { forceLoop: true, blendMode: 'live', blendDurationMs: 44, flipX: 1 });
+    assert.equal(drawOps.some((d) => d.op === 'lighter'), true, 'idle_wave -> edge_cling_open retract must run live video-to-image blend');
+
+    // After retract blend retires outgoing video, preParkHotAction('idle_wave', 1.0) succeeds cleanly again
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(player.preParkHotAction('idle_wave', 1.0), true, 'must re-park idle_wave@1.0s after retract finishes');
+  } finally {
+    player.destroy();
+    globalThis.Image = origImage;
+    globalThis.createImageBitmap = origCreateImageBitmap;
+  }
+
+  // 5e. app.mjs & window-manager.mjs wiring contracts
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+  assert.match(wmSrc, /isCursorInEdgeProximityHalo\(/, 'window-manager must delegate edge proximity check to isCursorInEdgeProximityHalo');
+  assert.match(appSrc, /EDGE_PEEK_MOTION_BLEND_MS\s*=\s*44/, 'app.mjs must define 44ms ghost-free edge-peek motion blend');
+  assert.match(appSrc, /resolved\.edgePeekGreeting/, 'app.mjs must apply interactStartSec on resolved.edgePeekGreeting');
+  assert.match(appSrc, /preParkHotAction\?\.\('idle_wave'/, 'app.mjs must pre-park idle_wave in hotCue while edge-peeking');
+});
+
+test('Wave 6: realistic plush ground bounce physics, on-contact squash & zero-teleport non-dizzy throw landing outro', () => {
+  // 6a. Coulomb floor-bounce grip sheds horizontal velocity on genuine impacts while keeping gentle slides smooth
+  assert.ok(GROUND_BOUNCE_STOP_VY >= 280, `GROUND_BOUNCE_STOP_VY must prevent 1-4px micro-hops, got ${GROUND_BOUNCE_STOP_VY}`);
+  assert.ok(MIN_FLOOR_REBOUND_VY >= 120, `MIN_FLOOR_REBOUND_VY must enforce visible bounces, got ${MIN_FLOOR_REBOUND_VY}`);
+
+  const slamContact = resolveContact(750, 1100, 'floor', 0.42, 2.5, 1 / 240);
+  assert.ok(slamContact.vy < -350, `heavy floor hit must still rebound cleanly, got vy=${slamContact.vy}`);
+  assert.ok(slamContact.vx < 550 && slamContact.vx > 260, `floor impact must shed realistic horizontal speed without dead-stopping, got vx=${slamContact.vx}`);
+
+  const microHop = resolveContact(250, 220, 'floor', 0.42, 2.5, 1 / 60);
+  assert.equal(microHop.vy, 0, 'weak floor tap (< GROUND_BOUNCE_STOP_VY) must absorb cleanly with zero micro-jitter');
+
+  // 6b. Medium throw trajectory: realistic 1-2 bounces, instant on-contact squash (<= 40ms!), short skid (< 0.7s) & upright settle
+  const phys = createPlushPhysics({ x: 600, y: 400, size: 220, workArea: { x: 0, y: 0, width: 1920, height: 1040 } });
+  phys.launch(750, -500, { uncapped: true });
+  let floorBounces = 0;
+  let firstBounceScaleY = 1;
+  let firstBounceNextScaleY = 1;
+  let sawSliding = false;
+  let skidFrames = 0;
+  let settledFrame = -1;
+  let prevWasFirstBounce = false;
+  let lastSt = null;
+  for (let f = 1; f <= 240; f++) {
+    const st = phys.step(1 / 60);
+    lastSt = st;
+    if (prevWasFirstBounce) {
+      firstBounceNextScaleY = st.scaleY;
+      prevWasFirstBounce = false;
+    }
+    if (st.events.floorBounce) {
+      floorBounces += 1;
+      if (floorBounces === 1) {
+        firstBounceScaleY = st.scaleY;
+        prevWasFirstBounce = true;
+      }
+    }
+    if (st.slidingOnGround) {
+      sawSliding = true;
+      skidFrames += 1;
+    }
+    if (st.mode === 'idle') {
+      settledFrame = f;
+      break;
+    }
+  }
+  assert.ok(settledFrame > 0 && settledFrame < 170, `medium throw should settle crisply (<2.8s), got frame=${settledFrame}`);
+  assert.ok(floorBounces >= 1 && floorBounces <= 3, `expected 1-3 realistic plush bounces (no zombie jitter), got ${floorBounces}`);
+  assert.ok(Math.min(firstBounceScaleY, firstBounceNextScaleY) < 0.85, `impact squash must compress ON contact (<=32ms), got (${firstBounceScaleY}, ${firstBounceNextScaleY})`);
+  assert.equal(sawSliding, true, 'medium throw should expose slidingOnGround for final skid foot-plant');
+  assert.ok(skidFrames / 60 < 0.75, `ground skid must be crisp (<0.75s, not 1.4s ice skating), got ${(skidFrames / 60).toFixed(2)}s`);
+  assert.ok(Math.abs(lastSt.tiltDeg) < 2, `settled pet must stand upright, got tilt=${lastSt.tiltDeg}`);
+
+  // 6c. State-machine onThrowSettled continues dangle recovery on non-dizzy throws, yields to bounce_dizzy & tap preemption
+  const sm = createStateMachine({ skin: loadSkinPack(join(PROJECT_ROOT, 'skins'), 'casual') });
+  assert.equal(sm.resolve({ thrown: true, flightSpeed: 500 }).action, 'dangle');
+  const nonDizzyRes = sm.onThrowSettled({ dangleRemainingMs: 1450 });
+  assert.equal(nonDizzyRes.landingRecovery, true, 'non-dizzy throw settle must continue dangle landing outro');
+  const recovering = sm.resolve({ thrown: false, hasIdleVideo: true });
+  assert.equal(recovering.action, 'dangle', 'must NOT flash-cut straight to idle on non-dizzy throw settle');
+  assert.equal(recovering.continueCurrent, true);
+  assert.equal(recovering.dangleLanding, true);
+
+  // Tapping during post-throw recovery preempts immediately into interactive reaction
+  const tapInterrupt = sm.onTap(['happy_pat', 'idle_wave'], { zone: 'head' });
+  assert.ok(tapInterrupt.action === 'happy_pat' || tapInterrupt.action === 'idle_wave');
+  sm.onClipEnded(tapInterrupt.action);
+
+  // Heavy throw with pending bounce_dizzy must NOT be blocked by onThrowSettled
+  sm.onImpact(1500, ['bounce_dizzy'], { airborne: true, enabled: true });
+  const dizzyBlocked = sm.onThrowSettled({ dangleRemainingMs: 1450 });
+  assert.equal(dizzyBlocked.landingRecovery, false, 'pending bounce_dizzy must take precedence over dangle landing outro');
+  const flushed = sm.resolve({ thrown: false, hasIdleVideo: true });
+  assert.equal(flushed.action, 'bounce_dizzy');
+
+  // 6d. app.mjs wiring contracts for throw landing outro, hot pre-parking, bounce dust & shoe-to-taskbar alignment
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  assert.match(appSrc, /THROW_LANDING_START_SEC\s*=\s*6\.58/, 'app.mjs must define THROW_LANDING_START_SEC=6.58');
+  assert.match(appSrc, /actor\.sm\.onThrowSettled\?\.\(/, 'app.mjs must invoke sm.onThrowSettled before sm.resolve on non-dizzy throw settle');
+  assert.match(appSrc, /preParkHotAction\?\.\('dangle',\s*THROW_LANDING_START_SEC\)/, 'app.mjs must pre-park dangle@6.58s during throw flight');
+  assert.match(appSrc, /preParkHotAction\?\.\('bounce_dizzy'/, 'app.mjs must pre-park bounce_dizzy when heavy impact is deferred');
+  assert.match(appSrc, /p\.events\.floorBounce/, 'app.mjs must emit floor-bounce dust on real ground impacts');
+  assert.match(appSrc, /throwFloorKissY/, 'app.mjs must align aerial dangle shoes to taskbar during bounces and landing');
 });

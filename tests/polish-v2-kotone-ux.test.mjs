@@ -118,9 +118,9 @@ test('Polish v2 #1: Kotone IP fidelity guard (zero 藤田琴音/琴音酱/くだ
   }
   assert.deepEqual(violations, [], `IP fidelity violations found: ${violations.join('; ')}`);
 
-  // quotes.mjs: check ～っす ratio across all slimmed built-in JP lines
+  // quotes.mjs: check ～っす ratio across all built-in JP lines
   const precacheEntries = getPrecacheQuoteEntries();
-  assert.equal(precacheEntries.length, 68, 'expected 68 canonical pure-companion built-in JP lines');
+  assert.equal(precacheEntries.length, 100, 'expected 100 canonical pure-companion built-in JP lines');
   const quotesSsuCount = precacheEntries.filter((e) => /っす/.test(e.text)).length;
   const quotesSsuRatio = quotesSsuCount / precacheEntries.length;
   assert.ok(
@@ -146,9 +146,9 @@ test('Polish v2 #1: Kotone IP fidelity guard (zero 藤田琴音/琴音酱/くだ
 });
 
 // ---------------------------------------------------------------------------
-// 2. Layer 0 Offline Bundled Voice Pack Closure (68/68 + STATIC_SYSTEM_VOICES.quiet_report)
+// 2. Layer 0 Offline Bundled Voice Pack Closure (100/100 + STATIC_SYSTEM_VOICES.quiet_report)
 // ---------------------------------------------------------------------------
-test('Polish v2 #2: Layer 0 bundled voice-pack hits 100% offline natively for all 68 quotes + quiet_report system voice', async () => {
+test('Polish v2 #2: Layer 0 bundled voice-pack hits 100% offline natively for all 100 quotes + quiet_report system voice', async () => {
   const tmpCache = mkdtempSync(join(tmpdir(), 'ktn-v2-vp-'));
   const voiceService = createVoiceService({
     cacheDir: tmpCache,
@@ -167,7 +167,7 @@ test('Polish v2 #2: Layer 0 bundled voice-pack hits 100% offline natively for al
 
   try {
     const entries = getPrecacheQuoteEntries();
-    assert.equal(entries.length, 68);
+    assert.equal(entries.length, 100);
 
     for (const item of entries) {
       assert.equal(
@@ -191,9 +191,9 @@ test('Polish v2 #2: Layer 0 bundled voice-pack hits 100% offline natively for al
     assert.equal(qrRes.cached, true);
     assert.equal(qrRes.mime, 'audio/mpeg');
 
-    // precacheQuotes offline finishes cleanly with 68/68 cached and 0 failed
+    // precacheQuotes offline finishes cleanly with 100/100 cached and 0 failed
     const stats = await voiceService.precacheQuotes(entries, offlineCfg, { yieldMs: 0 });
-    assert.deepEqual(stats, { total: 68, cached: 68, synthesized: 0, failed: 0 });
+    assert.deepEqual(stats, { total: 100, cached: 100, synthesized: 0, failed: 0 });
   } finally {
     voiceService.dispose();
     rmSync(tmpCache, { recursive: true, force: true });

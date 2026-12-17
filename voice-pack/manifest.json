@@ -614,6 +614,294 @@
       "synthesizedText": "黄色のペンライト、めーっちゃ綺麗！ みんなの好き、ステージで倍返ししちゃいますからねっ",
       "file": "fktn/89_action_wave_glowstick_2aad7db57fbe1dcd.mp3",
       "bytes": 128300
+    },
+    {
+      "tag": "ctx_time_morning",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "朝の光、きもちいーですねぇ～ プロデューサー、今日も元気出していきましょ！ 世界一可愛いあたしが応援してますからっ！",
+      "synthesizedText": "朝の光、きもちいーですねぇ～ プロデューサー、今日も元気出していきましょ！ 世界一可愛いあたしが応援してますからっ！",
+      "file": "fktn/69_ctx_time_morning_c118ea8733e20dc4.mp3",
+      "bytes": 143276
+    },
+    {
+      "tag": "ctx_time_morning",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "朝イチってまだちょっと眠いですよねぇ？ あったかい飲み物でシャキッとして、今日もぼちぼち頑張りましょ",
+      "synthesizedText": "朝イチってまだちょっと眠いですよねぇ？ あったかい飲み物でシャキッとして、今日もぼちぼち頑張りましょ",
+      "file": "fktn/70_ctx_time_morning_79367ae505b74c34.mp3",
+      "bytes": 129836
+    },
+    {
+      "tag": "ctx_time_forenoon",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "午前中って一番はかどるゴールデンタイムですよねっ！ プロデューサー、お昼のご褒美めざしてファイトですよぉ",
+      "synthesizedText": "午前中って一番はかどるゴールデンタイムですよねっ！ プロデューサー、お昼のご褒美めざしてファイトですよぉ",
+      "file": "fktn/71_ctx_time_forenoon_c5427be4347fd70b.mp3",
+      "bytes": 118700
+    },
+    {
+      "tag": "ctx_time_forenoon",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "じーっ……朝から集中してるプロデューサー、ちょっとカッコいいかもぉ……よし、あたしも負けずに気合入れますっ！",
+      "synthesizedText": "じーっ……朝から集中してるプロデューサー、ちょっとカッコいいかもぉ……よし、あたしも負けずに気合入れますっ！",
+      "file": "fktn/72_ctx_time_forenoon_929b5b6cfae63578.mp3",
+      "bytes": 128300
+    },
+    {
+      "tag": "ctx_time_lunch",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "ぐぅ……お昼ごはんの時間ですよぉプロデューサー！ 仕事に夢中で抜いちゃダメですからね？ オムライスとかどーです？",
+      "synthesizedText": "ぐぅ……お昼ごはんの時間ですよぉプロデューサー！ 仕事に夢中で抜いちゃダメですからね？ オムライスとかどーです？",
+      "file": "fktn/73_ctx_time_lunch_0db90519101b2767.mp3",
+      "bytes": 140204
+    },
+    {
+      "tag": "ctx_time_lunch",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "お昼はちゃんと食べてちょっと休んでくださいね？ 午後もあたしと一緒に稼ぐ体力、残しとかなくちゃですからぁ",
+      "synthesizedText": "お昼はちゃんと食べてちょっと休んでくださいね？ 午後もあたしと一緒に稼ぐ体力、残しとかなくちゃですからぁ",
+      "file": "fktn/74_ctx_time_lunch_b268b128f304dda2.mp3",
+      "bytes": 130220
+    },
+    {
+      "tag": "ctx_time_afternoon",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "ふぁぁ……午後のこの時間、眠くなっちゃいますよねぇ。眠気覚ましが必要なら、いつでもあたしを呼んでくださいよぉ",
+      "synthesizedText": "ふぁぁ……午後のこの時間、眠くなっちゃいますよねぇ。眠気覚ましが必要なら、いつでもあたしを呼んでくださいよぉ",
+      "file": "fktn/75_ctx_time_afternoon_7dda02e7c52a7dcd.mp3",
+      "bytes": 134828
+    },
+    {
+      "tag": "ctx_time_afternoon",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "おやつタイムでーす 甘いもの少し食べて糖分チャージしましょ？ 節約も大事ですケド、ご褒美は別腹ですからっ！",
+      "synthesizedText": "おやつタイムでーす 甘いもの少し食べて糖分チャージしましょ？ 節約も大事ですケド、ご褒美は別腹ですからっ！",
+      "file": "fktn/76_ctx_time_afternoon_018df729f7f7a507.mp3",
+      "bytes": 135212
+    },
+    {
+      "tag": "ctx_time_evening",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "そろそろ夕暮れですねぇ～、プロデューサー今日も一日お疲れ様ですっ！ 夜ごはん、何にするか決めました？",
+      "synthesizedText": "そろそろ夕暮れですねぇ～、プロデューサー今日も一日お疲れ様ですっ！ 夜ごはん、何にするか決めました？",
+      "file": "fktn/77_ctx_time_evening_15cfba54c18b53f1.mp3",
+      "bytes": 126764
+    },
+    {
+      "tag": "ctx_time_evening",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "夕方のスーパー見切り品バトルの時間だぁ！ お仕事ひと段落したら、美味しい夜ごはん食べてゆっくりしてくださいねっ",
+      "synthesizedText": "夕方のスーパー見切り品バトルの時間だぁ！ お仕事ひと段落したら、美味しい夜ごはん食べてゆっくりしてくださいねっ",
+      "file": "fktn/78_ctx_time_evening_304cd2d249f670bc.mp3",
+      "bytes": 127148
+    },
+    {
+      "tag": "ctx_time_night",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "夜はちょっとペース落としていいんですよぉ？ あったかいお茶でも飲みながら、のんびりいきましょ",
+      "synthesizedText": "夜はちょっとペース落としていいんですよぉ？ あったかいお茶でも飲みながら、のんびりいきましょ",
+      "file": "fktn/79_ctx_time_night_62618734bdeeb839.mp3",
+      "bytes": 111020
+    },
+    {
+      "tag": "ctx_time_night",
+      "model": "fktn",
+      "style": "Inner",
+      "text": "夜のパソコンの前って、プロデューサーと二人だけの秘密基地みたいですよねぇ……えへへ、なんだか落ち着きますっ。",
+      "synthesizedText": "夜のパソコンの前って、プロデューサーと二人だけの秘密基地みたいですよねぇ……えへへ、なんだか落ち着きますっ。",
+      "file": "fktn/80_ctx_time_night_d57f80fe9cc170e2.mp3",
+      "bytes": 142508
+    },
+    {
+      "tag": "ctx_time_late_night",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "プロデューサー、もうすっごく遅い時間ですよ？ 目が疲れちゃいますってばぁ。ちゃんと保存してそろそろ寝てくださいね？",
+      "synthesizedText": "プロデューサー、もうすっごく遅い時間ですよ？ 目が疲れちゃいますってばぁ。ちゃんと保存してそろそろ寝てくださいね？",
+      "file": "fktn/81_ctx_time_late_night_17f67c55ef76cdf7.mp3",
+      "bytes": 150572
+    },
+    {
+      "tag": "ctx_time_late_night",
+      "model": "fktn",
+      "style": "Whisper",
+      "text": "しーっ……夜中だから小声にしますねぇ。夜更かしは身体に毒なんで、続きは明日のあたしたちに任せましょ？",
+      "synthesizedText": "しーっ……夜中だから小声にしますねぇ。夜更かしは身体に毒なんで、続きは明日のあたしたちに任せましょ？",
+      "file": "fktn/82_ctx_time_late_night_594a64a052bb1ffb.mp3",
+      "bytes": 138284
+    },
+    {
+      "tag": "ctx_day_monday",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "月曜日スタートですねっ！ 休み明けはちょっとダルいですケド……世界一可愛いあたしと一緒なら、今週もバッチリですよぉ",
+      "synthesizedText": "月曜日スタートですねっ！ 休み明けはちょっとダルいですケド……世界一可愛いあたしと一緒なら、今週もバッチリですよぉ",
+      "file": "fktn/83_ctx_day_monday_abcc023bc5fb71b6.mp3",
+      "bytes": 145196
+    },
+    {
+      "tag": "ctx_day_friday",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "やったぁ！ 今日は金曜日じゃないですかプロデューサー！ あとひと踏ん張りで週末ですよぉ、今夜は贅沢しちゃいましょ",
+      "synthesizedText": "やったぁ！ 今日は金曜日じゃないですかプロデューサー！ あとひと踏ん張りで週末ですよぉ、今夜は贅沢しちゃいましょ",
+      "file": "fktn/84_ctx_day_friday_e7300edf2bc4a7ad.mp3",
+      "bytes": 134060
+    },
+    {
+      "tag": "ctx_day_weekend",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "週末ですねぇプロデューサー せっかくのお休みなんですから、肩の力抜いてのんびりしましょっ！",
+      "synthesizedText": "週末ですねぇプロデューサー せっかくのお休みなんですから、肩の力抜いてのんびりしましょっ！",
+      "file": "fktn/85_ctx_day_weekend_24888f382b66316f.mp3",
+      "bytes": 110636
+    },
+    {
+      "tag": "ctx_day_weekend",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "休日にプロデューサーのそばでのんびりできるの、なんかすっごく幸せですねぇ……べ、別にお世辞じゃないですケド！",
+      "synthesizedText": "休日にプロデューサーのそばでのんびりできるの、なんかすっごく幸せですねぇ……べ、別にお世辞じゃないですケド！",
+      "file": "fktn/86_ctx_day_weekend_56fff5b29fdb12f5.mp3",
+      "bytes": 150956
+    },
+    {
+      "tag": "ctx_season_spring",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "春の風ってぽかぽかして気持ちいいですねぇ～ プロデューサーもたまにはお日さま浴びてくださいよぉ！",
+      "synthesizedText": "春の風ってぽかぽかして気持ちいいですねぇ～ プロデューサーもたまにはお日さま浴びてくださいよぉ！",
+      "file": "fktn/87_ctx_season_spring_0212f0410598ab9a.mp3",
+      "bytes": 113708
+    },
+    {
+      "tag": "ctx_season_summer",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "夏ってほんと暑いですよねぇ……冷房つけすぎに気をつけて、ちゃんと水分補給してくださいね？",
+      "synthesizedText": "夏ってほんと暑いですよねぇ……冷房つけすぎに気をつけて、ちゃんと水分補給してくださいね？",
+      "file": "fktn/88_ctx_season_summer_e77241a56998844e.mp3",
+      "bytes": 111404
+    },
+    {
+      "tag": "ctx_season_autumn",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "秋って涼しくて過ごしやすいし、食欲の秋ですよねぇ！ 焼き芋とか栗スイーツ、考えただけでお腹すいちゃいます",
+      "synthesizedText": "秋って涼しくて過ごしやすいし、食欲の秋ですよねぇ！ 焼き芋とか栗スイーツ、考えただけでお腹すいちゃいます",
+      "file": "fktn/89_ctx_season_autumn_aab6f08a63f2d7f2.mp3",
+      "bytes": 157484
+    },
+    {
+      "tag": "ctx_season_winter",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "冬はやっぱり寒いですねぇ～、プロデューサー手冷えてません？ あったかい格好して、風邪ひかないでくださいねっ",
+      "synthesizedText": "冬はやっぱり寒いですねぇ～、プロデューサー手冷えてません？ あったかい格好して、風邪ひかないでくださいねっ",
+      "file": "fktn/90_ctx_season_winter_3a6b5bb7f2a104f1.mp3",
+      "bytes": 134060
+    },
+    {
+      "tag": "ctx_pc_long_session",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "プロデューサー、もうずーっとパソコンの前じゃないですかぁ！ たまには立って肩回しましょ、あたしも一緒に背伸びしますからっ",
+      "synthesizedText": "プロデューサー、もうずーっとパソコンの前じゃないですかぁ！ たまには立って肩回しましょ、あたしも一緒に背伸びしますからっ",
+      "file": "fktn/91_ctx_pc_long_session_71fb6e41b462f7ba.mp3",
+      "bytes": 152108
+    },
+    {
+      "tag": "ctx_pc_long_session",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "ピンポーン、目の休憩タイムですよぉ！ 画面ばっかり見てないで、ちょっと遠く見るか可愛いあたし見て癒されてくださいっ",
+      "synthesizedText": "ピンポーン、目の休憩タイムですよぉ！ 画面ばっかり見てないで、ちょっと遠く見るか可愛いあたし見て癒されてくださいっ",
+      "file": "fktn/92_ctx_pc_long_session_9ea7c3e4cc6f6e33.mp3",
+      "bytes": 129836
+    },
+    {
+      "tag": "ctx_pc_return_idle",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "おかえりなさい、プロデューサー 席を外してる間も、あたしちゃーんとここでお留守番してましたよぉ！",
+      "synthesizedText": "おかえりなさい、プロデューサー 席を外してる間も、あたしちゃーんとここでお留守番してましたよぉ！",
+      "file": "fktn/93_ctx_pc_return_idle_131edecc8913ccfe.mp3",
+      "bytes": 116396
+    },
+    {
+      "tag": "ctx_pc_low_battery",
+      "model": "fktn",
+      "style": "Surprised",
+      "text": "わわっ！ プロデューサー、パソコンの充電もうピンチですよぉ！？ 早くコンセント繋いで保存してくださいっ！",
+      "synthesizedText": "わわっ！ プロデューサー、パソコンの充電もうピンチですよぉ！？ 早くコンセント繋いで保存してくださいっ！",
+      "file": "fktn/94_ctx_pc_low_battery_2d88bae9d394c645.mp3",
+      "bytes": 116012
+    },
+    {
+      "tag": "ctx_pc_high_load",
+      "model": "fktn",
+      "style": "Excited",
+      "text": "パソコンが全力ダッシュしてる感じしますねぇ！ すごい作業してるんですか？ あたしも隣で応援してますよぉ",
+      "synthesizedText": "パソコンが全力ダッシュしてる感じしますねぇ！ すごい作業してるんですか？ あたしも隣で応援してますよぉ",
+      "file": "fktn/95_ctx_pc_high_load_41c970fecb29f0aa.mp3",
+      "bytes": 124076
+    },
+    {
+      "tag": "ctx_pc_multi_monitor",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "プロデューサーのマルチモニター、プロっぽくてカッコいいですねぇ～ 広いステージみたいでワクワクしちゃいますっ！",
+      "synthesizedText": "プロデューサーのマルチモニター、プロっぽくてカッコいいですねぇ～ 広いステージみたいでワクワクしちゃいますっ！",
+      "file": "fktn/96_ctx_pc_multi_monitor_bb299335cc285c98.mp3",
+      "bytes": 115244
+    },
+    {
+      "tag": "ctx_app_coding",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "カタカタ作業してるプロデューサー、すっごい頼もしいですぅ！ バグが出ませんようにって、あたしがおまじないかけときますねっ",
+      "synthesizedText": "カタカタ作業してるプロデューサー、すっごい頼もしいですぅ！ バグが出ませんようにって、あたしがおまじないかけときますねっ",
+      "file": "fktn/97_ctx_app_coding_14b19fb051ac4331.mp3",
+      "bytes": 140588
+    },
+    {
+      "tag": "ctx_app_music",
+      "model": "fktn",
+      "style": "Playful",
+      "text": "音楽聴いてるんですかぁ～ プレイリストにあたしの曲、ちゃーんと入ってますよね？ 期待しちゃいますよぉ！",
+      "synthesizedText": "音楽聴いてるんですかぁ～ プレイリストにあたしの曲、ちゃーんと入ってますよね？ 期待しちゃいますよぉ！",
+      "file": "fktn/98_ctx_app_music_862adb3326543ee3.mp3",
+      "bytes": 114860
+    },
+    {
+      "tag": "ctx_app_office",
+      "model": "fktn",
+      "style": "Warm",
+      "text": "資料づくりお疲れ様でーす！ プロデューサーってホントしっかりしてますよねぇ。キリのいいとこで一息入れましょ",
+      "synthesizedText": "資料づくりお疲れ様でーす！ プロデューサーってホントしっかりしてますよねぇ。キリのいいとこで一息入れましょ",
+      "file": "fktn/99_ctx_app_office_c4e4981a34556f5d.mp3",
+      "bytes": 137132
+    },
+    {
+      "tag": "ctx_app_creative",
+      "model": "fktn",
+      "style": "Happy",
+      "text": "わぁ、クリエイティブな作業中ですかぁ！ さすが世界一可愛いあたしを見出したプロデューサー、センス抜群ですねっ",
+      "synthesizedText": "わぁ、クリエイティブな作業中ですかぁ！ さすが世界一可愛いあたしを見出したプロデューサー、センス抜群ですねっ",
+      "file": "fktn/100_ctx_app_creative_0d3ecb53043b5091.mp3",
+      "bytes": 131372
     }
   ]
 }

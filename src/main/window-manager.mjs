@@ -16,7 +16,7 @@ import { BrowserWindow, Menu, nativeImage, powerMonitor, screen } from 'electron
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BASE_PET_SIZE } from '../core/constants.mjs';
-import { hitsInteractiveRegion } from '../core/hit-test.mjs';
+import { hitsInteractiveRegion, isCursorInEdgeProximityHalo } from '../core/hit-test.mjs';
 import {
   buildDesktopGeometry,
   defaultPetPosition,
@@ -771,29 +771,14 @@ export function createWindowManager({
               // onto Star-Ring buttons or drawer chips never slides Kotone back into the bezel.
               if (!petMeta.busyUi) {
                 const r0 = Array.isArray(petMeta.hitRects) && petMeta.hitRects.length > 0 ? petMeta.hitRects[0] : null;
-                let rectLeft;
-                let rectTop;
-                let rectRight;
-                let rectBottom;
-                if (r0 && r0.width > 0 && r0.height > 0) {
-                  rectLeft = bounds.x + r0.x * scale;
-                  rectTop = bounds.y + r0.y * scale;
-                  rectRight = rectLeft + r0.width * scale;
-                  rectBottom = rectTop + r0.height * scale;
-                } else {
-                  rectLeft = bounds.x;
-                  rectTop = bounds.y;
-                  rectRight = bounds.x + bounds.width;
-                  rectBottom = bounds.y + bounds.height;
-                }
                 const wasNear = Boolean(petMeta.edgeProximityNear);
-                const padX = (wasNear ? 180 : 125) * scale;
-                const padY = (wasNear ? 140 : 95) * scale;
-                const inHalo =
-                  cursor.x >= rectLeft - padX &&
-                  cursor.x <= rectRight + padX &&
-                  cursor.y >= rectTop - padY &&
-                  cursor.y <= rectBottom + padY;
+                const inHalo = isCursorInEdgeProximityHalo({
+                  cursor,
+                  bounds,
+                  hitRect: r0,
+                  scale,
+                  wasNear
+                });
                 if (!petMeta.edgeProximityArmed) {
                   if (!inHalo) petMeta.edgeProximityArmed = true;
                 } else if (inHalo !== wasNear) {

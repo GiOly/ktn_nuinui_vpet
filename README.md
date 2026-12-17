@@ -5,11 +5,11 @@
 # ✦ 藤田ことね 桌面宠物 · ktn_nuinui_vpet ✦
 
 **《学园偶像大师（学園アイドルマスター）》藤田ことね 专属 Windows 桌面陪伴宠物**  
-*清爽初星风格界面 · 丝滑透明日常动画 · 68 条内置离线原声 · 解压即玩不打扰*
+*清爽初星风格界面 · 丝滑透明日常动画 · 100 条内置离线原声 · 解压即玩不打扰*
 
 [![Release](https://img.shields.io/github/v/release/GiOly/ktn_nuinui_vpet?style=flat-square&color=F8C112&labelColor=2B3548&label=Release)](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows%20x64-免安装绿色版-2DC6E0?style=flat-square&labelColor=2B3548)](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest)
-[![Voice](https://img.shields.io/badge/离线原声-68%20条内置语音-FF8C24?style=flat-square&labelColor=2B3548)](#features)
+[![Voice](https://img.shields.io/badge/离线原声-100%20条内置语音-FF8C24?style=flat-square&labelColor=2B3548)](#features)
 [![Animations](https://img.shields.io/badge/透明动画-30%20段日常与互动-F8C112?style=flat-square&labelColor=2B3548)](#features)
 
 [**⬇ 下载免安装绿色版 (Windows)**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) · [**✦ 主要功能**](#features) · [**🎮 互动方式**](#controls) · [**🚀 快速上手**](#quickstart)
@@ -57,11 +57,11 @@
 ## ✦ 主要功能
 
 - **30 段精修透明动画**：涵盖待机呼吸、左右散步、摸头、害羞、鼓腮、拎起、晕眩、三段睡觉、贴边探头，以及飞吻、挥荧光棒、偷看存折、吃布丁等 10 种日常小动作；边缘干净无毛边，动作之间自然衔接，日常默认安静陪伴不抢戏。
-- **68 条离线原声开箱即响**：内置日常问候、摸头、撒娇、生气、拎起、睡醒、超市特卖与生日祝福原声，**无需联网、无需显卡**也能即时发声；右键菜单与设置页均支持快捷调音量和一键静音。
+- **100 条离线原声开箱即响**：内置日常问候、摸头、撒娇、生气、拎起、睡醒、超市特卖、生日祝福，以及随时间段、星期、季节与电脑状态变化的情境碎碎念原声，**无需联网、无需显卡**也能即时发声；右键菜单与设置页均支持快捷调音量和一键静音。
 - **初星 6 键星环 & 互动语音气泡**：右键ことね原地弹出 6 键星环，快速发起聊天、点播动作、切换模式或打开设置；互动气泡带有ことね铭牌与语音状态标，点一下小喇叭就能重听刚才那句原声。
 - **2 档陪伴模式 & 贴边静默守望**：
   - **活跃陪伴**：正常互动、自由散步与日常小动作；随手拖到屏幕左右边缘时会自动半身探头安静守望（不主动打断你），拖回桌面立刻恢复活跃；
-  - **免打扰**：一键彻底静音并暂停全部气泡和语音，并支持在全屏看剧、玩游戏或开会（Zoom / Teams / 腾讯会议 / OBS / PPT 等）时自动静音。
+  - **免打扰**：一键静音且禁止来回走动，保留原地小动作与文字字幕，并支持在全屏看剧、玩游戏或开会（Zoom / Teams / 腾讯会议 / OBS / PPT 等）时自动静音。
 - **自由 AI 聊天（可选）**：内置藤田ことね默认人设，支持填入自己的 DeepSeek、OpenAI、Gemini 或本地兼容接口开启自由聊天、发图互动与定时碎碎念；不配置也完全不影响离线陪伴。
 - **一键增量更新**：后续有新版本时，可直接在软件内一键升级，仅下载变动文件，自动保留你的设置、人设与聊天记录。
 
@@ -85,7 +85,7 @@
 
 ### 直接下载免安装版（推荐）
 
-1. 前往 [**Releases 页面**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载最新的 `ktn-pet-v0.3.17-win-x64-portable.zip`。
+1. 前往 [**Releases 页面**](https://github.com/GiOly/ktn_nuinui_vpet/releases/latest) 下载最新的 `ktn-pet-v0.3.18-win-x64-portable.zip`。
 2. **完整解压**压缩包后，双击 **`ktn-pet.exe`** 即可启动（若 Windows 弹出蓝色安全提示，点「更多信息 → 仍要运行」）。
 3. 想随身带着数据走：在 `ktn-pet.exe` 同级新建一个名为 `data` 的空文件夹，设置与聊天记录就会自动存放在里面。
 4. 想体验 AI 自由聊天：右键ことね → **设置** → **AI 聊天**，开启开关并填入自己的接口地址与密钥即可（开启 AI 聊天或定时 AI 碎碎念会消耗你的 API 额度，其中定时 AI 碎碎念默认关闭）。

@@ -24,6 +24,8 @@ const HOLD_LOOP_LEAD_SEC = 0.085;
 const STAY_LOOP_LEAD_SEC = 0.045;
 const LIVE_BLEND_MAX_MS = 33;
 const LIVE_BLEND_INITIAL_WEIGHT = 0.38;
+const MOTION_BLEND_MAX_MS = 50;
+const MOTION_BLEND_INITIAL_WEIGHT = 0.32;
 const NEAR_TRANSITION_WINDOW_SEC = 1.8;
 const PREWARM_BATCH_SIZE = 2;
 const PREWARM_BATCH_DELAY_MS = 420;
@@ -501,9 +503,11 @@ export function createAnimPlayer({
         flipX: canvasFlipX
       });
       clearActiveBlend();
+      const clampedMs = Math.min(MOTION_BLEND_MAX_MS, durationMs);
       activeBlend = {
         startedAt: nowMs(),
-        durationMs: Math.min(LIVE_BLEND_MAX_MS, durationMs),
+        durationMs: clampedMs,
+        initialWeight: clampedMs > LIVE_BLEND_MAX_MS ? MOTION_BLEND_INITIAL_WEIGHT : LIVE_BLEND_INITIAL_WEIGHT,
         outgoingVideo: null,
         outgoingImage: null,
         outgoingFlipX: canvasFlipX,
@@ -527,6 +531,7 @@ export function createAnimPlayer({
     incomingFlipX,
     instantReveal = false,
     blendMode = null,
+    blendDurationMs = null,
     isHoldLoopSwap = false
   }) {
     if (!useVideoCanvas || isHoldLoopSwap) return { mode: 'cut', durationMs: 0 };
@@ -541,7 +546,10 @@ export function createAnimPlayer({
       return { mode: chosen, durationMs: 0 };
     }
     if (chosen === 'live') {
-      return { mode: 'live', durationMs: LIVE_BLEND_MAX_MS };
+      const durationMs = Number.isFinite(blendDurationMs) && blendDurationMs > 0
+        ? Math.min(MOTION_BLEND_MAX_MS, Math.max(1, Math.round(blendDurationMs)))
+        : LIVE_BLEND_MAX_MS;
+      return { mode: 'live', durationMs };
     }
 
     // Legacy heuristic (when caller passes neither blendMode nor spec.blendPolicy):
@@ -569,7 +577,7 @@ export function createAnimPlayer({
     if (!useVideoCanvas || !outgoingEl || !(durationMs > 0)) return false;
     const hasLiveFrame = outgoingEl.readyState >= 2;
     if (!hasLiveFrame && !hasCanvasFrame) return false;
-    const clampedMs = Math.min(LIVE_BLEND_MAX_MS, durationMs);
+    const clampedMs = Math.min(MOTION_BLEND_MAX_MS, durationMs);
     let usePrev = false;
     if (!hasLiveFrame && prevCanvas && prevCtx && hasCanvasFrame) {
       const w = videoCanvas.width || 960;
@@ -590,6 +598,7 @@ export function createAnimPlayer({
     const blendRef = {
       startedAt: nowMs(),
       durationMs: clampedMs,
+      initialWeight: clampedMs > LIVE_BLEND_MAX_MS ? MOTION_BLEND_INITIAL_WEIGHT : LIVE_BLEND_INITIAL_WEIGHT,
       outgoingVideo: usePrev ? null : outgoingEl,
       outgoingImage: null,
       outgoingFlipX,
@@ -612,9 +621,11 @@ export function createAnimPlayer({
   function beginImageToVideoBlend(outgoingImgState, durationMs) {
     clearActiveBlend();
     if (!useVideoCanvas || !outgoingImgState || !(durationMs > 0)) return false;
+    const clampedMs = Math.min(MOTION_BLEND_MAX_MS, durationMs);
     activeBlend = {
       startedAt: nowMs(),
-      durationMs: Math.min(LIVE_BLEND_MAX_MS, durationMs),
+      durationMs: clampedMs,
+      initialWeight: clampedMs > LIVE_BLEND_MAX_MS ? MOTION_BLEND_INITIAL_WEIGHT : LIVE_BLEND_INITIAL_WEIGHT,
       outgoingVideo: null,
       outgoingImage: outgoingImgState,
       outgoingFlipX: outgoingImgState.flipX ?? canvasFlipX,
@@ -655,8 +666,11 @@ export function createAnimPlayer({
         const rawT = Math.max(0, (nowMs() - activeBlend.startedAt) / Math.max(1, activeBlend.durationMs));
         if (rawT < 1) {
           const eased = 0.5 * (1 - Math.cos(Math.PI * rawT));
-          // Start incoming weight at 0.38 on frame #0 (never waste frame #0 at wb=0!)
-          const wb = LIVE_BLEND_INITIAL_WEIGHT + (1 - LIVE_BLEND_INITIAL_WEIGHT) * eased;
+          // Start incoming weight above 0 on frame #0 (0.38 for <=33ms micro-dissolve, 0.16 for motion-coupled blends)
+          const initWeight = Number.isFinite(activeBlend.initialWeight)
+            ? activeBlend.initialWeight
+            : LIVE_BLEND_INITIAL_WEIGHT;
+          const wb = initWeight + (1 - initWeight) * eased;
           const wa = 1 - wb;
           vCtx.save();
           vCtx.clearRect(0, 0, w, h);
@@ -897,7 +911,7 @@ export function createAnimPlayer({
     scheduleStaticClipEnd(myGen, actionId, loop, durationMs);
   }
 
-  function showImage(url, fallbackActionId, { loop = true, durationMs, aspect, blendMode = null, instantReveal = false, flipX } = {}) {
+  function showImage(url, fallbackActionId, { loop = true, durationMs, aspect, blendMode = null, blendDurationMs = null, instantReveal = false, flipX } = {}) {
     const prevFlipX = canvasFlipX;
     const nextFlipX = (flipX === 1 || flipX === -1) ? flipX : canvasFlipX;
     if (flipX === 1 || flipX === -1) {
@@ -921,6 +935,7 @@ export function createAnimPlayer({
             incomingFlipX: nextFlipX,
             instantReveal,
             blendMode,
+            blendDurationMs,
             isHoldLoopSwap: false
           })
         : { mode: 'cut', durationMs: 0 };
@@ -1108,7 +1123,11 @@ export function createAnimPlayer({
       }
       return inactiveVideoEl();
     }
-    const excluded = new Set([activeVideoRef, activeBlend?.outgoingVideo, loadingVideoEl]);
+    const excluded = new Set([
+      videoActiveVisible ? activeVideoRef : null,
+      activeBlend?.outgoingVideo,
+      loadingVideoEl
+    ]);
     if (forHot) {
       if (holdCue?.standby) excluded.add(holdCue.standby);
     } else if (hotCue?.standby) {
@@ -1171,7 +1190,7 @@ export function createAnimPlayer({
   function showVideo(
     spec,
     fallbackActionId,
-    { forceLoop, fastReveal = false, instantReveal = false, startSec, holdLoop, blendMode = null, flipX, playbackRate: explicitRate } = {}
+    { forceLoop, fastReveal = false, instantReveal = false, startSec, holdLoop, blendMode = null, blendDurationMs = null, flipX, playbackRate: explicitRate } = {}
   ) {
     clearLoadGuard();
     clearImageClipTimer();
@@ -1282,6 +1301,7 @@ export function createAnimPlayer({
           incomingFlipX: nextFlipX,
           instantReveal,
           blendMode,
+          blendDurationMs,
           isHoldLoopSwap: false
         });
         if (blendSpec.mode === 'live' && blendSpec.durationMs > 0) {
@@ -1670,6 +1690,7 @@ export function createAnimPlayer({
     if (!spec || spec.mode !== 'video' || !spec.videoUrl) return false;
     const targetStart = Number.isFinite(startSec) && startSec >= 0 ? startSec : resolveDefaultStartSec(spec);
     const desiredSrc = resolveVideoSrc(spec.videoUrl);
+    const activeDisplayedVideo = videoActiveVisible ? activeVideoEl() : null;
     if (
       hotCue &&
       hotCue.skinGen === skinGen &&
@@ -1677,12 +1698,12 @@ export function createAnimPlayer({
       Math.abs(hotCue.startSec - targetStart) < 0.03 &&
       hotCue.src === desiredSrc &&
       hotCue.standby &&
-      hotCue.standby !== activeVideoEl()
+      hotCue.standby !== activeDisplayedVideo
     ) {
       return true;
     }
     const standby = pickPreCueSlot(desiredSrc, { forHot: true });
-    if (!standby || standby === activeVideoEl()) return false;
+    if (!standby || standby === activeDisplayedVideo) return false;
     if (!isRealBrowserDom && !standby.hidden) return false;
     clearHotCue();
     cueVideoIntoSlot({
@@ -1766,6 +1787,7 @@ export function createAnimPlayer({
           incomingFlipX: nextFlipX,
           instantReveal: Boolean(opts?.instantReveal),
           blendMode: opts?.blendMode || null,
+          blendDurationMs: opts?.blendDurationMs ?? null,
           isHoldLoopSwap: isHoldLoopSwap || isLoopRotate
         });
         if (blendSpec.mode === 'live' && blendSpec.durationMs > 0) {
@@ -1849,6 +1871,36 @@ export function createAnimPlayer({
     };
 
     standby.hidden = false;
+    // Fast-path for already-decoded, already-seeked hotCue in real Chromium canvas mode:
+    // commit frame #0 immediately (0ms latency) instead of stalling 1-2 frames waiting for next 24fps rVFC!
+    const canInstantHotCommit = Boolean(
+      isHot &&
+      isRealBrowserDom &&
+      useVideoCanvas &&
+      cue.ready &&
+      standby.readyState >= 2 &&
+      standby.videoWidth > 0 &&
+      standby.videoHeight > 0
+    );
+    if (canInstantHotCommit) {
+      let playRes;
+      try {
+        playRes = standby.play?.();
+      } catch {
+        if (isStillActiveCue()) clearHotCue();
+        onFallback?.();
+        return;
+      }
+      finishSwap({ mediaTime: standby.currentTime });
+      if (playRes && typeof playRes.catch === 'function') {
+        playRes.catch(() => {
+          if (myGen === videoGen && activeVideoRef === standby && currentActionId === myAction && !isPaused) {
+            onFallback?.();
+          }
+        });
+      }
+      return;
+    }
     registerPrePlayRvfcAndPlay(standby, finishSwap, () => {
       if (isStillActiveCue()) {
         if (isHot) clearHotCue();
@@ -2058,7 +2110,7 @@ export function createAnimPlayer({
         cur: v,
         actionId: currentActionId,
         shouldLoop: Boolean(v.loop),
-        opts: { blendMode: 'cut' },
+        opts: { blendMode: 'live' },
         isHot: true,
         isHoldLoopSwap: false,
         notifyReady: false,
@@ -2404,7 +2456,7 @@ export function createAnimPlayer({
         hotCue.ready &&
         !hotCue.swapping &&
         hotCue.standby &&
-        hotCue.standby !== curPrev
+        (!isSlotDisplayActive(curPrev) || hotCue.standby !== curPrev)
       );
 
       if (matchedHold || matchedHot) {
@@ -2431,6 +2483,7 @@ export function createAnimPlayer({
         durationMs: spec.durationMs,
         aspect: spec?.aspect,
         blendMode: opts.blendMode || null,
+        blendDurationMs: opts.blendDurationMs ?? null,
         instantReveal: Boolean(opts.instantReveal),
         flipX: opts.flipX
       });

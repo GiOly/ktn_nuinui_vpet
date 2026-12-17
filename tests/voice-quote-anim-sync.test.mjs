@@ -23,9 +23,9 @@ const PROJECT_ROOT = resolve(__dirname, '..');
 const VOICE_PACK_DIR = join(PROJECT_ROOT, 'voice-pack');
 const CASUAL_SKIN = JSON.parse(readFileSync(join(PROJECT_ROOT, 'skins', 'casual', 'skin.json'), 'utf8'));
 
-test('Sync #1: voice-pack/manifest.json has ZERO cross-sentence aliases and 100% exact native MP3 match for all 68 built-in quotes', () => {
+test('Sync #1: voice-pack/manifest.json has ZERO cross-sentence aliases and 100% exact native MP3 match for all 100 built-in quotes', () => {
   const manifest = JSON.parse(readFileSync(join(VOICE_PACK_DIR, 'manifest.json'), 'utf8'));
-  assert.ok(Array.isArray(manifest.entries) && manifest.entries.length >= 68);
+  assert.ok(Array.isArray(manifest.entries) && manifest.entries.length >= 100);
 
   const byCleaned = new Map();
   for (const entry of manifest.entries) {
@@ -43,7 +43,7 @@ test('Sync #1: voice-pack/manifest.json has ZERO cross-sentence aliases and 100%
   }
 
   const expected = getPrecacheQuoteEntries();
-  assert.equal(expected.length, 68);
+  assert.equal(expected.length, 100);
   for (const item of expected) {
     const norm = cleanTextForTts(item.text, { language: 'ja' });
     const matched = byCleaned.get(norm);

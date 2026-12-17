@@ -39,6 +39,7 @@ import { DPI_PROBE_MARK, initDpiLinearization } from './dpi.mjs';
 import { createAiService } from './services/ai-service.mjs';
 import { createIrodoriManager } from './services/irodori-manager.mjs';
 import { createNotifyService } from './services/notify-service.mjs';
+import { createPcContextCollector } from './services/pc-context.mjs';
 import {
   createQuietMode,
   createWindowsEnvProbe,
@@ -146,6 +147,7 @@ if (dpi.dpiProbe) {
   let aiService;
   let quietMode;
   let updaterService;
+  const pcContextCollector = createPcContextCollector();
 
   let whisperTimer = null;
   let sleepTalkTimer = null;
@@ -523,14 +525,37 @@ if (dpi.dpiProbe) {
     lastProactiveBubbleAt = Date.now();
   }
 
+  function sampleLivePcContext() {
+    let displayCount = 1;
+    try {
+      displayCount = Math.max(1, screen?.getAllDisplays?.()?.length || 1);
+    } catch {
+      displayCount = 1;
+    }
+    let onBatteryFallback = false;
+    try {
+      onBatteryFallback = Boolean(powerMonitor?.isOnBatteryPower?.());
+    } catch {
+      onBatteryFallback = false;
+    }
+    return pcContextCollector.sample({
+      now: new Date(),
+      idleSec: getSystemIdleSeconds(),
+      displayCount,
+      envSample: quietMode?.getLatestEnvSample?.() || null,
+      onBatteryFallback
+    });
+  }
+
   /**
    * Unified main-process proactive interruption arbitrator.
-   * Coordinates quiet mode, edge-peek quiet watch, 45s minimum proactive cooldown, and user continuous typing guard (idle < 2s).
+   * Coordinates auto-fullscreen quiet, edge-peek quiet watch, 45s minimum proactive cooldown, and user typing guard.
+   * Note: Manual quiet mode is silent + stationary while STILL allowing text-only companion subtitles (0 audio)!
    */
   function evaluateProactiveGate({ kind = 'whisper', manual = false } = {}) {
     if (manual) return { allow: true, reason: 'manual' };
     if (isExiting || isPowerPaused) return { allow: false, reason: 'paused' };
-    if (quietMode?.isQuiet?.()) return { allow: false, reason: 'quiet' };
+    if (quietMode?.isAutoQuiet?.()) return { allow: false, reason: 'quiet' };
     if (isPetEdgePeeking()) return { allow: false, reason: 'edge-peek' };
 
     if (kind === 'whisper') {
@@ -706,10 +731,11 @@ if (dpi.dpiProbe) {
     return { refused: 'sleeping', text: pair.text };
   }
 
-  function pickLocalWhisperPair(lang, sleeping = false, userBirthday = '') {
+  function pickLocalWhisperPair(lang, sleeping = false, userBirthday = '', pcContext = null) {
     if (typeof pickLocalWhisper === 'function') {
-      const pair = pickLocalWhisper(lang, { sleeping, userBirthday });
+      const pair = pickLocalWhisper(lang, { sleeping, userBirthday, pcContext });
       if (pair?.text) {
+        if (pair.contextTag) pcContextCollector.noteContextUsed(pair.contextTag);
         return {
           text: pair.text,
           jaText: pair.voiceText || '',
@@ -764,6 +790,7 @@ if (dpi.dpiProbe) {
 
     const bilingualVoice = isBilingualIrodoriMode(cfg);
     const userBirthday = cfg.ai?.userBirthday || '';
+    const pcContext = sleeping ? null : sampleLivePcContext();
     let text = '';
     let jaText = '';
     let style = null;
@@ -779,26 +806,26 @@ if (dpi.dpiProbe) {
           petId: MAIN_PET_ID,
           sleeping,
           bilingualVoice,
-          context: { bilingualVoice }
+          context: { bilingualVoice, pcContext }
         });
         text = res?.text || '';
         jaText = res?.jaText || '';
         style = res?.style || null;
         llmAction = res?.action || null;
       } catch {
-        const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
+        const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday, pcContext);
         text = fallback.text;
         jaText = fallback.jaText;
         style = fallback.style;
       }
     } else {
-      const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
+      const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday, pcContext);
       text = fallback.text;
       jaText = fallback.jaText;
       style = fallback.style;
     }
     if (!text) {
-      const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday);
+      const fallback = pickLocalWhisperPair(cfg.language, sleeping, userBirthday, pcContext);
       text = fallback.text;
       jaText = fallback.jaText;
       style = fallback.style;
@@ -860,8 +887,13 @@ if (dpi.dpiProbe) {
       voiceFailed = voiceRes.voiceFailed;
     }
 
-    if (isBackgroundPaused() || quietMode?.isQuiet?.() || (!sleeping && !manual && isPetEdgePeeking())) {
+    if (isBackgroundPaused() || quietMode?.isAutoQuiet?.() || (!sleeping && !manual && isPetEdgePeeking())) {
       return { text, jaText, style, skipped: 'paused-or-quiet' };
+    }
+    // Re-check mute state right before emission in case manual quiet toggled while TTS synthesized
+    if (quietMode?.isQuiet?.()) {
+      audioDataUrl = null;
+      voiceFailed = false;
     }
 
     noteProactiveBubble();
@@ -1083,23 +1115,24 @@ if (dpi.dpiProbe) {
     const whisperSec = Math.max(30, Number(cfg.eventsRefreshSec?.whisper) || 300);
     const sleepTalkSec = Math.max(60, Number(cfg.eventsRefreshSec?.sleepTalk) || 900);
 
-    // AI auto-whisper is opt-in (default OFF) to prevent unexpected background API quota consumption.
-    const aiWhisperOn = cfg.ai?.whisperEnabled === true && cfg.pets?.[0]?.whisperEnabled !== false;
-    if (cfg.ai?.enabled && cfg.ai?.apiKey && aiWhisperOn) {
-      whisperTimer = setInterval(() => {
-        if (isBackgroundPaused() || quietMode?.isQuiet?.() || isPetEdgePeeking()) return;
-        const cur = configStore.get();
-        const curWhisperOn = cur.ai?.whisperEnabled === true && cur.pets?.[0]?.whisperEnabled !== false;
-        if (!cur.ai?.enabled || !cur.ai?.apiKey || !curWhisperOn || isPetSleeping()) return;
-        runWhisper({ manual: false }).catch(() => {});
-      }, whisperSec * 1000);
-      whisperTimer.unref?.();
-    }
+    // Periodic companion whispers:
+    //   - When AI whisper is explicitly enabled + API configured: uses AI whisper (enriched with PC context)
+    //   - Otherwise (default): uses 100% offline PC-context-aware Kotone voice + subtitle bank (ZERO API cost!)
+    //   - In manual quiet mode: delivers silent text-only subtitles (0 audio); in fullscreen auto-quiet: suppressed.
+    whisperTimer = setInterval(() => {
+      if (isBackgroundPaused() || quietMode?.isAutoQuiet?.() || isPetEdgePeeking()) return;
+      const cur = configStore.get();
+      if (isPetSleeping()) return;
+      const curAiWhisperOn = cur.ai?.whisperEnabled === true && cur.pets?.[0]?.whisperEnabled !== false;
+      const useAiNow = Boolean(cur.ai?.enabled && cur.ai?.apiKey && curAiWhisperOn);
+      runWhisper({ manual: false, localOnly: !useAiNow }).catch(() => {});
+    }, whisperSec * 1000);
+    whisperTimer.unref?.();
 
     // Sleep-talk is opt-in (default OFF) and uses local offline quotes (never burns LLM API quota)
     if (cfg.ai?.sleepTalkEnabled === true) {
       sleepTalkTimer = setInterval(() => {
-        if (isBackgroundPaused() || quietMode?.isQuiet?.() || isPetEdgePeeking()) return;
+        if (isBackgroundPaused() || quietMode?.isAutoQuiet?.() || isPetEdgePeeking()) return;
         const cur = configStore.get();
         if (cur.ai?.sleepTalkEnabled !== true) return;
         if (!isPetSleeping()) return;

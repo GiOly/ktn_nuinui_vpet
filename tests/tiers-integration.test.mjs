@@ -104,7 +104,7 @@ function findAvailablePython() {
 // ---------------------------------------------------------------------------
 // 1. Bilingual quotes & 10 Chinese daily action styles
 // ---------------------------------------------------------------------------
-test('Tier S #1: bilingual companion quote pairs, deduplicated 68 precache entries & 10 Chinese daily action styles', () => {
+test('Tier S #1: bilingual companion quote pairs, deduplicated 100 precache entries & 10 Chinese daily action styles', () => {
   const validStyles = new Set(IRODORI_STYLES);
   const expectedCategories = [
     'welcome', 'pat', 'shy_blush', 'idle_wave', 'pout', 'coin', 'dangle', 'dizzy',
@@ -144,9 +144,9 @@ test('Tier S #1: bilingual companion quote pairs, deduplicated 68 precache entri
   assert.ok(hasJapaneseKana(STATIC_SYSTEM_VOICES.quiet_report.ja));
   assert.ok(validStyles.has(STATIC_SYSTEM_VOICES.quiet_report.style));
 
-  // Precache entries deduplicated and valid (68 pure companion lines)
+  // Precache entries deduplicated and valid (100 pure companion lines incl. 32 PC-context whispers)
   const precacheEntries = getPrecacheQuoteEntries();
-  assert.equal(precacheEntries.length, 68, 'precache entries should expose 68 pure companion quotes');
+  assert.equal(precacheEntries.length, 100, 'precache entries should expose 100 pure companion quotes');
   const seenKeys = new Set();
   for (const item of precacheEntries) {
     assert.ok(item.text && hasJapaneseKana(item.text));
@@ -591,7 +591,7 @@ test('Tier S #4: irodori-manager onReady fires once + real Windows Python parent
     if (pyPid && isPidAlive(pyPid)) {
       try { process.kill(pyPid, 'SIGKILL'); } catch { /* ignore */ }
     }
-    rmSync(tempDir, { recursive: true, force: true });
+    try { rmSync(tempDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }); } catch { /* ignore transient Win32 handle release */ }
   }
 });
 
@@ -873,8 +873,8 @@ test('Tier S #7: cross-layer contract guard (WS_EX_NOACTIVATE, 400ms fallback, f
 
   // 7d. AI whisper opt-in gating in main process (default OFF, never burns quota unless enabled)
   const mainIndexSrc = readSrc('src/main/index.mjs');
-  assert.match(mainIndexSrc, /const aiWhisperOn = cfg\.ai\?\.whisperEnabled === true/, 'runWhisper & timer must require opt-in ai.whisperEnabled === true');
-  assert.match(mainIndexSrc, /if \(cfg\.ai\?\.enabled && cfg\.ai\?\.apiKey && aiWhisperOn\)/, 'whisperTimer must not schedule unless aiWhisperOn');
+  assert.match(mainIndexSrc, /const aiWhisperOn = cfg\.ai\?\.whisperEnabled === true/, 'runWhisper must require opt-in ai.whisperEnabled === true before invoking LLM');
+  assert.match(mainIndexSrc, /const useAiNow = Boolean\(cur\.ai\?\.enabled && cur\.ai\?\.apiKey && curAiWhisperOn\);[\s\S]{0,80}runWhisper\(\{\s*manual:\s*false,\s*localOnly:\s*!useAiNow\s*\}\)/, 'whisperTimer must stay 100% localOnly (zero API quota) unless curAiWhisperOn is explicitly enabled');
 
   // 7c. Fast local Irodori TTS defaults & spawn env hints
   const irodoriMgrSrc = readSrc('src/main/services/irodori-manager.mjs');

@@ -102,11 +102,10 @@ function detectFfmpeg() {
   }
 }
 
-// Conservative -45dB filter: collapses multi-second TTS silence stalls (> 0.28s) and dead lead/tail air
-// without clipping soft whispered endings or natural breathing rhythm.
+// Conservative -45dB filter + 220ms breathing tail pad so Chromium MP3 playback never clips soft sentence endings.
 const SILENCE_TRIM_FILTER =
   'silenceremove=start_periods=1:start_duration=0.03:start_threshold=-45dB:stop_periods=-1:stop_duration=0.28:stop_threshold=-45dB,' +
-  'areverse,silenceremove=start_periods=1:start_duration=0.06:start_threshold=-45dB,areverse';
+  'areverse,silenceremove=start_periods=1:start_duration=0.06:start_threshold=-45dB,areverse,apad=pad_dur=0.22';
 
 function encodeWavToMp3(wavBuffer, { trimSilence = true } = {}) {
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'wav', '-i', 'pipe:0'];

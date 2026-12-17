@@ -458,6 +458,221 @@ export const ACTION_MICRO_QUOTES = Object.freeze({
 });
 
 /**
+ * Rich PC-context-aware idle companion whispers (32 canonical Fujita Kotone zh/ja pairs).
+ * Driven purely by local signals (time of day, weekday/weekend, season, session length,
+ * return from away, battery state, memory load, multi-monitor, coarse foreground app category).
+ * All lines are static bilingual pairs so 100% map 1:1 to native bundled fktn MP3 recordings.
+ */
+export const CONTEXT_WHISPER_QUOTES = Object.freeze({
+  time_morning: Object.freeze([
+    Object.freeze({
+      zh: '早上的阳光好舒服呀～制作人今天也要精神满满的！世界第一可爱的ことね先给你加满油♪',
+      ja: '朝の光、きもちいーですねぇ～♪ プロデューサー、今日も元気出していきましょ！ 世界一可愛いあたしが応援してますからっ！',
+      style: 'Happy'
+    }),
+    Object.freeze({
+      zh: '刚开机是不是还有点困呀？深呼吸一下，喝杯温水醒醒神，今天也一起稳稳推进吧♪',
+      ja: '朝イチってまだちょっと眠いですよねぇ？ あったかい飲み物でシャキッとして、今日もぼちぼち頑張りましょ♪',
+      style: 'Warm'
+    })
+  ]),
+  time_forenoon: Object.freeze([
+    Object.freeze({
+      zh: '上午可是效率最高的黄金时段哦！制作人冲呀冲呀，干完活中午奖励自己吃顿好的♪',
+      ja: '午前中って一番はかどるゴールデンタイムですよねっ！ プロデューサー、お昼のご褒美めざしてファイトですよぉ♪',
+      style: 'Happy'
+    }),
+    Object.freeze({
+      zh: '盯——上午干活这么专注的制作人有点帅气嘛……好，ことね也得拿出专业偶像的气势才行！',
+      ja: 'じーっ……朝から集中してるプロデューサー、ちょっとカッコいいかもぉ……よし、あたしも負けずに気合入れますっ！',
+      style: 'Playful'
+    })
+  ]),
+  time_lunch: Object.freeze([
+    Object.freeze({
+      zh: '咕噜……到午饭时间啦制作人！别光顾着忙忘了吃饭呀，要不要来份ことね牌特制蛋包饭？',
+      ja: 'ぐぅ……お昼ごはんの時間ですよぉプロデューサー！ 仕事に夢中で抜いちゃダメですからね？ オムライスとかどーです？',
+      style: 'Excited'
+    }),
+    Object.freeze({
+      zh: '中午记得好好吃顿热乎的再眯一会儿哦，下午才有力气继续陪ことね大赚一笔嘛♪',
+      ja: 'お昼はちゃんと食べてちょっと休んでくださいね？ 午後もあたしと一緒に稼ぐ体力、残しとかなくちゃですからぁ♪',
+      style: 'Warm'
+    })
+  ]),
+  time_afternoon: Object.freeze([
+    Object.freeze({
+      zh: '呼啊……下午这个点最容易犯困了呢。制作人要是眼皮打架了，随时点ことね给你提提神哦♪',
+      ja: 'ふぁぁ……午後のこの時間、眠くなっちゃいますよねぇ。眠気覚ましが必要なら、いつでもあたしを呼んでくださいよぉ♪',
+      style: 'Playful'
+    }),
+    Object.freeze({
+      zh: '下午茶时间到～♪ 稍微吃点小甜点补补糖分吧？打工省钱归省钱，该犒劳自己的时候绝不手软！',
+      ja: 'おやつタイムでーす♪ 甘いもの少し食べて糖分チャージしましょ？ 節約も大事ですケド、ご褒美は別腹ですからっ！',
+      style: 'Happy'
+    })
+  ]),
+  time_evening: Object.freeze([
+    Object.freeze({
+      zh: '天色渐渐暗下来啦～制作人今天一整天也超努力的，晚饭想好去吃什么了吗？',
+      ja: 'そろそろ夕暮れですねぇ～、プロデューサー今日も一日お疲れ様ですっ！ 夜ごはん、何にするか決めました？',
+      style: 'Warm'
+    }),
+    Object.freeze({
+      zh: '傍晚的超市半价战马上打响！制作人手头的事收完尾，记得早点下班吃顿香喷喷的晚饭哦♪',
+      ja: '夕方のスーパー見切り品バトルの時間だぁ！ お仕事ひと段落したら、美味しい夜ごはん食べてゆっくりしてくださいねっ♪',
+      style: 'Excited'
+    })
+  ]),
+  time_night: Object.freeze([
+    Object.freeze({
+      zh: '晚上的节奏可以放慢一点啦～泡杯热茶靠会儿椅背，今天也由ことね安安静静陪着你哦。',
+      ja: '夜はちょっとペース落としていいんですよぉ？ あったかいお茶でも飲みながら、のんびりいきましょ♪',
+      style: 'Warm'
+    }),
+    Object.freeze({
+      zh: '夜晚的桌面亮着灯，感觉只有我和制作人两个人在秘密基地一样呢……嘿嘿，感觉超安心的。',
+      ja: '夜のパソコンの前って、プロデューサーと二人だけの秘密基地みたいですよねぇ……えへへ、なんだか落ち着きますっ。',
+      style: 'Inner'
+    })
+  ]),
+  time_late_night: Object.freeze([
+    Object.freeze({
+      zh: '制作人，已经很晚了哦！眼睛都快盯累了吧？差不多存个档早点睡啦，长女ことね的温柔提醒！',
+      ja: 'プロデューサー、もうすっごく遅い時間ですよ？ 目が疲れちゃいますってばぁ。ちゃんと保存してそろそろ寝てくださいね？',
+      style: 'Warm'
+    }),
+    Object.freeze({
+      zh: '嘘……深夜了我就小声点说哦。熬夜很伤身体的，剩下的交给明天的我们一起搞定吧，好不好？',
+      ja: 'しーっ……夜中だから小声にしますねぇ。夜更かしは身体に毒なんで、続きは明日のあたしたちに任せましょ？',
+      style: 'Whisper'
+    })
+  ]),
+  day_monday: Object.freeze([
+    Object.freeze({
+      zh: '周一启动！虽然刚过完周末有点不想动……但有世界第一可爱的ことね陪着，这周也一定顺顺利利♪',
+      ja: '月曜日スタートですねっ！ 休み明けはちょっとダルいですケド……世界一可愛いあたしと一緒なら、今週もバッチリですよぉ♪',
+      style: 'Excited'
+    })
+  ]),
+  day_friday: Object.freeze([
+    Object.freeze({
+      zh: '耶！今天是周五啦制作人！再坚持最后一点点就到周末咯，今晚可以好好犒劳一下自己啦♪',
+      ja: 'やったぁ！ 今日は金曜日じゃないですかプロデューサー！ あとひと踏ん張りで週末ですよぉ、今夜は贅沢しちゃいましょ♪',
+      style: 'Excited'
+    })
+  ]),
+  day_weekend: Object.freeze([
+    Object.freeze({
+      zh: '周末愉快呀制作人～♪ 难得的休息日就别绷着神经啦，想摸鱼还是想打游戏ことね都举双手赞成！',
+      ja: '週末ですねぇプロデューサー♪ せっかくのお休みなんですから、肩の力抜いてのんびりしましょっ！',
+      style: 'Happy'
+    }),
+    Object.freeze({
+      zh: '周末能像这样慢悠悠待在制作人桌面上，感觉比赚到奖金还开心……才、才不是客套话哦！',
+      ja: '休日にプロデューサーのそばでのんびりできるの、なんかすっごく幸せですねぇ……べ、別にお世辞じゃないですケド！',
+      style: 'Warm'
+    })
+  ]),
+  season_spring: Object.freeze([
+    Object.freeze({
+      zh: '春风吹着暖洋洋的，连心情都跟着轻飘飘起来啦～制作人有空也要出去晒晒太阳哦♪',
+      ja: '春の風ってぽかぽかして気持ちいいですねぇ～♪ プロデューサーもたまにはお日さま浴びてくださいよぉ！',
+      style: 'Happy'
+    })
+  ]),
+  season_summer: Object.freeze([
+    Object.freeze({
+      zh: '夏天好热呀……制作人空调别开太低小心着凉，冰饮也要记得补水，别中暑啦！',
+      ja: '夏ってほんと暑いですよねぇ……冷房つけすぎに気をつけて、ちゃんと水分補給してくださいね？',
+      style: 'Playful'
+    })
+  ]),
+  season_autumn: Object.freeze([
+    Object.freeze({
+      zh: '秋天凉丝丝的好舒服，而且还是食欲之秋呢！烤红薯和板栗甜点，想想口水都要流出来啦♪',
+      ja: '秋って涼しくて過ごしやすいし、食欲の秋ですよねぇ！ 焼き芋とか栗スイーツ、考えただけでお腹すいちゃいます♪',
+      style: 'Warm'
+    })
+  ]),
+  season_winter: Object.freeze([
+    Object.freeze({
+      zh: '冬天好冷呀～制作人的手冰不冰？多穿点暖和的衣服，来杯热可可暖暖身子吧♪',
+      ja: '冬はやっぱり寒いですねぇ～、プロデューサー手冷えてません？ あったかい格好して、風邪ひかないでくださいねっ♪',
+      style: 'Warm'
+    })
+  ]),
+  pc_long_session: Object.freeze([
+    Object.freeze({
+      zh: '制作人已经连续在电脑前坐好久啦！快站起来活动活动肩膀和脖子，ことね陪你一起伸个大懒腰♪',
+      ja: 'プロデューサー、もうずーっとパソコンの前じゃないですかぁ！ たまには立って肩回しましょ、あたしも一緒に背伸びしますからっ♪',
+      style: 'Warm'
+    }),
+    Object.freeze({
+      zh: '叮咚～护眼时间到！一直盯着屏幕眼睛会酸的哦，看看远处或者看看可爱的ことね歇两分钟吧♪',
+      ja: 'ピンポーン、目の休憩タイムですよぉ！ 画面ばっかり見てないで、ちょっと遠く見るか可愛いあたし見て癒されてくださいっ♪',
+      style: 'Playful'
+    })
+  ]),
+  pc_return_idle: Object.freeze([
+    Object.freeze({
+      zh: '欢迎回来制作人～♪ 你刚才离开的时候，ことね一直乖乖守在桌面等你呢！',
+      ja: 'おかえりなさい、プロデューサー♪ 席を外してる間も、あたしちゃーんとここでお留守番してましたよぉ！',
+      style: 'Happy'
+    })
+  ]),
+  pc_low_battery: Object.freeze([
+    Object.freeze({
+      zh: '呀！制作人，电脑电量快见底啦！快插上电源顺手保存一下，可别突然黑屏白忙活了哦！',
+      ja: 'わわっ！ プロデューサー、パソコンの充電もうピンチですよぉ！？ 早くコンセント繋いで保存してくださいっ！',
+      style: 'Surprised'
+    })
+  ]),
+  pc_high_load: Object.freeze([
+    Object.freeze({
+      zh: '感觉电脑正在满负荷全力冲刺呢！制作人在跑什么厉害的大工程呀？ことね也帮你加油打气哦♪',
+      ja: 'パソコンが全力ダッシュしてる感じしますねぇ！ すごい作業してるんですか？ あたしも隣で応援してますよぉ♪',
+      style: 'Excited'
+    })
+  ]),
+  pc_multi_monitor: Object.freeze([
+    Object.freeze({
+      zh: '制作人的多屏工作台超气派的呀～ことね在这几块大屏幕之间跑来跑去，感觉像在巡演一样呢♪',
+      ja: 'プロデューサーのマルチモニター、プロっぽくてカッコいいですねぇ～♪ 広いステージみたいでワクワクしちゃいますっ！',
+      style: 'Happy'
+    })
+  ]),
+  app_coding: Object.freeze([
+    Object.freeze({
+      zh: '噼里啪啦敲代码的制作人超帅的！虽然满屏英文我看不懂啦，但保佑你一次通过、零 Bug 哦♪',
+      ja: 'カタカタ作業してるプロデューサー、すっごい頼もしいですぅ！ バグが出ませんようにって、あたしがおまじないかけときますねっ♪',
+      style: 'Happy'
+    })
+  ]),
+  app_music: Object.freeze([
+    Object.freeze({
+      zh: '制作人在听歌呀～♪ 歌单里有没有把ことね的歌设成单曲循环呀？我可是很期待的哦！',
+      ja: '音楽聴いてるんですかぁ～♪ プレイリストにあたしの曲、ちゃーんと入ってますよね？ 期待しちゃいますよぉ！',
+      style: 'Playful'
+    })
+  ]),
+  app_office: Object.freeze([
+    Object.freeze({
+      zh: '在认真整理文档和资料呀～制作人工作起来真靠谱！写完这段就稍微歇一下吧♪',
+      ja: '資料づくりお疲れ様でーす！ プロデューサーってホントしっかりしてますよねぇ。キリのいいとこで一息入れましょ♪',
+      style: 'Warm'
+    })
+  ]),
+  app_creative: Object.freeze([
+    Object.freeze({
+      zh: '哇，制作人在搞创作呀！审美眼光这么好，难怪一眼就能发掘出世界第一可爱的ことね呢♪',
+      ja: 'わぁ、クリエイティブな作業中ですかぁ！ さすが世界一可愛いあたしを見出したプロデューサー、センス抜群ですねっ♪',
+      style: 'Happy'
+    })
+  ])
+});
+
+/**
  * Static pre-cacheable system voice lines (zero dynamic count interpolation -> 100% voice-pack hit).
  */
 export const STATIC_SYSTEM_VOICES = Object.freeze({
@@ -587,30 +802,113 @@ export function pickActionMicroQuote(actionId, language = 'zh') {
   };
 }
 
+export function getWhisperTimeSlot(date = new Date()) {
+  const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const mins = d.getHours() * 60 + d.getMinutes();
+  if (mins >= 5 * 60 && mins < 9 * 60) return 'time_morning';
+  if (mins >= 9 * 60 && mins < 11 * 60 + 30) return 'time_forenoon';
+  if (mins >= 11 * 60 + 30 && mins < 13 * 60 + 30) return 'time_lunch';
+  if (mins >= 13 * 60 + 30 && mins < 17 * 60) return 'time_afternoon';
+  if (mins >= 17 * 60 && mins < 19 * 60 + 30) return 'time_evening';
+  if (mins >= 19 * 60 + 30 && mins < 23 * 60) return 'time_night';
+  return 'time_late_night';
+}
+
+export function getSeasonKey(date = new Date()) {
+  const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const m = d.getMonth() + 1;
+  if (m >= 3 && m <= 5) return 'season_spring';
+  if (m >= 6 && m <= 8) return 'season_summer';
+  if (m >= 9 && m <= 11) return 'season_autumn';
+  return 'season_winter';
+}
+
+function pickFromContextTag(tag, lang) {
+  const pool = CONTEXT_WHISPER_QUOTES[tag];
+  if (!Array.isArray(pool) || pool.length === 0) return null;
+  const idx = defaultBagPicker(`ctx:${tag}`, pool.length);
+  const entry = pool[idx];
+  return { text: entry[lang], voiceText: entry.ja, style: entry.style, contextTag: tag, idx };
+}
+
 /**
- * Picks a paired offline whisper or sleep-mumble line with zero overlap against `welcome[0]`.
+ * Picks a paired offline whisper or sleep-mumble line enriched with local PC context
+ * (time slot, day of week, season, long active session, return from away, low battery,
+ * memory load, multi-monitor, and coarse active app category).
  */
-export function pickLocalWhisper(language = 'zh', { sleeping = false, date = new Date(), userBirthday = '', random = Math.random } = {}) {
+export function pickLocalWhisper(
+  language = 'zh',
+  { sleeping = false, date = new Date(), userBirthday = '', pcContext = null, random = Math.random } = {}
+) {
   const lang = language === 'ja' ? 'ja' : 'zh';
   if (sleeping) {
     return pickQuotePair('sleep_mumble', lang);
   }
-  const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const d = (pcContext?.date instanceof Date && !Number.isNaN(pcContext.date.getTime()))
+    ? pcContext.date
+    : (date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date());
   const mmdd = formatMonthDay(d);
   const normalizedUserBd = normalizeBirthdayMmDd(userBirthday);
+
+  // 1. High-priority special events (birthdays, low battery, returning from away, long session, high load)
   if (mmdd === '04-29' && random() < 0.45) {
     const entry = BIRTHDAY_QUOTES.kotone[defaultBagPicker('birthday:kotone', BIRTHDAY_QUOTES.kotone.length)];
-    return { text: entry[lang], voiceText: entry.ja, style: entry.style, idx: 0 };
+    return { text: entry[lang], voiceText: entry.ja, style: entry.style, contextTag: 'birthday_kotone', idx: 0 };
   }
   if (normalizedUserBd && mmdd === normalizedUserBd && random() < 0.45) {
     const entry = BIRTHDAY_QUOTES.user[defaultBagPicker('birthday:user', BIRTHDAY_QUOTES.user.length)];
-    return { text: entry[lang], voiceText: entry.ja, style: entry.style, idx: 0 };
+    return { text: entry[lang], voiceText: entry.ja, style: entry.style, contextTag: 'birthday_user', idx: 0 };
   }
-  if (isEveningSaleWindow(d) && random() < 0.35) {
+  if (pcContext?.lowBattery) {
+    return pickFromContextTag('pc_low_battery', lang);
+  }
+  if (pcContext?.returnedFromAway) {
+    return pickFromContextTag('pc_return_idle', lang);
+  }
+  if (pcContext?.longSession && random() < 0.65) {
+    return pickFromContextTag('pc_long_session', lang);
+  }
+  if (pcContext?.highLoad && random() < 0.55) {
+    return pickFromContextTag('pc_high_load', lang);
+  }
+  if (isEveningSaleWindow(d) && random() < 0.30) {
     const entry = WELCOME_BY_PERIOD.evening[1];
-    return { text: entry[lang], voiceText: entry.ja, style: entry.style, idx: 1 };
+    return { text: entry[lang], voiceText: entry.ja, style: entry.style, contextTag: 'evening_sale', idx: 1 };
   }
-  return pickQuotePair('local_whisper', lang);
+
+  // 2. Build weighted context-aware pool for current moment + mix in classic Kotone everyday whispers
+  const weightedTags = [];
+  const timeTag = getWhisperTimeSlot(d);
+  weightedTags.push(timeTag, timeTag, timeTag);
+
+  const appCat = pcContext?.appCategory;
+  if (appCat && CONTEXT_WHISPER_QUOTES[`app_${appCat}`]) {
+    weightedTags.push(`app_${appCat}`, `app_${appCat}`);
+  }
+
+  const dow = d.getDay();
+  const h = d.getHours();
+  if (dow === 0 || dow === 6) {
+    weightedTags.push('day_weekend', 'day_weekend');
+  } else if (dow === 1 && h >= 8 && h < 18) {
+    weightedTags.push('day_monday');
+  } else if (dow === 5 && h >= 14 && h < 22) {
+    weightedTags.push('day_friday');
+  }
+
+  weightedTags.push(getSeasonKey(d));
+  if ((pcContext?.displayCount || 1) >= 2) {
+    weightedTags.push('pc_multi_monitor');
+  }
+  weightedTags.push('__classic__', '__classic__', '__classic__');
+
+  const pickedSlot = weightedTags[Math.floor(random() * weightedTags.length)] || '__classic__';
+  if (pickedSlot !== '__classic__') {
+    const ctxHit = pickFromContextTag(pickedSlot, lang);
+    if (ctxHit) return ctxHit;
+  }
+  const classic = pickQuotePair('local_whisper', lang);
+  return classic ? { ...classic, contextTag: 'local_whisper' } : null;
 }
 
 /**
@@ -699,6 +997,12 @@ export function getPrecacheQuoteEntries() {
   for (const [actionId, entries] of Object.entries(ACTION_MICRO_QUOTES)) {
     for (const entry of entries) {
       pushUnique(entry.ja, entry.style, `action_${actionId}`);
+    }
+  }
+
+  for (const [ctxKey, entries] of Object.entries(CONTEXT_WHISPER_QUOTES)) {
+    for (const entry of entries) {
+      pushUnique(entry.ja, entry.style, `ctx_${ctxKey}`);
     }
   }
 

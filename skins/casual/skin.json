@@ -88,7 +88,7 @@
       "loop": false,
       "durationMs": 6042,
       "trimOutSec": 5.38,
-      "interactStartSec": 0.5,
+      "interactStartSec": 1.0,
       "breathAmp": 0.028,
       "blendPolicy": "kinetic",
       "lockGaze": false,
@@ -218,7 +218,7 @@
       "loop": true,
       "durationMs": 6000,
       "breathAmp": 0.014,
-      "blendPolicy": "cut",
+      "blendPolicy": "live",
       "lockGaze": true
     },
     "edge_cling_blink": {
@@ -246,7 +246,7 @@
       "loop": true,
       "durationMs": 6000,
       "breathAmp": 0.014,
-      "blendPolicy": "cut",
+      "blendPolicy": "live",
       "lockGaze": true
     },
     "edge_cling_left_blink": {
