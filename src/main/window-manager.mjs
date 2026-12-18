@@ -96,6 +96,10 @@ const WM_MOUSEACTIVATE = 0x0021;
 const WM_LBUTTONUP = 0x0202;
 const INPUT_HEAL_COOLDOWN_MS = 120;
 const DRAG_RELEASE_SYNC_MS = 140;
+const BOUNDS_DRIFT_TOLERANCE_PX = 2;
+const BOUNDS_DRIFT_DEBOUNCE_MS = 120;
+const BOUNDS_DRIFT_BASE_COOLDOWN_MS = 350;
+const BOUNDS_DRIFT_MAX_COOLDOWN_MS = 2400;
 const CHAT_LOGICAL = Object.freeze({ width: 460, height: 620, minWidth: 360, minHeight: 420 });
 const SETTINGS_LOGICAL = Object.freeze({ width: 780, height: 620, minWidth: 640, minHeight: 500 });
 
@@ -141,6 +145,7 @@ export function createWindowManager({
   let scaleVerifyTimer = null;
   let scaleVerifyInFlight = false;
   let inputHealFollowupTimer = null;
+  let boundsDriftTimer = null;
   let dragReleaseCheckTimer = null;
   let lastInputHealAt = 0;
   let desktopGeo = null;
@@ -151,6 +156,147 @@ export function createWindowManager({
       clearTimeout(dragReleaseCheckTimer);
       dragReleaseCheckTimer = null;
     }
+  }
+
+  function clearBoundsDriftTimer() {
+    if (boundsDriftTimer) {
+      clearTimeout(boundsDriftTimer);
+      boundsDriftTimer = null;
+    }
+  }
+
+  function boundsDiffer(a, b, tol = BOUNDS_DRIFT_TOLERANCE_PX) {
+    if (!a || !b) return false;
+    return (
+      Math.abs((Number(a.x) || 0) - (Number(b.x) || 0)) >= tol ||
+      Math.abs((Number(a.y) || 0) - (Number(b.y) || 0)) >= tol ||
+      Math.abs((Number(a.width) || 0) - (Number(b.width) || 0)) >= tol ||
+      Math.abs((Number(a.height) || 0) - (Number(b.height) || 0)) >= tol
+    );
+  }
+
+  function desktopGeometrySignature(geo) {
+    if (!geo) return '';
+    const areas = Array.isArray(geo.areas)
+      ? geo.areas
+          .map((a) => `${a.id}:${Math.round(a.x)},${Math.round(a.y)},${Math.round(a.width)},${Math.round(a.height)}`)
+          .join(';')
+      : '';
+    return `${Number(geo.scale || 1).toFixed(3)}|${Math.round(geo.hull?.x || 0)},${Math.round(geo.hull?.y || 0)}|${geo.primaryIndex ?? 0}|${areas}`;
+  }
+
+  function hasLiveDisplayGeometryChanged() {
+    if (!desktopGeo) return false;
+    try {
+      const freshGeo = buildDesktopGeometry(screen.getAllDisplays(), screen.getPrimaryDisplay().id, getScale());
+      return desktopGeometrySignature(desktopGeo) !== desktopGeometrySignature(freshGeo);
+    } catch {
+      return false;
+    }
+  }
+
+  function applyPetContentBounds(target, { updateDesired = true } = {}) {
+    if (!hasLivePetWin() || !target) return false;
+    const rx = Math.round(target.x);
+    const ry = Math.round(target.y);
+    const rw = Math.max(64, Math.round(target.width));
+    const rh = Math.max(64, Math.round(target.height));
+    const nextRect = { x: rx, y: ry, width: rw, height: rh };
+    const sizeChanged = Boolean(petMeta?.bounds && (petMeta.bounds.width !== rw || petMeta.bounds.height !== rh));
+    if (petMeta) {
+      petMeta.lastReqKey = `${rx},${ry},${rw},${rh}`;
+      petMeta.bounds = nextRect;
+      if (updateDesired) {
+        petMeta.desiredBounds = { ...nextRect };
+        petMeta.driftRejectStreak = 0;
+      }
+      petMeta.lastHitCheckKey = '';
+      petMeta.applyingBounds = true;
+    }
+    try {
+      if (sizeChanged) petWin.setResizable(true);
+      petWin.setContentBounds(nextRect, false);
+      if (sizeChanged) petWin.setResizable(false);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (petMeta) petMeta.applyingBounds = false;
+    }
+  }
+
+  /**
+   * Detects and heals external OS/DWM displacement of `petWin` (e.g., after DPMS monitor sleep/wake,
+   * fullscreen resolution changes, lock/unlock, or Windows pushing edge-overhanging windows inward).
+   * Without this, a resting `edge_peek` pet stays visually marooned mid-screen while the renderer keeps
+   * rendering `edge_cling_open`, then teleports back to the edge on the first mouse hover pixel change.
+   */
+  function reconcilePetBoundsDrift(_reason = 'poll', { force = false, liveBoundsOverride = null } = {}) {
+    if (destroying || !hasLivePetWin() || !petMeta || !petWin.isVisible()) return false;
+    if (isPaused() || petMeta.dragging || petMeta.applyingBounds) return false;
+    const desired = petMeta.desiredBounds;
+    if (!desired || desired.width < 32 || desired.height < 32) return false;
+
+    let live = liveBoundsOverride;
+    if (!live) {
+      try {
+        live = petWin.getContentBounds();
+      } catch {
+        return false;
+      }
+    }
+    if (!live || live.width < 32 || live.height < 32) return false;
+
+    if (!boundsDiffer(live, desired)) {
+      petMeta.driftRejectStreak = 0;
+      return false;
+    }
+
+    // If real display topology/resolution changed underneath us, refresh displays first so the renderer
+    // recalculates authoritative coordinates instead of fighting a legitimate resolution change.
+    if (hasLiveDisplayGeometryChanged()) {
+      petMeta.driftRejectStreak = 0;
+      pushDisplaysToRenderers();
+      return true;
+    }
+
+    const now = Date.now();
+    const cooldownMs = Math.min(
+      BOUNDS_DRIFT_MAX_COOLDOWN_MS,
+      BOUNDS_DRIFT_BASE_COOLDOWN_MS * Math.pow(2, Math.min(3, petMeta.driftRejectStreak || 0))
+    );
+    if (!force && petMeta.lastDriftHealAt && now - petMeta.lastDriftHealAt < cooldownMs) {
+      return false;
+    }
+    petMeta.lastDriftHealAt = now;
+    applyPetContentBounds(desired, { updateDesired: false });
+    try {
+      const after = petWin.getContentBounds();
+      if (after && after.width >= 32 && after.height >= 32) {
+        petMeta.bounds = after;
+        petMeta.lastLiveBoundsAt = now;
+        petMeta.lastHitCheckKey = '';
+        if (boundsDiffer(after, desired)) {
+          petMeta.driftRejectStreak = Math.min(6, (petMeta.driftRejectStreak || 0) + 1);
+        } else {
+          petMeta.driftRejectStreak = 0;
+        }
+      }
+    } catch {
+      // Keep desired bounds cached if live query fails during teardown
+    }
+    return true;
+  }
+
+  function scheduleBoundsDriftCheck(delayMs = BOUNDS_DRIFT_DEBOUNCE_MS, { force = false } = {}) {
+    if (destroying || !hasLivePetWin() || !petMeta) return;
+    if (isPaused() || petMeta.dragging || petMeta.applyingBounds) return;
+    clearBoundsDriftTimer();
+    boundsDriftTimer = setTimeout(() => {
+      boundsDriftTimer = null;
+      reconcilePetBoundsDrift('scheduled', { force });
+    }, Math.max(20, delayMs));
+    boundsDriftTimer.unref?.();
   }
 
   /**
@@ -170,9 +316,20 @@ export function createWindowManager({
     const now = Date.now();
     if (!force && now - lastInputHealAt < INPUT_HEAL_COOLDOWN_MS) return false;
     lastInputHealAt = now;
+    const isMainPet = win === petWin && Boolean(petMeta);
     try {
-      const b = win.getContentBounds();
-      if (!b || b.width < 32 || b.height < 32) return false;
+      const live = win.getContentBounds();
+      if (!live || live.width < 32 || live.height < 32) return false;
+      // Anchor petWin back to desiredBounds when displays are unchanged so input healing never cements OS drift
+      let b = live;
+      if (isMainPet && petMeta.desiredBounds && boundsDiffer(live, petMeta.desiredBounds)) {
+        if (hasLiveDisplayGeometryChanged()) {
+          pushDisplaysToRenderers();
+        } else {
+          b = { ...petMeta.desiredBounds };
+        }
+      }
+      if (isMainPet) petMeta.applyingBounds = true;
       const nudged = { x: b.x, y: b.y, width: b.width + 1, height: b.height };
       win.setContentBounds(nudged, false);
       const after = win.getContentBounds();
@@ -184,14 +341,19 @@ export function createWindowManager({
       } else {
         win.setContentBounds({ x: b.x, y: b.y, width: b.width, height: b.height }, false);
       }
-      if (win === petWin && petMeta) {
-        petMeta.bounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+      if (isMainPet) {
+        const finalBounds = win.getContentBounds();
+        petMeta.bounds = (finalBounds && finalBounds.width >= 32 && finalBounds.height >= 32)
+          ? finalBounds
+          : { x: b.x, y: b.y, width: b.width, height: b.height };
         petMeta.lastLiveBoundsAt = now;
         petMeta.lastHitCheckKey = '';
       }
       return true;
     } catch {
       return false;
+    } finally {
+      if (isMainPet && petMeta) petMeta.applyingBounds = false;
     }
   }
 
@@ -302,8 +464,14 @@ export function createWindowManager({
       const cfg = configStore.get();
       applyAlwaysOnTop(petWin, !next && cfg.alwaysOnTop !== false);
       if (!next && petWin.isVisible()) {
+        if (hasLiveDisplayGeometryChanged()) {
+          pushDisplaysToRenderers();
+        } else {
+          reconcilePetBoundsDrift('auto-quiet-exit', { force: true });
+        }
         healRenderWidgetHostHwnd(petWin, { force: true });
         scheduleInputHeal(220);
+        scheduleBoundsDriftCheck(320, { force: true });
       }
     }
     return autoQuietSuppressed;
@@ -389,20 +557,11 @@ export function createWindowManager({
     }
 
     const reqKey = `${rx},${ry},${rw},${rh}`;
-    if (!petMeta || petMeta.lastReqKey !== reqKey) {
-      const sizeChanged = Boolean(petMeta?.bounds && (petMeta.bounds.width !== rw || petMeta.bounds.height !== rh));
-      if (petMeta) {
-        petMeta.lastReqKey = reqKey;
-        petMeta.bounds = { x: rx, y: ry, width: rw, height: rh };
-        petMeta.lastHitCheckKey = '';
-      }
-      try {
-        if (sizeChanged) petWin.setResizable(true);
-        petWin.setContentBounds({ x: rx, y: ry, width: rw, height: rh }, false);
-        if (sizeChanged) petWin.setResizable(false);
-      } catch {
-        // Ignore transient move errors during teardown
-      }
+    const nextTarget = { x: rx, y: ry, width: rw, height: rh };
+    if (!petMeta || petMeta.lastReqKey !== reqKey || boundsDiffer(petMeta.bounds, nextTarget)) {
+      applyPetContentBounds(nextTarget, { updateDesired: true });
+    } else if (petMeta) {
+      petMeta.desiredBounds = nextTarget;
     }
   }
 
@@ -648,9 +807,15 @@ export function createWindowManager({
         try {
           const liveBounds = petWin.getContentBounds();
           if (liveBounds && liveBounds.width >= 32 && liveBounds.height >= 32) {
-            bounds = liveBounds;
-            petMeta.bounds = liveBounds;
-            petMeta.lastLiveBoundsAt = now;
+            if (!isDragging && petMeta.desiredBounds && boundsDiffer(liveBounds, petMeta.desiredBounds)) {
+              reconcilePetBoundsDrift('poll-live-bounds', { liveBoundsOverride: liveBounds });
+              bounds = petMeta.bounds || liveBounds;
+            } else {
+              bounds = liveBounds;
+              petMeta.bounds = liveBounds;
+              petMeta.lastLiveBoundsAt = now;
+              petMeta.driftRejectStreak = 0;
+            }
           }
         } catch {
           // Fallback to cached petMeta.bounds
@@ -922,6 +1087,10 @@ export function createWindowManager({
     petMeta = {
       petId: MAIN_PET_ID,
       bounds: { x: winX, y: winY, width: winW, height: winH },
+      desiredBounds: { x: winX, y: winY, width: winW, height: winH },
+      applyingBounds: false,
+      lastDriftHealAt: 0,
+      driftRejectStreak: 0,
       hitRects: [],
       hitRectsVersion: 0,
       dragging: false,
@@ -956,6 +1125,14 @@ export function createWindowManager({
       healRenderWidgetHostHwnd(win, { force: true });
       scheduleInputHeal(180);
     });
+
+    const onExternalWindowMove = () => {
+      if (destroying || petWin !== win || win.isDestroyed() || !petMeta) return;
+      if (petMeta.applyingBounds || petMeta.dragging || isPaused()) return;
+      scheduleBoundsDriftCheck(BOUNDS_DRIFT_DEBOUNCE_MS);
+    };
+    win.on('moved', onExternalWindowMove);
+    win.on('resized', onExternalWindowMove);
 
     // Windows real-time input-health & stuck-drag watchdog via native WndProc hooks:
     //   - WM_MOUSEACTIVATE on Chrome_WidgetWin_1 while focusable:false proves Chrome_RenderWidgetHostHWND
@@ -1092,7 +1269,10 @@ export function createWindowManager({
       try { petWin.webContents.setZoomFactor(scale); } catch { /* ignore */ }
       try { petWin.webContents.send('pet:desktop-geometry', geo); } catch { /* ignore */ }
       keepOffTaskbar(petWin);
-      if (petWin.isVisible()) scheduleInputHeal(180);
+      if (petWin.isVisible()) {
+        scheduleInputHeal(180);
+        scheduleBoundsDriftCheck(650, { force: true });
+      }
     }
 
     rescaleAuxWindow(chatWin, CHAT_LOGICAL, prevScale, scale);
@@ -1503,6 +1683,7 @@ export function createWindowManager({
     clearTimeout(scaleVerifyTimer);
     clearTimeout(inputHealFollowupTimer);
     inputHealFollowupTimer = null;
+    clearBoundsDriftTimer();
     clearDragReleaseCheckTimer();
     topmostWatchdog.stop();
     stopTaskbarWatchdog();

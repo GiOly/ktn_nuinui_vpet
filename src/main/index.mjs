@@ -454,7 +454,14 @@ if (dpi.dpiProbe) {
     if (!Number.isFinite(durationMs) && durationMs !== Infinity) {
       durationMs = 0;
     }
-    return quietMode.setQuiet(durationMs);
+    const state = quietMode.setQuiet(durationMs);
+    if (durationMs <= 0) {
+      const cur = configStore.get();
+      if (cur?.quiet?.presenceMode !== 'active') {
+        configStore.update({ quiet: { ...(cur.quiet || {}), presenceMode: 'active' } }, { background: true });
+      }
+    }
+    return state;
   }
 
   function handleQuietAction(action) {
@@ -1428,7 +1435,14 @@ if (dpi.dpiProbe) {
     async function applyConfigChange(prevCfg, nextCfg) {
       syncAutoStart(nextCfg.autoStart);
       if (nextCfg?.quiet) {
-        quietMode?.updateAutoConfig?.(nextCfg.quiet);
+        const autoPatch = {
+          autoFullscreen: nextCfg.quiet.autoFullscreen,
+          blacklistApps: nextCfg.quiet.blacklistApps
+        };
+        if (prevCfg?.quiet?.presenceMode !== nextCfg.quiet.presenceMode && typeof nextCfg.quiet.presenceMode === 'string') {
+          autoPatch.presenceMode = nextCfg.quiet.presenceMode;
+        }
+        quietMode?.updateAutoConfig?.(autoPatch);
       }
 
       windowManager.sendConfig(nextCfg);

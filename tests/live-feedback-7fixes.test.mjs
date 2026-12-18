@@ -22,6 +22,7 @@ import {
   createPcContextCollector,
   getSeasonForMonth
 } from '../src/main/services/pc-context.mjs';
+import { createQuietMode } from '../src/main/services/quiet-mode.mjs';
 import { createVoiceService } from '../src/main/services/voice-service.mjs';
 import { projectPetBoundsToDisplay } from '../src/main/display-geometry.mjs';
 import {
@@ -1901,4 +1902,153 @@ test('#29 Silent-stationary quiet mode (actions + subtitles, 0 audio/wander) & P
   assert.match(mainSrc, /runWhisper\(\{\s*manual:\s*false,\s*localOnly:\s*!useAiNow\s*\}\)/, 'whisperTimer must deliver offline PC-context Kotone whispers even when AI whisper is OFF');
   assert.match(quietSrc, /GetSystemPowerStatus/, 'Win32 env probe must read laptop battery state without extra process spawns');
   assert.match(settingsHtml, /静音且不来回走动，保留原地动作与文字字幕/, 'settings.html must clearly describe manual quiet mode');
+});
+
+test('#30 Edge-peek OS window drift self-healing & multi-monitor/DPI edge_peek realignment', () => {
+  // 1. Hotplugging a second monitor to the RIGHT while peeking on Monitor 0 right edge must NOT strand Kotone on the interior seam
+  const monA = { x: 0, y: 0, width: 1920, height: 1040 };
+  const monB = { x: 1920, y: 0, width: 1920, height: 1040 };
+  const pHotplugRight = createPlushPhysics({
+    x: 1820,
+    y: 520,
+    size: 220,
+    areas: [monA],
+    panels: [monA],
+    confineToScreen: false
+  });
+  pHotplugRight.enterEdgePeek('right', { durationMs: 10 });
+  for (let i = 0; i < 4; i += 1) pHotplugRight.step(0.016);
+  assert.equal(pHotplugRight.getState().mode, 'edge_peek');
+  assert.equal(pHotplugRight.getState().edgePeekSide, 'right');
+  // Plug in Monitor B on the right -> Monitor A's right border becomes an interior seam; realign must move to Monitor B outer right!
+  pHotplugRight.setDesktopGeometry({ areas: [monA, monB], panels: [monA, monB], confineToScreen: false });
+  const afterRightPlug = pHotplugRight.getState();
+  assert.equal(afterRightPlug.mode, 'edge_peek');
+  assert.equal(afterRightPlug.edgePeekSide, 'right');
+  assert.ok(afterRightPlug.x > 3600 && afterRightPlug.x < 3840, `expected true outer right of Monitor B (~3739), got ${afterRightPlug.x}`);
+
+  // 2. Hotplugging a monitor on the LEFT shifts hull origin (rebaseDx = +1920) -> edge_peek must rebase cleanly onto original monitor's outer right
+  const primaryOnly = { x: 0, y: 0, width: 2560, height: 1392 };
+  const leftAdded = { x: 0, y: 0, width: 1920, height: 1040 };
+  const shiftedPrimary = { x: 1920, y: 0, width: 2560, height: 1392 };
+  const pHotplugLeft = createPlushPhysics({
+    x: 2459,
+    y: 620,
+    size: 220,
+    areas: [primaryOnly],
+    panels: [primaryOnly],
+    confineToScreen: false
+  });
+  pHotplugLeft.enterEdgePeek('right', { durationMs: 10 });
+  for (let i = 0; i < 4; i += 1) pHotplugLeft.step(0.016);
+  pHotplugLeft.setDesktopGeometry({
+    areas: [leftAdded, shiftedPrimary],
+    panels: [leftAdded, shiftedPrimary],
+    confineToScreen: false,
+    rebaseDx: 1920,
+    rebaseDy: 0
+  });
+  const afterLeftPlug = pHotplugLeft.getState();
+  assert.equal(afterLeftPlug.mode, 'edge_peek');
+  assert.ok(afterLeftPlug.x > 4300 && afterLeftPlug.x < 4480, `expected outer right of shifted primary (~4379), got ${afterLeftPlug.x}`);
+  assert.equal(Math.round(afterLeftPlug.y), 620, 'vertical peek height must be preserved across horizontal monitor hotplug');
+
+  // 3. DPI scale change while peeking rescales y proportionally and snaps x to scaled right edge
+  const scaledPrimary = { x: 0, y: 0, width: 2048, height: 1114 };
+  const pDpi = createPlushPhysics({
+    x: 2459,
+    y: 600,
+    size: 220,
+    areas: [primaryOnly],
+    panels: [primaryOnly],
+    confineToScreen: false
+  });
+  pDpi.enterEdgePeek('right', { durationMs: 10 });
+  for (let i = 0; i < 4; i += 1) pDpi.step(0.016);
+  pDpi.setDesktopGeometry({
+    areas: [scaledPrimary],
+    panels: [scaledPrimary],
+    confineToScreen: false,
+    scaleRatio: 0.8
+  });
+  const afterDpi = pDpi.getState();
+  assert.equal(afterDpi.mode, 'edge_peek');
+  assert.equal(Math.round(afterDpi.y), 480, 'y must rescale by scaleRatio (600 * 0.8 = 480)');
+  assert.ok(afterDpi.x > 1900 && afterDpi.x < 2048, `expected scaled outer right (~1947), got ${afterDpi.x}`);
+
+  // 4. Main window-manager & renderer wiring: desiredBounds drift guard, OS moved/resized healing, fullscreen exit reconcile, and healRenderWidgetHostHwnd anchoring
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+
+  assert.match(wmSrc, /desiredBounds:\s*\{\s*x:\s*winX,\s*y:\s*winY,\s*width:\s*winW,\s*height:\s*winH\s*\}/, 'petMeta must track authoritative desiredBounds');
+  assert.match(wmSrc, /function reconcilePetBoundsDrift\(/, 'window-manager must implement reconcilePetBoundsDrift');
+  assert.match(wmSrc, /function hasLiveDisplayGeometryChanged\(/, 'drift reconciliation must distinguish genuine display topology changes from spurious OS window shifts');
+  assert.match(wmSrc, /win\.on\('moved',\s*onExternalWindowMove\)/, 'petWin must watch OS moved events for spurious DWM relocation');
+  assert.match(wmSrc, /win\.on\('resized',\s*onExternalWindowMove\)/, 'petWin must watch OS resized events for spurious DWM resizing');
+  assert.match(wmSrc, /if \(!isDragging && petMeta\.desiredBounds && boundsDiffer\(liveBounds, petMeta\.desiredBounds\)\)/, 'pollCursorAndHitTest must reconcile liveBounds drift instead of silently overwriting petMeta.bounds');
+  assert.match(wmSrc, /if \(isMainPet && petMeta\.desiredBounds && boundsDiffer\(live, petMeta\.desiredBounds\)\)/, 'healRenderWidgetHostHwnd must anchor petWin back to desiredBounds rather than cementing drifted HWND coords');
+  assert.match(wmSrc, /reconcilePetBoundsDrift\('auto-quiet-exit',\s*\{\s*force:\s*true\s*\}\)/, 'exiting fullscreen auto-quiet must reconcile any OS window drift');
+  assert.match(appSrc, /scaleRatio:\s*st\.mode === 'edge_peek' \? scaleRatio : 1/, 'renderer onDesktopGeometry must pass scaleRatio into setDesktopGeometry for edge_peek');
+  assert.match(appSrc, /rebaseDx:\s*st\.mode === 'edge_peek' \? rebaseDx : 0/, 'renderer onDesktopGeometry must pass rebaseDx into setDesktopGeometry for edge_peek');
+});
+
+test('#31 Manual quiet-off & setPresenceMode("active") always override auto-quiet and stay off until fullscreen/blacklisted condition clears', () => {
+  const events = [];
+  const qm = createQuietMode({
+    autoRecoverDelayMs: 0,
+    onChange: (state, meta) => events.push({ state, meta })
+  });
+  try {
+    // 1. Auto-quiet engages from a fullscreen app -> clicking Star-Ring/Settings/Tray "active" MUST immediately turn quiet OFF
+    qm.applyEnvironmentSample({ quns: 2, fullscreen: true, maximizedWindow: false, processName: 'GameClient' });
+    assert.equal(qm.isQuiet(), true);
+    assert.equal(qm.isAutoQuiet(), true);
+    assert.equal(qm.getPresenceMode(), 'quiet');
+
+    const exitedState = qm.setPresenceMode('active');
+    assert.equal(exitedState.active, false, 'setPresenceMode("active") must immediately exit auto-quiet');
+    assert.equal(exitedState.autoActive, false);
+    assert.equal(exitedState.presenceMode, 'active');
+
+    // 2. Subsequent 4s env polls while the SAME fullscreen/busy condition persists MUST NOT snap quiet back ON!
+    qm.applyEnvironmentSample({ quns: 2, fullscreen: true, maximizedWindow: false, processName: 'GameClient' });
+    qm.applyEnvironmentSample({ quns: 5, fullscreen: true, maximizedWindow: false, processName: 'GameClient' });
+    assert.equal(qm.isQuiet(), false, 'dismissed auto-quiet must stay OFF across continued env polling');
+    assert.equal(qm.isAutoQuiet(), false);
+
+    // 3. Once the fullscreen app actually exits, auto-quiet re-arms cleanly for future sessions
+    qm.applyEnvironmentSample({ quns: 5, fullscreen: false, maximizedWindow: false, processName: 'chrome' });
+    assert.equal(qm.isQuiet(), false);
+    qm.applyEnvironmentSample({ quns: 3, fullscreen: true, maximizedWindow: false, processName: 'OtherGame' });
+    assert.equal(qm.isQuiet(), true, 'new fullscreen session after clearing must auto-quiet normally again');
+    assert.equal(qm.isAutoQuiet(), true);
+
+    // 4. setQuiet(0) ("关闭免打扰") also suppresses re-triggering until condition clears
+    const offState = qm.setQuiet(0);
+    assert.equal(offState.active, false);
+    assert.equal(offState.autoActive, false);
+    qm.applyEnvironmentSample({ quns: 3, fullscreen: true, maximizedWindow: false, processName: 'OtherGame' });
+    assert.equal(qm.isQuiet(), false, 'setQuiet(0) must keep quiet OFF while same fullscreen session stays active');
+
+    // 5. Unchecking autoFullscreen in Settings immediately clears fullscreen auto-quiet even when default blacklistApps remain non-empty!
+    qm.applyEnvironmentSample({ quns: 5, fullscreen: false, maximizedWindow: false, processName: 'chrome' });
+    qm.applyEnvironmentSample({ quns: 2, fullscreen: true, maximizedWindow: false, processName: 'VideoPlayer' });
+    assert.equal(qm.isAutoQuiet(), true);
+    const afterToggleOff = qm.updateAutoConfig({ autoFullscreen: false });
+    assert.equal(afterToggleOff.active, false, 'disabling autoFullscreen must clear fullscreen auto-quiet immediately even with default blacklistApps');
+    assert.equal(afterToggleOff.autoActive, false);
+
+    // 6. Blacklisted app auto-quiet still clears immediately when removed from blacklistApps
+    qm.applyEnvironmentSample({ quns: 5, fullscreen: false, maximizedWindow: false, processName: 'obs64' });
+    assert.equal(qm.isAutoQuiet(), true);
+    const afterRemoveApp = qm.updateAutoConfig({ blacklistApps: ['Zoom'] });
+    assert.equal(afterRemoveApp.active, false, 'removing active app from blacklistApps must immediately clear auto-quiet');
+
+    // 7. Main index.mjs keeps configStore quiet.presenceMode synced on setQuiet(0) and avoids clobbering live quiet state on unrelated settings saves
+    const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+    assert.match(mainSrc, /if \(durationMs <= 0\)[\s\S]{0,180}presenceMode:\s*'active'/, 'applyQuietDuration(0) must reset persisted presenceMode to active');
+    assert.match(mainSrc, /prevCfg\?\.quiet\?\.presenceMode !== nextCfg\.quiet\.presenceMode/, 'applyConfigChange must only push presenceMode when it actually changed');
+  } finally {
+    qm.dispose();
+  }
 });

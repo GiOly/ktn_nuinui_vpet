@@ -503,6 +503,7 @@ export function createQuietMode({
     : [...DEFAULT_BLACKLIST_APPS];
   let autoActive = false;
   let autoReason = null;
+  let autoSuppressedUntilClear = false;
   let autoRecoverTimer = null;
   let autoRecoverAt = null;
   let envMonitorTimer = null;
@@ -639,10 +640,19 @@ export function createQuietMode({
     timer.unref?.();
   }
 
+  function isLatestSampleAutoQuiet() {
+    if (!latestEnvSample) return false;
+    return evaluateEnvironmentSample(latestEnvSample, {
+      autoFullscreen,
+      blacklistApps
+    }).shouldQuiet;
+  }
+
   function setQuiet(durationMs) {
     const wasActive = effectiveQuiet();
     if (durationMs === Infinity || durationMs === 'Infinity' || durationMs === 'indefinite') {
       clearTimer();
+      autoSuppressedUntilClear = false;
       manualActive = true;
       indefinite = true;
       until = null;
@@ -652,18 +662,22 @@ export function createQuietMode({
 
     const num = Number(durationMs);
     if (!durationMs || !Number.isFinite(num) || num <= 0) {
+      const hadAutoTrigger = autoActive || isLatestSampleAutoQuiet();
       clearTimer();
       clearAutoRecoverTimer();
       manualActive = false;
       indefinite = false;
       until = null;
-      // Explicitly turning quiet OFF also clears a pending auto-quiet latch until next env change
+      // Explicitly turning quiet OFF clears auto-quiet AND suppresses re-triggering until the active
+      // fullscreen/blacklisted condition actually clears (so 4s env polling never snaps quiet back ON!)
       autoActive = false;
       autoReason = null;
-      emitChange({ exited: true, wasActive });
+      autoSuppressedUntilClear = Boolean(hadAutoTrigger);
+      emitChange({ exited: true, wasActive, manualOverride: hadAutoTrigger });
       return snapshotState();
     }
 
+    autoSuppressedUntilClear = false;
     manualActive = true;
     indefinite = false;
     until = nowFn() + num;
@@ -679,6 +693,7 @@ export function createQuietMode({
 
     if (next === 'quiet') {
       clearTimer();
+      autoSuppressedUntilClear = false;
       manualActive = true;
       indefinite = true;
       until = null;
@@ -689,16 +704,26 @@ export function createQuietMode({
     }
 
     basePresenceMode = next;
+    const hadAutoTrigger = autoActive || isLatestSampleAutoQuiet();
     if (manualActive) {
       clearTimer();
       manualActive = false;
       indefinite = false;
       until = null;
     }
+    if (autoActive || autoRecoverTimer || autoRecoverAt !== null) {
+      clearAutoRecoverTimer();
+      autoActive = false;
+      autoReason = null;
+    }
+    if (hadAutoTrigger) {
+      autoSuppressedUntilClear = true;
+    }
     const nowActive = effectiveQuiet();
     emitChange({
       exited: wasActive && !nowActive,
       wasActive,
+      manualOverride: hadAutoTrigger,
       presenceChanged: prevMode !== effectivePresenceMode()
     });
     return snapshotState();
@@ -720,6 +745,9 @@ export function createQuietMode({
     });
 
     if (evalRes.shouldQuiet) {
+      if (autoSuppressedUntilClear) {
+        return snapshotState();
+      }
       clearAutoRecoverTimer();
       const wasActive = effectiveQuiet();
       const changed = !autoActive || autoReason !== evalRes.reason;
@@ -735,6 +763,9 @@ export function createQuietMode({
       }
       return snapshotState();
     }
+
+    // Active fullscreen/blacklisted session cleared -> re-arm auto-quiet for future sessions
+    autoSuppressedUntilClear = false;
 
     // No longer in fullscreen/blacklisted app -> schedule 3s gentle recovery
     if (autoActive && !autoRecoverTimer && autoRecoverAt === null) {
@@ -798,12 +829,23 @@ export function createQuietMode({
     if (typeof nextCfg.presenceMode === 'string') {
       setPresenceMode(nextCfg.presenceMode);
     }
-    if (!autoFullscreen && blacklistApps.length === 0 && autoActive) {
-      clearAutoRecoverTimer();
-      const wasActive = effectiveQuiet();
-      autoActive = false;
-      autoReason = null;
-      emitChange({ exited: wasActive && !effectiveQuiet(), wasActive, autoChanged: true });
+    if (autoActive) {
+      const stillTriggered = latestEnvSample
+        ? evaluateEnvironmentSample(latestEnvSample, { autoFullscreen, blacklistApps }).shouldQuiet
+        : Boolean(
+            (autoReason && autoReason.startsWith('app:') && blacklistApps.length > 0) ||
+            (autoFullscreen && (!autoReason || !autoReason.startsWith('app:')))
+          );
+      if (!stillTriggered) {
+        clearAutoRecoverTimer();
+        const wasActive = effectiveQuiet();
+        autoActive = false;
+        autoReason = null;
+        autoSuppressedUntilClear = false;
+        emitChange({ exited: wasActive && !effectiveQuiet(), wasActive, autoChanged: true });
+      }
+    } else if (!autoFullscreen && blacklistApps.length === 0) {
+      autoSuppressedUntilClear = false;
     }
     return snapshotState();
   }

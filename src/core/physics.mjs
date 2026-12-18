@@ -397,7 +397,15 @@ export function createPlushPhysics(initial = {}) {
 
   function realignEdgePeekToBounds() {
     if (mode !== 'edge_peek' || !edgePeekSide) return;
-    edgePeekAreaIdx = screenOfBox();
+    let resolvedIdx = screenOfBox();
+    // Never leave an edge-peeking pet stranded on an interior multi-monitor seam after display hotplug
+    if (!isOuterHorizontalEdge(resolvedIdx, edgePeekSide)) {
+      const outer = getNearestOuterHorizontalEdge({ preferredSide: edgePeekSide });
+      if (outer && Number.isInteger(outer.areaIdx)) {
+        resolvedIdx = outer.areaIdx;
+      }
+    }
+    edgePeekAreaIdx = resolvedIdx;
     const b = boundsOf(edgePeekAreaIdx);
     y = clamp(y, b.minY, b.maxY);
     const targetExp = edgePeekHover ? EDGE_PEEK_HOVER_EXPOSURE : edgePeekBaseExposure;
@@ -652,7 +660,14 @@ export function createPlushPhysics(initial = {}) {
     y = c.y;
   }
 
-  function setDesktopGeometry({ areas: nextAreas, panels: nextPanels, confineToScreen: nextConfine } = {}) {
+  function setDesktopGeometry({
+    areas: nextAreas,
+    panels: nextPanels,
+    confineToScreen: nextConfine,
+    rebaseDx = 0,
+    rebaseDy = 0,
+    scaleRatio = 1
+  } = {}) {
     clearEdgeExitState();
     softClampAnim = null;
     if (Array.isArray(nextAreas) && nextAreas.length > 0) {
@@ -666,6 +681,12 @@ export function createPlushPhysics(initial = {}) {
     if (throwLockScreen >= areas.length) throwLockScreen = -1;
     if (dragLockScreen >= areas.length) dragLockScreen = -1;
     if (mode === 'edge_peek' && edgePeekSide) {
+      if (Number.isFinite(scaleRatio) && scaleRatio > 0 && Math.abs(scaleRatio - 1) > 1e-4) {
+        x *= scaleRatio;
+        y *= scaleRatio;
+      }
+      if (Number.isFinite(rebaseDx) && rebaseDx !== 0) x += rebaseDx;
+      if (Number.isFinite(rebaseDy) && rebaseDy !== 0) y += rebaseDy;
       realignEdgePeekToBounds();
     } else if (mode !== 'drag') {
       clampToDisplays();

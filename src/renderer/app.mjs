@@ -3754,25 +3754,30 @@ async function boot() {
     lastSentFlightKey = '';
     if (actor) {
       const st = actor.physics.getState();
+      const scaleRatio = Math.abs(prevScale - nextScale) > 0.001 ? (prevScale / nextScale) : 1;
+      const rebaseDx = (prevHull && geo.hull) ? (prevHull.x - geo.hull.x) : 0;
+      const rebaseDy = (prevHull && geo.hull) ? (prevHull.y - geo.hull.y) : 0;
       actor.physics.setDesktopGeometry({
         areas: geo.areas,
         panels: geo.panels,
-        confineToScreen: Boolean(config?.confineToScreen)
+        confineToScreen: Boolean(config?.confineToScreen),
+        scaleRatio: st.mode === 'edge_peek' ? scaleRatio : 1,
+        rebaseDx: st.mode === 'edge_peek' ? rebaseDx : 0,
+        rebaseDy: st.mode === 'edge_peek' ? rebaseDy : 0
       });
-      // Rebase hull-relative coords on monitor hotplug & rescale on DPI change (never clobber active edge_peek!)
+      // Rebase hull-relative coords on monitor hotplug & rescale on DPI change (edge_peek handled above)
       if (st.mode !== 'drag' && st.mode !== 'throw' && st.mode !== 'edge_peek') {
         let nx = st.x;
         let ny = st.y;
         let dirty = false;
-        if (Math.abs(prevScale - nextScale) > 0.001) {
-          const ratio = prevScale / nextScale;
-          nx *= ratio;
-          ny *= ratio;
+        if (scaleRatio !== 1) {
+          nx *= scaleRatio;
+          ny *= scaleRatio;
           dirty = true;
         }
-        if (prevHull && geo.hull && (prevHull.x !== geo.hull.x || prevHull.y !== geo.hull.y)) {
-          nx += (prevHull.x - geo.hull.x);
-          ny += (prevHull.y - geo.hull.y);
+        if (rebaseDx !== 0 || rebaseDy !== 0) {
+          nx += rebaseDx;
+          ny += rebaseDy;
           dirty = true;
         }
         if (dirty) {
