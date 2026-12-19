@@ -17,6 +17,8 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
   BASE_PET_SIZE,
+  DEFAULT_SFX_VOLUME,
+  DEFAULT_VOICE_VOLUME,
   SKIN_PROTOCOL
 } from '../core/constants.mjs';
 import {
@@ -711,7 +713,7 @@ if (dpi.dpiProbe) {
     const ttsInput = wantVoice
       ? resolveTtsInput({ text: pair.text, jaText: pair.voiceText, style: pair.style, mood: 'sleep_refuse', config: cfg })
       : null;
-    const baseVol = Number.isFinite(cfg.voice?.volume) ? cfg.voice.volume : 0.85;
+    const baseVol = Number.isFinite(cfg.voice?.volume) ? cfg.voice.volume : DEFAULT_VOICE_VOLUME;
     windowManager?.sendCommand({
       type: 'say',
       petId: MAIN_PET_ID,
@@ -1212,11 +1214,11 @@ if (dpi.dpiProbe) {
       },
       setVolume(value) {
         const raw = Number(value);
-        const vol = Number.isFinite(raw) ? Math.max(0, Math.min(1, Math.round(raw * 100) / 100)) : 0.85;
+        const vol = Number.isFinite(raw) ? Math.max(0, Math.min(1, Math.round(raw * 100) / 100)) : DEFAULT_VOICE_VOLUME;
         const cur = configStore.get();
         const nextSfxVol = vol <= 0
-          ? (cur.sfxVolume ?? 0.55)
-          : Math.max(0.1, Math.min(1, Math.round(vol * 0.7 * 100) / 100));
+          ? (cur.sfxVolume ?? DEFAULT_SFX_VOLUME)
+          : Math.max(0.1, Math.min(1, Math.round(vol * 0.75 * 100) / 100));
         const next = configStore.update({
           voice: {
             ...(cur.voice || {}),
@@ -1659,9 +1661,9 @@ if (dpi.dpiProbe) {
       appTray?.refresh();
       return {
         voiceEnabled: Boolean(next.voice?.enabled),
-        volume: next.voice?.volume ?? 0.85,
+        volume: next.voice?.volume ?? DEFAULT_VOICE_VOLUME,
         enableSfx: Boolean(next.enableSfx),
-        sfxVolume: next.sfxVolume ?? 0.55
+        sfxVolume: next.sfxVolume ?? DEFAULT_SFX_VOLUME
       };
     });
     const handleVoiceSpeak = async (_evt, payload = {}) => {
@@ -1698,7 +1700,7 @@ if (dpi.dpiProbe) {
         audioDataUrl: res.audioDataUrl,
         mimeType: res.mimeType,
         provider: res.provider,
-        volume: cfg.voice?.volume ?? 0.85
+        volume: cfg.voice?.volume ?? DEFAULT_VOICE_VOLUME
       };
     };
     ipcMain.handle('voice:speak', async (evt, payload = {}) => {
@@ -1760,7 +1762,7 @@ if (dpi.dpiProbe) {
             voiceFailed: false,
             cached: Boolean(res.cached),
             bundled: Boolean(res.bundled),
-            volume: cfg.voice?.volume ?? 0.85
+            volume: cfg.voice?.volume ?? DEFAULT_VOICE_VOLUME
           };
         }
         return { audioDataUrl: null, voiceFailed: true };

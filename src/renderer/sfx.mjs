@@ -8,6 +8,8 @@
  *   - Automatic AudioContext.suspend() after 15s of inactivity to save idle CPU/audio-mixer wakeups
  */
 
+import { DEFAULT_SFX_VOLUME, toPerceptualSfxGain } from '../core/constants.mjs';
+
 const THROTTLE_MS = 90;
 const IDLE_SUSPEND_MS = 15_000;
 const PITCH_JITTER_RANGE = 0.04;
@@ -17,7 +19,7 @@ export function createSfxEngine() {
   let noiseBuffer = null;
   let idleSuspendTimer = null;
   let enabled = true;
-  let volume = 0.7;
+  let volume = DEFAULT_SFX_VOLUME;
   let customUrls = {};
   const lastPlayedAt = new Map();
 
@@ -97,7 +99,8 @@ export function createSfxEngine() {
         filter.frequency.exponentialRampToValueAtTime(Math.max(50, endFreq), now + duration);
       }
       const gain = audio.createGain();
-      const peakGain = Math.min(0.85, Math.max(0.001, volume * gainScale));
+      const effVol = toPerceptualSfxGain(volume);
+      const peakGain = Math.min(0.85, Math.max(0.001, effVol * gainScale));
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.linearRampToValueAtTime(peakGain, now + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
@@ -122,7 +125,8 @@ export function createSfxEngine() {
     if (slideTo) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + duration);
     }
-    const peakGain = Math.min(0.95, Math.max(0.001, volume * gainScale));
+    const effVol = toPerceptualSfxGain(volume);
+    const peakGain = Math.min(0.95, Math.max(0.001, effVol * gainScale));
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(peakGain, now + 0.014);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
@@ -164,7 +168,7 @@ export function createSfxEngine() {
 
     if (customUrls[kind]) {
       const audio = new Audio(customUrls[kind]);
-      audio.volume = Math.max(0, Math.min(1, volume * volScale));
+      audio.volume = Math.max(0, Math.min(1, toPerceptualSfxGain(volume) * volScale));
       try {
         audio.playbackRate = Math.max(0.75, Math.min(1.35, pitchScale));
       } catch {

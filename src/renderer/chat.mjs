@@ -1,4 +1,4 @@
-import { ACTION_LABELS, FONT_PRESETS } from '../core/constants.mjs';
+import { ACTION_LABELS, DEFAULT_VOICE_VOLUME, FONT_PRESETS, toPerceptualVoiceGain } from '../core/constants.mjs';
 import { splitBubbleInnerThought } from '../core/bubble-parser.mjs';
 
 const api = window.kotoneAPI || window.ktnPet;
@@ -492,7 +492,7 @@ function buildMessageBox(item) {
             api.claimAudioChannel?.('chat');
             const audio = new Audio(src);
             const vol = Number(res?.volume);
-            audio.volume = Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 0.85;
+            audio.volume = toPerceptualVoiceGain(Number.isFinite(vol) ? vol : DEFAULT_VOICE_VOLUME);
             activeChatAudio = audio;
             activeSpeakBtn = speakBtn;
             speakBtn.classList.add('is-playing');
@@ -707,11 +707,11 @@ function applyConfig(cfg) {
 
   if (activeChatAudio) {
     const vEnabled = cfg.voice?.enabled !== false;
-    const vol = Number.isFinite(Number(cfg.voice?.volume)) ? Math.max(0, Math.min(1, Number(cfg.voice.volume))) : 0.85;
+    const vol = Number.isFinite(Number(cfg.voice?.volume)) ? Math.max(0, Math.min(1, Number(cfg.voice.volume))) : DEFAULT_VOICE_VOLUME;
     if (!vEnabled || vol <= 0) {
       stopChatAudio();
     } else {
-      activeChatAudio.volume = vol;
+      activeChatAudio.volume = toPerceptualVoiceGain(vol);
     }
   }
 

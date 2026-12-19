@@ -8,7 +8,7 @@
  *   - Localized action category names & unified global character naming: 「ことね」
  */
 
-import { ACTION_LABELS, SCALE_PRESETS } from './constants.mjs';
+import { ACTION_LABELS, DEFAULT_VOICE_VOLUME, SCALE_PRESETS } from './constants.mjs';
 
 const QUIET_ACTION_DURATIONS = Object.freeze({
   'quiet-off': 0,
@@ -22,7 +22,7 @@ const VOLUME_PRESETS = Object.freeze([
   { value: 0, label: { zh: '🔇 静音 (0%)', ja: '🔇 ミュート (0%)' } },
   { value: 0.3, label: { zh: '🔈 轻声 (30%)', ja: '🔈 小さめ (30%)' } },
   { value: 0.6, label: { zh: '🔉 适中 (60%)', ja: '🔉 ふつう (60%)' } },
-  { value: 0.85, label: { zh: '🔊 标准 (85%)', ja: '🔊 標準 (85%)' } },
+  { value: 0.85, label: { zh: '🔊 偏响 (85%)', ja: '🔊 大きめ (85%)' } },
   { value: 1.0, label: { zh: '🔊 最大 (100%)', ja: '🔊 最大 (100%)' } }
 ]);
 
@@ -236,7 +236,7 @@ export function buildPetMenuTemplate({
   }));
 
   const voiceEnabled = config?.voice?.enabled !== false;
-  const rawVol = Number.isFinite(Number(config?.voice?.volume)) ? Number(config.voice.volume) : 0.85;
+  const rawVol = Number.isFinite(Number(config?.voice?.volume)) ? Number(config.voice.volume) : DEFAULT_VOICE_VOLUME;
   const effectiveVol = voiceEnabled ? Math.max(0, Math.min(1, rawVol)) : 0;
   const volPct = Math.round(effectiveVol * 100);
   const volumeSubmenu = VOLUME_PRESETS.map((preset) => ({

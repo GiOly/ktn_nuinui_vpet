@@ -89,6 +89,33 @@ export const DEFAULT_PET_INSTANCE = Object.freeze({
   position: null // { displayId, x, y }
 });
 
+export const DEFAULT_VOICE_VOLUME = 0.6;
+export const DEFAULT_SFX_VOLUME = 0.5;
+export const VOICE_VOLUME_EXPONENT = 1.7;
+export const VOICE_VOLUME_HEADROOM = 0.68;
+export const SFX_VOLUME_HEADROOM = 0.72;
+
+/**
+ * Maps linear UI volume slider [0..1] to perceptual HTML5 audio gain using a
+ * power-law loudness curve + comfortable desktop-pet headroom (~ -19.4 LUFS at 100%,
+ * ~ -26.9 LUFS at 60%, ~ -37.1 LUFS at 30% on -16 LUFS mastered fktn voice clips).
+ */
+export function toPerceptualVoiceGain(volume, { scale = 1 } = {}) {
+  const num = Number(volume);
+  const v = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : DEFAULT_VOICE_VOLUME;
+  if (v <= 0) return 0;
+  const sNum = Number(scale);
+  const s = Number.isFinite(sNum) ? Math.max(0, Math.min(1.5, sNum)) : 1;
+  return Math.max(0, Math.min(1, Math.pow(v, VOICE_VOLUME_EXPONENT) * VOICE_VOLUME_HEADROOM * s));
+}
+
+export function toPerceptualSfxGain(volume) {
+  const num = Number(volume);
+  const v = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : DEFAULT_SFX_VOLUME;
+  if (v <= 0) return 0;
+  return Math.max(0, Math.min(1, Math.pow(v, VOICE_VOLUME_EXPONENT) * SFX_VOLUME_HEADROOM));
+}
+
 export const DEFAULT_CONFIG = Object.freeze({
   configVersion: 12,
   skin: 'casual',
@@ -98,7 +125,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   clickThrough: false,
   showBubbles: true,
   enableSfx: true,
-  sfxVolume: 0.7,
+  sfxVolume: DEFAULT_SFX_VOLUME,
   enableWander: true,
   confineToScreen: false,
   nameTooltipEnabled: false,
@@ -166,8 +193,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     irodoriLength: 1.04,
     irodoriCfgScale: 5.0,
     offlineFallbackMode: 'bundled-only', // 'bundled-only' | 'silent'
-    volume: 0.85,
-    sfxVolume: 0.7,
+    volume: DEFAULT_VOICE_VOLUME,
+    sfxVolume: DEFAULT_SFX_VOLUME,
     voiceWhisperEnabled: true,
     bilingualVoice: true,
     precacheEnabled: true,

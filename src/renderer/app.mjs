@@ -11,7 +11,7 @@
  */
 
 import { splitBubbleInnerThought } from '../core/bubble-parser.mjs';
-import { BASE_PET_SIZE, FONT_PRESETS } from '../core/constants.mjs';
+import { BASE_PET_SIZE, DEFAULT_VOICE_VOLUME, FONT_PRESETS, toPerceptualVoiceGain } from '../core/constants.mjs';
 import { computePetHitRect, hitsInteractiveRegion } from '../core/hit-test.mjs';
 import {
   DRAG_THRESHOLD_PX,
@@ -1133,7 +1133,8 @@ function createPetActor(petCfg, initialPosition) {
   let activeBubbleId = null;
   let activeBubbleDurationMs = 4200;
   let activeBubblePersistent = false;
-  let activeBubbleAudioVolume = 0.85;
+  let activeBubbleAudioVolume = DEFAULT_VOICE_VOLUME;
+  let activeBubbleVolumeScale = 1;
   let activeBubbleAudioDataUrl = null;
   let bubbleTextStr = '';
   let bubbleSlot = 'none'; // 'none' | 'whisper' | 'thinking' | 'notice'
@@ -1312,7 +1313,7 @@ function createPetActor(petCfg, initialPosition) {
     }
   }
 
-  async function playAudioForCurrentBubble(seq, audioDataUrl, audioVolume) {
+  async function playAudioForCurrentBubble(seq, audioDataUrl, audioVolume, volumeScale = 1) {
     if (seq !== bubbleSeq || bubble.hidden) return;
     if (isManualQuietActive()) {
       stopActiveAudio();
@@ -1324,6 +1325,10 @@ function createPetActor(petCfg, initialPosition) {
       return;
     }
     stopActiveAudio();
+    const baseVol = Number.isFinite(audioVolume) ? audioVolume : DEFAULT_VOICE_VOLUME;
+    const safeScale = Number.isFinite(volumeScale) ? Math.max(0, Math.min(1.5, volumeScale)) : 1;
+    activeBubbleAudioVolume = baseVol;
+    activeBubbleVolumeScale = safeScale;
     activeBubbleAudioDataUrl = audioDataUrl;
     api.claimAudioChannel?.(AUDIO_CHANNEL_ID);
     if (bubbleTimer) {
@@ -1363,8 +1368,7 @@ function createPetActor(petCfg, initialPosition) {
 
     try {
       audio = new Audio(audioDataUrl);
-      const vol = Number.isFinite(audioVolume) ? audioVolume : 0.85;
-      audio.volume = Math.max(0, Math.min(1, vol));
+      audio.volume = toPerceptualVoiceGain(baseVol, { scale: safeScale });
       activeAudio = audio;
       activeAudioPlaying = true;
       audio.addEventListener('playing', () => {
@@ -1496,7 +1500,7 @@ function createPetActor(petCfg, initialPosition) {
           inst.hideBubble();
         } else if (act.id === 'replay-voice') {
           if (activeBubbleAudioDataUrl && !bubble.hidden && !isManualQuietActive()) {
-            playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
+            playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume, activeBubbleVolumeScale);
           }
         } else if (act.id === 'update-now') {
           if (typeof api.openSettingsTab === 'function') api.openSettingsTab('update');
@@ -1630,7 +1634,7 @@ function createPetActor(petCfg, initialPosition) {
       const enabled = nextVoiceCfg?.enabled !== false;
       const vol = Number.isFinite(Number(nextVoiceCfg?.volume))
         ? Math.max(0, Math.min(1, Number(nextVoiceCfg.volume)))
-        : 0.85;
+        : DEFAULT_VOICE_VOLUME;
       activeBubbleAudioVolume = vol;
       if (activeAudio) {
         if (!enabled || vol <= 0) {
@@ -1642,7 +1646,9 @@ function createPetActor(petCfg, initialPosition) {
             }
           }
         } else {
-          try { activeAudio.volume = vol; } catch { /* ignore */ }
+          try {
+            activeAudio.volume = toPerceptualVoiceGain(vol, { scale: activeBubbleVolumeScale });
+          } catch { /* ignore */ }
         }
       }
     },
@@ -1813,7 +1819,7 @@ function createPetActor(petCfg, initialPosition) {
         bubblePlaybackGuardTimer = null;
       }
       if (audioDataUrl && !isManualQuietActive()) {
-        playAudioForCurrentBubble(seq, audioDataUrl, activeBubbleAudioVolume);
+        playAudioForCurrentBubble(seq, audioDataUrl, activeBubbleAudioVolume, activeBubbleVolumeScale);
       } else {
         if (voiceFailed && !isManualQuietActive()) {
           setVoiceBadgeState('🔇');
@@ -1918,7 +1924,8 @@ function createPetActor(petCfg, initialPosition) {
       bubbleId = null,
       voicePending = false,
       audioDataUrl = null,
-      audioVolume = 0.85,
+      audioVolume = DEFAULT_VOICE_VOLUME,
+      audioVolumeScale = 1,
       voiceFailed = false,
       actions = null,
       slot = null,
@@ -1968,7 +1975,8 @@ function createPetActor(petCfg, initialPosition) {
       activeBubblePersistent = Boolean(persistent);
       activeBubbleAudioVolume = Number.isFinite(audioVolume)
         ? audioVolume
-        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
+        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : DEFAULT_VOICE_VOLUME);
+      activeBubbleVolumeScale = Number.isFinite(audioVolumeScale) ? Math.max(0, Math.min(1.5, audioVolumeScale)) : 1;
       activeBubbleAudioDataUrl = audioDataUrl || null;
       activeBubbleStyle = style || null;
       activeBubbleKind = kind || null;
@@ -2032,7 +2040,7 @@ function createPetActor(petCfg, initialPosition) {
       });
 
       if (audioDataUrl) {
-        playAudioForCurrentBubble(seq, audioDataUrl, activeBubbleAudioVolume);
+        playAudioForCurrentBubble(seq, audioDataUrl, activeBubbleAudioVolume, activeBubbleVolumeScale);
         return;
       }
 
@@ -2137,8 +2145,7 @@ function createPetActor(petCfg, initialPosition) {
         const src = res?.audioDataUrl || res?.dataUrl || null;
         const baseVol = Number.isFinite(res?.volume)
           ? res.volume
-          : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
-        const vol = Math.max(0, Math.min(1, baseVol * volumeScale));
+          : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : DEFAULT_VOICE_VOLUME);
 
         if (bubbleShownSeq === null) {
           if (!canShowQuoteBubble({ forceShow })) return;
@@ -2149,7 +2156,8 @@ function createPetActor(petCfg, initialPosition) {
             kind,
             hasAnimation,
             audioDataUrl: src,
-            audioVolume: vol,
+            audioVolume: baseVol,
+            audioVolumeScale: volumeScale,
             voiceFailed: Boolean(!src && res?.voiceFailed),
             actions: opts.actions || null,
             forceShow,
@@ -2164,7 +2172,7 @@ function createPetActor(petCfg, initialPosition) {
           bubblePlaybackGuardTimer = null;
         }
         if (src) {
-          playAudioForCurrentBubble(bubbleShownSeq, src, vol);
+          playAudioForCurrentBubble(bubbleShownSeq, src, baseVol, volumeScale);
         } else if (res?.voiceFailed) {
           setVoiceBadgeState('failed');
           scheduleBubbleHide(bubbleShownSeq, activeBubbleDurationMs);
@@ -2297,7 +2305,7 @@ function createPetActor(petCfg, initialPosition) {
     e.stopPropagation();
     if (activeBubbleAudioDataUrl && !bubble.hidden && !isManualQuietActive()) {
       lastUserActivityAt = performance.now();
-      playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume);
+      playAudioForCurrentBubble(bubbleSeq, activeBubbleAudioDataUrl, activeBubbleAudioVolume, activeBubbleVolumeScale);
     }
   });
 
@@ -3259,7 +3267,7 @@ function handleCommand(cmd) {
       const durationMs = Math.max(7000, Number(cmd.durationMs) || 8000);
       const vol = Number.isFinite(cmd.audioVolume)
         ? cmd.audioVolume
-        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
+        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : DEFAULT_VOICE_VOLUME);
       let shown = false;
       if (reportText) {
         const seqBefore = actor.getBubbleSeq?.() ?? 0;
@@ -3491,7 +3499,7 @@ function handleCommand(cmd) {
       }
       const vol = Number.isFinite(cmd.audioVolume)
         ? cmd.audioVolume
-        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : 0.85);
+        : (Number.isFinite(config?.voice?.volume) ? config.voice.volume : DEFAULT_VOICE_VOLUME);
       if (shouldDeferAction) {
         actor.deferSayAction?.({
           bubbleId: cmd.bubbleId,

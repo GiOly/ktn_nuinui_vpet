@@ -64,7 +64,8 @@ from video_pipeline import (
 PROJECT_ROOT = SCRIPT_DIR.parents[1]
 MP4_DIR = PROJECT_ROOT / "video_dsh_v2"
 ASSETS_DIR = PROJECT_ROOT / "skins" / "casual" / "assets"
-ISNET_MODEL = Path.home() / ".u2net" / "isnet-anime.onnx"
+_U2NET_DIR = Path(os.environ.get("U2NET_HOME", str(Path.home() / ".u2net")))
+ISNET_MODEL = _U2NET_DIR / "isnet-anime.onnx"
 
 CORE_250MS_KEYINT_CLIPS = {
     "dangle",
@@ -162,7 +163,10 @@ def extend_clean_edge_rgb(rgba: np.ndarray, pad_px: float = 6.5) -> np.ndarray:
     a = out[..., 3]
     out[a <= 3, 3] = 0
     a = out[..., 3]
-    solid = a >= 235
+    # Include translucent-only detached features (e.g. fading sleep Zzz) so their
+    # transparent margin pads with their OWN clean RGB instead of distant body RGB!
+    local_max_a = ndimage.maximum_filter(a, size=9)
+    solid = (a >= 235) | ((a >= 16) & (local_max_a < 235) & (a >= (local_max_a * 0.65)))
     if not np.any(solid):
         solid = a >= 128
     if not np.any(solid):
@@ -181,6 +185,91 @@ def extend_clean_edge_rgb(rgba: np.ndarray, pad_px: float = 6.5) -> np.ndarray:
 def _disk_struct(radius: int) -> np.ndarray:
     y, x = np.ogrid[-radius:radius + 1, -radius:radius + 1]
     return (x * x + y * y) <= (radius * radius + 0.25)
+
+
+def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - e0) / max(1e-6, e1 - e0), 0.0, 1.0)
+    return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
+
+
+def refine_sleep_zzz_frame(raw_rgba: np.ndarray, body_rgba: np.ndarray, isnet_a: np.ndarray) -> np.ndarray:
+    """Optically unmixes floating pastel sky-cyan `Zzz` letters from the vivid magenta backdrop
+    in `sleep_loop`, eliminating purple-slate bloom crust, inter-Z bridges, and mottled fade-outs,
+    then composites Kotone's cleanly keyed body strictly OVER the `Zzz` layer."""
+    h, w = raw_rgba.shape[:2]
+    rf = raw_rgba[..., :3].astype(np.float32)
+    r, g, b = rf[..., 0], rf[..., 1], rf[..., 2]
+
+    # Kotone body guard (largest IS-Net component + 2px margin; body_rgba is composited OVER Zzz)
+    n_lbl, n_num = ndimage.label(isnet_a >= 0.25)
+    if n_num > 0:
+        n_sz = np.bincount(n_lbl.ravel())
+        n_sz[0] = 0
+        kotone_core = n_lbl == int(np.argmax(n_sz))
+    else:
+        kotone_core = isnet_a >= 0.25
+    kotone_guard = ndimage.binary_dilation(kotone_core, iterations=2)
+
+    # Smooth per-frame local backdrop green map from strict pure-magenta pixels
+    pure_mag = (r > 130.0) & (b > 130.0) & ((r - g) > 100.0) & ((b - g) > 105.0) & (~kotone_guard)
+    if np.count_nonzero(pure_mag) < 500:
+        return body_rgba
+    _, idx = ndimage.distance_transform_edt(~pure_mag, return_indices=True)
+    bg_g_map = ndimage.gaussian_filter(g[idx[0], idx[1]], sigma=18.0)
+
+    # Restrict strictly to the upper-right floating Zzz zone & cool/cyan hue (never warm blonde hair)
+    roi_mask = np.zeros((h, w), dtype=bool)
+    roi_mask[:int(round(h * 0.52)), int(round(w * 0.42)):int(round(w * 0.82))] = True
+    dg = np.maximum(0.0, g - bg_g_map)
+    dg = np.where((~kotone_guard) & roi_mask & (b >= r - 6.0), dg, 0.0)
+
+    # Gentle denoise kills MP4 8x8 DCT noise on faint fading Z strokes
+    dg_s = ndimage.gaussian_filter(dg, sigma=0.7)
+    denom = np.maximum(222.0 - bg_g_map, 140.0)
+    a_raw = np.clip(dg_s / denom, 0.0, 1.0)
+
+    # Wider local peak suppresses 6-10px outer bloom wisps & inter-Z bridges;
+    # tight stroke peak preserves faithful smooth fade-in / fade-out per individual Z.
+    local_pk = ndimage.gaussian_filter(ndimage.maximum_filter(a_raw, size=23), sigma=3.5)
+    stroke_pk = ndimage.gaussian_filter(ndimage.maximum_filter(a_raw, size=9), sigma=2.0)
+    rel = a_raw / np.maximum(local_pk, 0.07)
+
+    shape = _smoothstep(0.40, 0.72, rel)
+    fade = _smoothstep(0.065, 0.66, stroke_pk)
+    abs_gate = _smoothstep(0.035, 0.085, a_raw)
+    a_z = shape * fade * abs_gate
+
+    # Drop stray specks/wisps and sub-threshold haze so idle/empty frames stay strictly 0
+    lbl, nc = ndimage.label(a_z >= 0.02)
+    if nc > 0:
+        for cid in range(1, nc + 1):
+            m = lbl == cid
+            if int(m.sum()) < 36 or float(a_z[m].max()) < 0.10:
+                a_z[m] = 0.0
+    a_z = np.where(a_z < 0.015, 0.0, a_z).astype(np.float32)
+
+    if not np.any(a_z > 0.0):
+        return body_rgba
+
+    # Crisp pastel cerulean border + luminous ice-sky core (clean on white, gray, and dark desktops)
+    core_t = _smoothstep(0.50, 0.88, rel)
+    c_rim = np.array([86.0, 174.0, 238.0], dtype=np.float32)
+    c_core = np.array([188.0, 240.0, 255.0], dtype=np.float32)
+    z_rgb = c_rim[None, None, :] * (1.0 - core_t[..., None]) + c_core[None, None, :] * core_t[..., None]
+
+    # Porter-Duff composite: Kotone's body strictly OVER the clean Zzz layer
+    a_b = body_rgba[..., 3].astype(np.float32) * (1.0 / 255.0)
+    rgb_b = body_rgba[..., :3].astype(np.float32)
+    a_out = a_b + a_z * (1.0 - a_b)
+    w_z = a_z * (1.0 - a_b)
+    safe_a = np.maximum(a_out, 1e-6)[..., None]
+    rgb_out = (rgb_b * a_b[..., None] + z_rgb * w_z[..., None]) / safe_a
+
+    out = body_rgba.copy()
+    has_z = a_z > 0.0
+    out[has_z, :3] = np.clip(np.round(rgb_out[has_z]), 0, 255).astype(np.uint8)
+    out[has_z, 3] = np.clip(np.round(a_out[has_z] * 255.0), 0, 255).astype(np.uint8)
+    return out
 
 
 def matte_frame_scheme1(raw_rgba: np.ndarray, isnet_a: np.ndarray, clip_stem: str = "") -> np.ndarray:
@@ -249,7 +338,7 @@ def matte_frame_scheme1(raw_rgba: np.ndarray, isnet_a: np.ndarray, clip_stem: st
         )
         body_region = ndimage.binary_dilation(isnet_a >= 0.12, iterations=4) | ndimage.binary_dilation(tube_body, iterations=2)
         raw_fg_cand = (body_region & (~magenta_spill) & (~salmon_bloom) & (dist_bg >= 78.0)) | tube_body
-    elif clip_stem == "idol_wink_kiss":
+    elif clip_stem in ("idol_wink_kiss", "sleep_loop"):
         n_lbl, n_num = ndimage.label(isnet_a >= 0.30)
         if n_num > 0:
             n_sz = np.bincount(n_lbl.ravel())
@@ -410,6 +499,8 @@ def matte_frame_scheme1(raw_rgba: np.ndarray, isnet_a: np.ndarray, clip_stem: st
                 out[comp_m, 3] = 0
     elif clip_stem == "idol_wink_kiss":
         out = refine_wink_kiss_frame(raw_rgba, out, neural_alpha=(isnet_a * 255.0).astype(np.float32))
+    elif clip_stem == "sleep_loop":
+        out = refine_sleep_zzz_frame(raw_rgba, out, isnet_a)
 
     return extend_clean_edge_rgb(out, pad_px=6.5)
 
@@ -434,7 +525,8 @@ def normalize_frame_clean(
     canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
     paste_x = int(round(out_w / 2.0 - anchor["center_x"] * scale))
     paste_y = int(round(out_h * feet_y_ratio - anchor["max_y"] * scale))
-    canvas.paste(resized, (paste_x, paste_y), resized)
+    # Paste straight RGBA without mask onto empty canvas (passing `resized` as mask squares alpha & darkens translucent RGB!)
+    canvas.paste(resized, (paste_x, paste_y))
     arr = np.array(canvas, dtype=np.uint8)
     return extend_clean_edge_rgb(arr, pad_px=6.5)
 

@@ -8,7 +8,14 @@ import { fileURLToPath } from 'node:url';
 
 import { createAnimPlayer } from '../src/renderer/anim-player.mjs';
 
-import { ACTION_LABELS, DEFAULT_CONFIG } from '../src/core/constants.mjs';
+import {
+  ACTION_LABELS,
+  DEFAULT_CONFIG,
+  DEFAULT_SFX_VOLUME,
+  DEFAULT_VOICE_VOLUME,
+  toPerceptualSfxGain,
+  toPerceptualVoiceGain
+} from '../src/core/constants.mjs';
 import { actionPercent, DEFAULT_WEIGHTS, rollNextWeightedAnimation } from '../src/core/animation-scheduler.mjs';
 import { buildPetMenuTemplate } from '../src/core/menu-builder.mjs';
 import {
@@ -2051,4 +2058,42 @@ test('#31 Manual quiet-off & setPresenceMode("active") always override auto-quie
   } finally {
     qm.dispose();
   }
+});
+
+test('#32 Perceptual voice & SFX loudness curve with comfortable desktop-pet headroom and defaults', () => {
+  // 1. Defaults tuned for comfortable background companionship
+  assert.equal(DEFAULT_VOICE_VOLUME, 0.6);
+  assert.equal(DEFAULT_SFX_VOLUME, 0.5);
+  assert.equal(DEFAULT_CONFIG.voice.volume, 0.6);
+  assert.equal(DEFAULT_CONFIG.sfxVolume, 0.5);
+
+  // 2. Perceptual curve properties: exact zero mute, smooth monotonic rise, capped headroom, softer mid-range
+  assert.equal(toPerceptualVoiceGain(0), 0);
+  assert.equal(toPerceptualSfxGain(0), 0);
+  const g30 = toPerceptualVoiceGain(0.3);
+  const g60 = toPerceptualVoiceGain(0.6);
+  const g85 = toPerceptualVoiceGain(0.85);
+  const g100 = toPerceptualVoiceGain(1.0);
+  assert.ok(g30 > 0.05 && g30 < 0.14, `30% should be gentle audible whisper (~0.088), got ${g30}`);
+  assert.ok(g60 > 0.22 && g60 < 0.34, `60% should sit in comfortable -27 LUFS range (~0.285), got ${g60}`);
+  assert.ok(g85 > g60 && g100 > g85, 'curve must increase strictly monotonically');
+  assert.ok(g100 <= 0.72 && g100 >= 0.62, `100% headroom should avoid harsh -16 LUFS blasts (~0.68), got ${g100}`);
+
+  // 3. Relative sleep-mumble attenuation scales linearly on top of perceptual gain without double-curving
+  const g60Sleep = toPerceptualVoiceGain(0.6, { scale: 0.45 });
+  assert.ok(Math.abs(g60Sleep - g60 * 0.45) < 1e-6, 'relative scale must multiply perceptual gain cleanly');
+
+  // 4. Wiring check across all 4 playback engines (pet bubbles, chat replay, settings preview, WebAudio SFX)
+  const appSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'app.mjs'), 'utf8');
+  const chatSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'chat.mjs'), 'utf8');
+  const settingsSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'settings.mjs'), 'utf8');
+  const sfxSrc = readFileSync(join(PROJECT_ROOT, 'src', 'renderer', 'sfx.mjs'), 'utf8');
+
+  assert.match(appSrc, /audio\.volume = toPerceptualVoiceGain\(baseVol,\s*\{\s*scale:\s*safeScale\s*\}\)/, 'app.mjs must apply perceptual gain on voice playback');
+  assert.match(appSrc, /activeAudio\.volume = toPerceptualVoiceGain\(vol,\s*\{\s*scale:\s*activeBubbleVolumeScale\s*\}\)/, 'app.mjs must apply perceptual gain on live volume sync');
+  assert.match(chatSrc, /audio\.volume = toPerceptualVoiceGain\(/, 'chat.mjs must apply perceptual gain on replay');
+  assert.match(chatSrc, /activeChatAudio\.volume = toPerceptualVoiceGain\(vol\)/, 'chat.mjs must apply perceptual gain on live volume sync');
+  assert.match(settingsSrc, /activeSettingsAudio\.volume = toPerceptualVoiceGain\(volume\)/, 'settings.mjs must apply perceptual gain on live preview');
+  assert.match(settingsSrc, /audio\.volume = toPerceptualVoiceGain\(/, 'settings.mjs must apply perceptual gain on test voice playback');
+  assert.match(sfxSrc, /toPerceptualSfxGain\(volume\)/, 'sfx.mjs must apply perceptual SFX gain');
 });

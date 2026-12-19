@@ -5,7 +5,7 @@
  *   - Tab 3 (`voice`): Live volume & mute controls, 68 offline voice-pack switches, optional local Irodori-TTS
  */
 
-import { DEFAULT_KOTONE_PERSONA } from '../core/constants.mjs';
+import { DEFAULT_KOTONE_PERSONA, DEFAULT_SFX_VOLUME, DEFAULT_VOICE_VOLUME, toPerceptualVoiceGain } from '../core/constants.mjs';
 import { KOTONE_QUOTE_PAIRS } from '../core/quotes.mjs';
 
 const api = window.kotoneAPI || window.ktnPet;
@@ -404,10 +404,10 @@ function updateAnimWeightPreview() {
 function readVolumeControls() {
   const voiceEnabled = Boolean($('v-enabled')?.checked);
   const rawVoiceVol = Number($('v-volume')?.value);
-  const volume = Number.isFinite(rawVoiceVol) ? Math.max(0, Math.min(1, rawVoiceVol)) : 0.85;
+  const volume = Number.isFinite(rawVoiceVol) ? Math.max(0, Math.min(1, rawVoiceVol)) : DEFAULT_VOICE_VOLUME;
   const enableSfx = Boolean($('set-sfx')?.checked);
   const rawSfxVol = Number($('v-sfx-volume')?.value);
-  const sfxVolume = Number.isFinite(rawSfxVol) ? Math.max(0, Math.min(1, rawSfxVol)) : 0.55;
+  const sfxVolume = Number.isFinite(rawSfxVol) ? Math.max(0, Math.min(1, rawSfxVol)) : DEFAULT_SFX_VOLUME;
   if (volume > 0) lastNonZeroVoiceVol = volume;
   if (sfxVolume > 0) lastNonZeroSfxVol = sfxVolume;
   return { voiceEnabled, volume, enableSfx, sfxVolume };
@@ -437,7 +437,7 @@ function syncVolumeUiState() {
     if (!voiceEnabled || volume <= 0) {
       stopSettingsAudio();
     } else {
-      try { activeSettingsAudio.volume = volume; } catch { /* ignore */ }
+      try { activeSettingsAudio.volume = toPerceptualVoiceGain(volume); } catch { /* ignore */ }
     }
   }
 }
@@ -479,8 +479,8 @@ $('mute-all-btn')?.addEventListener('click', () => {
   if (allMuted) {
     if ($('v-enabled')) $('v-enabled').checked = true;
     if ($('set-sfx')) $('set-sfx').checked = true;
-    if ($('v-volume') && Number($('v-volume').value) <= 0) $('v-volume').value = String(lastNonZeroVoiceVol || 0.85);
-    if ($('v-sfx-volume') && Number($('v-sfx-volume').value) <= 0) $('v-sfx-volume').value = String(lastNonZeroSfxVol || 0.55);
+    if ($('v-volume') && Number($('v-volume').value) <= 0) $('v-volume').value = String(lastNonZeroVoiceVol || DEFAULT_VOICE_VOLUME);
+    if ($('v-sfx-volume') && Number($('v-sfx-volume').value) <= 0) $('v-sfx-volume').value = String(lastNonZeroSfxVol || DEFAULT_SFX_VOLUME);
     pushLiveVolumeUpdate({ immediate: true });
     setToast('🔊 已恢复声音');
   } else {
@@ -692,8 +692,8 @@ function hydrateForm() {
     const v = config.voice || {};
     $('v-enabled').checked = v.enabled !== false;
     $('set-sfx').checked = config.enableSfx !== false;
-    $('v-volume').value = v.volume ?? 0.85;
-    $('v-sfx-volume').value = config.sfxVolume ?? v.sfxVolume ?? 0.55;
+    $('v-volume').value = v.volume ?? DEFAULT_VOICE_VOLUME;
+    $('v-sfx-volume').value = config.sfxVolume ?? v.sfxVolume ?? DEFAULT_SFX_VOLUME;
     syncVolumeUiState();
 
     $('v-bilingual').checked = v.bilingualVoice !== false;
@@ -1050,7 +1050,7 @@ $('test-voice-btn').addEventListener('click', async () => {
       stopSettingsAudio();
       api.claimAudioChannel?.('settings');
       const audio = new Audio(src);
-      audio.volume = vCfg.volume > 0 ? vCfg.volume : 0.85;
+      audio.volume = toPerceptualVoiceGain(vCfg.volume > 0 ? vCfg.volume : DEFAULT_VOICE_VOLUME);
       activeSettingsAudio = audio;
       audio.addEventListener('ended', () => { if (activeSettingsAudio === audio) activeSettingsAudio = null; }, { once: true });
       audio.addEventListener('error', () => { if (activeSettingsAudio === audio) activeSettingsAudio = null; }, { once: true });

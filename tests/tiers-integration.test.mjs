@@ -794,7 +794,7 @@ test('Tier S #6: config-store v12 defaults (AI whisper default OFF), preserveSec
 
   const volumeItem = menuActive.find((i) => i.id === 'volume-menu');
   assert.ok(volumeItem && Array.isArray(volumeItem.submenu));
-  assert.ok(volumeItem.label.includes('85%'));
+  assert.ok(volumeItem.label.includes('60%'));
   volumeItem.submenu.find((i) => i.id === 'volume-0').click();
   assert.equal(dispatchedVolumes.at(-1), 0);
   volumeItem.submenu.find((i) => i.id === 'volume-60').click();
