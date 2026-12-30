@@ -50,8 +50,23 @@ const SHELL_PROCESS_EXCLUSIONS = new Set([
   'searchhost',
   'shellexperiencehost',
   'startmenuexperiencehost',
+  'shellhost',
   'lockapp',
   'applicationframehost',
+  'textinputhost',
+  'pickerhost',
+  'widgets',
+  'widgetservice',
+  'crossdeviceresume',
+  'screenclippinghost',
+  'snippingtool',
+  'nvidia overlay',
+  'nvidia share',
+  'nvcontainer',
+  'gamebar',
+  'gamebarftserver',
+  'pixpin',
+  'snipaste',
   'dwm',
   'idle',
   'system'
@@ -117,6 +132,9 @@ public static class KtnEnvNative {
 
   [DllImport("user32.dll")]
   public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+  [DllImport("dwmapi.dll")]
+  public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 }
 "@ -ErrorAction SilentlyContinue
 
@@ -129,6 +147,7 @@ while ($true) {
   $fgProc = ''
   $fullscreen = $false
   $maximizedWindow = $false
+  $monJson = 'null'
   try {
     $hwnd = [KtnEnvNative]::GetForegroundWindow()
     if ($hwnd -ne [IntPtr]::Zero) {
@@ -139,11 +158,15 @@ while ($true) {
         try { $fgProc = (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName } catch {}
       }
       $wStyle = [KtnEnvNative]::GetWindowLong($hwnd, -16)
+      $wExStyle = [KtnEnvNative]::GetWindowLong($hwnd, -20)
+      $isToolWindow = (($wExStyle -band 0x00000080) -ne 0)
+      $cloaked = 0
+      $isCloaked = ([KtnEnvNative]::DwmGetWindowAttribute($hwnd, 14, [ref]$cloaked, 4) -eq 0 -and $cloaked -ne 0)
       $isZoomed = [KtnEnvNative]::IsZoomed($hwnd)
       $hasWinFrame = ((($wStyle -band 0x00C00000) -eq 0x00C00000) -or (($wStyle -band 0x00040000) -ne 0))
       $maximizedWindow = ($isZoomed -and $hasWinFrame)
       $wRect = New-Object KtnEnvNative+RECT
-      if (-not $maximizedWindow -and [KtnEnvNative]::GetWindowRect($hwnd, [ref]$wRect)) {
+      if (-not $maximizedWindow -and -not $isToolWindow -and -not $isCloaked -and [KtnEnvNative]::GetWindowRect($hwnd, [ref]$wRect)) {
         $mon = [KtnEnvNative]::MonitorFromWindow($hwnd, 2)
         if ($mon -ne [IntPtr]::Zero) {
           $mi = New-Object KtnEnvNative+MONITORINFO
@@ -162,6 +185,7 @@ while ($true) {
                 $wWidth -ge ($mWidth - 4) -and
                 $wHeight -ge ($mHeight - 4)) {
               $fullscreen = $true
+              $monJson = ('{"x":' + $m.Left + ',"y":' + $m.Top + ',"width":' + $mWidth + ',"height":' + $mHeight + '}')
             }
           }
         }
@@ -181,7 +205,7 @@ while ($true) {
   $fsStr = if ($fullscreen) { 'true' } else { 'false' }
   $maxStr = if ($maximizedWindow) { 'true' } else { 'false' }
   $battStr = if ($onBatt) { 'true' } else { 'false' }
-  [Console]::Out.WriteLine(('{"quns":' + $quns + ',"fullscreen":' + $fsStr + ',"maximizedWindow":' + $maxStr + ',"pid":' + $fgPid + ',"processName":"' + $escaped + '","onBattery":' + $battStr + ',"batteryPct":' + $battPct + '}'))
+  [Console]::Out.WriteLine(('{"quns":' + $quns + ',"fullscreen":' + $fsStr + ',"maximizedWindow":' + $maxStr + ',"monitorRect":' + $monJson + ',"pid":' + $fgPid + ',"processName":"' + $escaped + '","onBattery":' + $battStr + ',"batteryPct":' + $battPct + '}'))
   [Console]::Out.Flush()
 }
 `;
@@ -574,11 +598,20 @@ export function createQuietMode({
     const remainingMs = manualActive && !indefinite && until !== null
       ? Math.max(0, until - now)
       : 0;
+    const autoMon = autoActive && latestEnvSample?.monitorRect && typeof latestEnvSample.monitorRect === 'object'
+      ? {
+          x: Number(latestEnvSample.monitorRect.x) || 0,
+          y: Number(latestEnvSample.monitorRect.y) || 0,
+          width: Number(latestEnvSample.monitorRect.width) || 0,
+          height: Number(latestEnvSample.monitorRect.height) || 0
+        }
+      : null;
     return {
       active,
       manualActive,
       autoActive,
       autoReason: autoActive ? autoReason : null,
+      autoMonitorRect: autoMon && autoMon.width > 0 && autoMon.height > 0 ? autoMon : null,
       presenceMode: effectivePresenceMode(),
       basePresenceMode,
       until: manualActive && !indefinite ? until : null,

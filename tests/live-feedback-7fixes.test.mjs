@@ -29,7 +29,8 @@ import {
   createPcContextCollector,
   getSeasonForMonth
 } from '../src/main/services/pc-context.mjs';
-import { createQuietMode } from '../src/main/services/quiet-mode.mjs';
+import { createQuietMode, evaluateEnvironmentSample } from '../src/main/services/quiet-mode.mjs';
+import { shouldSuppressPetTopmost } from '../src/main/topmost-watchdog.mjs';
 import { createVoiceService } from '../src/main/services/voice-service.mjs';
 import { projectPetBoundsToDisplay } from '../src/main/display-geometry.mjs';
 import {
@@ -2096,4 +2097,92 @@ test('#32 Perceptual voice & SFX loudness curve with comfortable desktop-pet hea
   assert.match(settingsSrc, /activeSettingsAudio\.volume = toPerceptualVoiceGain\(volume\)/, 'settings.mjs must apply perceptual gain on live preview');
   assert.match(settingsSrc, /audio\.volume = toPerceptualVoiceGain\(/, 'settings.mjs must apply perceptual gain on test voice playback');
   assert.match(sfxSrc, /toPerceptualSfxGain\(volume\)/, 'sfx.mjs must apply perceptual SFX gain');
+});
+
+test('#33 Reliable Always-On-Top: zero overlay false-triggers, multi-monitor scoping, mid-drag replay, drift self-heal & lower-behind-apps on OFF', () => {
+  // 1. Windows 11 system/overlay surfaces must never falsely trigger fullscreen auto-quiet
+  for (const proc of ['TextInputHost.exe', 'NVIDIA Overlay.exe', 'NVIDIA Share.exe', 'PixPin.exe', 'SnippingTool.exe', 'ScreenClippingHost.exe', 'ShellHost.exe']) {
+    const res = evaluateEnvironmentSample({ quns: 5, fullscreen: true, maximizedWindow: false, processName: proc });
+    assert.equal(res.shouldQuiet, false, `${proc} must NOT falsely trigger fullscreen auto-quiet`);
+  }
+
+  // 2. shouldSuppressPetTopmost scopes topmost suppression to actual same-monitor fullscreen sessions
+  const petMon1 = { x: 400, y: 400, width: 320, height: 320 };
+  const mon1Rect = { x: 0, y: 0, width: 2560, height: 1440 };
+  const mon2Rect = { x: 2560, y: 0, width: 1920, height: 1080 };
+
+  assert.equal(shouldSuppressPetTopmost(false, petMon1), false);
+  assert.equal(shouldSuppressPetTopmost(true, petMon1), true);
+  assert.equal(
+    shouldSuppressPetTopmost({ autoActive: true, autoReason: 'app:obs64', autoMonitorRect: null }, petMon1),
+    false,
+    'windowed blacklisted app (OBS/PowerPoint/meeting) must mute audio without silently breaking alwaysOnTop'
+  );
+  assert.equal(
+    shouldSuppressPetTopmost({ autoActive: true, autoReason: 'fullscreen:vlc', autoMonitorRect: mon2Rect }, petMon1),
+    false,
+    'fullscreen video on Monitor 2 must NOT strip alwaysOnTop from pet on Monitor 1'
+  );
+  assert.equal(
+    shouldSuppressPetTopmost({ autoActive: true, autoReason: 'fullscreen:vlc', autoMonitorRect: mon1Rect }, petMon1),
+    true,
+    'fullscreen video on the pet monitor MUST yield alwaysOnTop'
+  );
+  assert.equal(
+    shouldSuppressPetTopmost({ autoActive: true, autoReason: 'fullscreen-d3d', autoMonitorRect: mon2Rect }, petMon1),
+    true,
+    'D3D exclusive fullscreen MUST yield alwaysOnTop'
+  );
+
+  // 3. Structural contracts in quiet-mode.mjs, topmost-watchdog.mjs, window-manager.mjs & index.mjs
+  const quietSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'services', 'quiet-mode.mjs'), 'utf8');
+  const twSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'topmost-watchdog.mjs'), 'utf8');
+  const wmSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'window-manager.mjs'), 'utf8');
+  const mainSrc = readFileSync(join(PROJECT_ROOT, 'src', 'main', 'index.mjs'), 'utf8');
+
+  assert.match(quietSrc, /DwmGetWindowAttribute/, 'Windows env probe must ignore DWM-cloaked UWP/overlay surfaces');
+  assert.match(quietSrc, /isToolWindow/, 'Windows env probe must ignore WS_EX_TOOLWINDOW overlays');
+  assert.match(quietSrc, /monitorRect/, 'Windows env probe must report fullscreen monitor bounds');
+  assert.match(twSrc, /export function lowerWindowBehindNormalApps/, 'topmost-watchdog must export Win32 lower-behind-apps helper');
+  assert.match(twSrc, /SHELLDLL_DefView/, 'lowerWindowBehindNormalApps must stop strictly above desktop wallpaper (Progman/WorkerW)');
+  assert.match(twSrc, /targetEx & 0x00000008/, 'lowerWindowBehindNormalApps must self-abort if WS_EX_TOPMOST was re-enabled');
+  assert.match(wmSrc, /petMeta\.pendingAlwaysOnTopSync = true/, 'mid-drag topmost changes must be queued and replayed on drag end');
+  assert.match(wmSrc, /function flushPendingAlwaysOnTop\(\)/, 'window-manager must flush deferred topmost updates after drag');
+  assert.match(wmSrc, /function reconcilePetTopmostDrift\(/, 'window-manager must self-heal externally stripped WS_EX_TOPMOST via read-only isAlwaysOnTop() check');
+  assert.match(wmSrc, /scheduleLowerPetBehindApps\(/, 'turning alwaysOnTop OFF must lower pet behind visible normal apps instead of leaving it at HWND_NOTOPMOST');
+  assert.match(mainSrc, /windowManager\?\.setAutoQuietSuppressed\?\.\(state\)/, 'index.mjs must forward full quiet state (reason + monitorRect) to windowManager');
+});
+
+test('#34 Canon anti-OOC dialogue guardrails aligned with Gakumas Kotone codex & character card', () => {
+  const entries = getPrecacheQuoteEntries();
+  assert.equal(entries.length, 100, 'built-in quote pool must remain 100 deduplicated entries');
+
+  let ssuCount = 0;
+  let sekaiCount = 0;
+  for (const e of entries) {
+    const t = String(e.text || '');
+    if (/っす|ッス/.test(t)) ssuCount += 1;
+    if (t.includes('世界一可愛い')) sekaiCount += 1;
+
+    // Canon first-person iron laws (03_fktn_藤田ことね.md §3.1 & §6.2)
+    assert.ok(!/私(?!』)/.test(t), `Kotone must never use 私 as first-person outside song title: ${e.tag} -> ${t}`);
+    assert.ok(!/(?:^|[、。！？\s])うち(?:は|が|も|の(?!妹|の|家))/.test(t), `Kotone must never use うち as "I": ${e.tag} -> ${t}`);
+    if (e.tag !== 'sleep_mumble') {
+      assert.ok(!t.includes('お姉ちゃん'), `Kotone must never call herself お姉ちゃん to Producer: ${e.tag} -> ${t}`);
+    }
+
+    // Reject generic anime/pet/assistant OOC clichés absent from canon corpus
+    for (const forbidden of ['プロデューサーのバカ', 'お留守番', '秘密基地', 'おまじない', '見切り品', 'お世辞', '贅沢']) {
+      assert.ok(!t.includes(forbidden), `OOC phrase "${forbidden}" must not appear in ${e.tag}: ${t}`);
+    }
+  }
+
+  assert.ok(ssuCount / entries.length <= 0.08, `っす rate must stay natural (<= 8%), got ${ssuCount}/${entries.length}`);
+  assert.ok(sekaiCount <= 2, `世界一可愛い must only appear for song/fanservice callback (<= 2), got ${sekaiCount}`);
+
+  // Also check Chinese quotes avoid non-canon self-labelling or pet/assistant tropes
+  const quotesSrc = readFileSync(join(PROJECT_ROOT, 'src', 'core', 'quotes.mjs'), 'utf8');
+  for (const forbiddenZh of ['长女ことね的温柔提醒', '秘密基地', '绝不手软', '乖乖守在桌面等你', '叮咚～护眼时间到']) {
+    assert.ok(!quotesSrc.includes(forbiddenZh), `OOC Chinese phrase "${forbiddenZh}" must be removed from quotes.mjs`);
+  }
 });

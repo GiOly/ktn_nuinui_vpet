@@ -29,7 +29,9 @@ import {
   DEFAULT_TOPMOST_LEVEL,
   TASKBAR_WATCHDOG_TICK_MS,
   TOPMOST_WATCHDOG_ENABLED,
-  keepOffTaskbar
+  keepOffTaskbar,
+  lowerWindowBehindNormalApps,
+  shouldSuppressPetTopmost
 } from './topmost-watchdog.mjs';
 import { buildPetMenuTemplate } from './tray.mjs';
 
@@ -100,6 +102,7 @@ const BOUNDS_DRIFT_TOLERANCE_PX = 2;
 const BOUNDS_DRIFT_DEBOUNCE_MS = 120;
 const BOUNDS_DRIFT_BASE_COOLDOWN_MS = 350;
 const BOUNDS_DRIFT_MAX_COOLDOWN_MS = 2400;
+const TOPMOST_DRIFT_CHECK_MS = 2500;
 const CHAT_LOGICAL = Object.freeze({ width: 460, height: 620, minWidth: 360, minHeight: 420 });
 const SETTINGS_LOGICAL = Object.freeze({ width: 780, height: 620, minWidth: 640, minHeight: 500 });
 
@@ -148,8 +151,20 @@ export function createWindowManager({
   let boundsDriftTimer = null;
   let dragReleaseCheckTimer = null;
   let lastInputHealAt = 0;
+  let lastTopmostCheckAt = 0;
+  let topmostOpSeq = 0;
+  let pendingLowerHandle = null;
+  let lastConfiguredAlwaysOnTop = null;
+  let lastAutoQuietState = null;
   let desktopGeo = null;
   let lastAppliedScale = 0;
+
+  function cancelPendingLower() {
+    if (pendingLowerHandle) {
+      try { pendingLowerHandle.cancel?.(); } catch { /* ignore */ }
+      pendingLowerHandle = null;
+    }
+  }
 
   function clearDragReleaseCheckTimer() {
     if (dragReleaseCheckTimer) {
@@ -431,18 +446,88 @@ export function createWindowManager({
     return Boolean(configStore.get().alwaysOnTop !== false && visible && !isPowerPaused() && !autoQuietSuppressed);
   }
 
-  function applyAlwaysOnTop(win, enabled) {
+  function scheduleLowerPetBehindApps(win, seq) {
+    if (process.platform !== 'win32' || destroying) return;
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    cancelPendingLower();
+    pendingLowerHandle = lowerWindowBehindNormalApps(win, {
+      onDone: () => {
+        if (topmostOpSeq !== seq) {
+          // Always-on-top was re-enabled while the async Win32 lower helper was in flight; re-assert topmost!
+          if (!destroying && win === petWin && hasLivePetWin() && shouldAllowTopmost() && !petMeta?.dragging) {
+            try { win.setAlwaysOnTop(true, topmostLevel()); } catch { /* ignore */ }
+          }
+        }
+      }
+    });
+  }
+
+  function applyAlwaysOnTop(win, enabled, { forceReassert = false, lowerBehindApps = false } = {}) {
     if (!win || win.isDestroyed()) return;
+    if (win === petWin && petMeta?.dragging) {
+      petMeta.pendingAlwaysOnTopSync = true;
+      petMeta.pendingAlwaysOnTopOpts = {
+        forceReassert: Boolean(petMeta.pendingAlwaysOnTopOpts?.forceReassert || forceReassert),
+        lowerBehindApps: Boolean(petMeta.pendingAlwaysOnTopOpts?.lowerBehindApps || lowerBehindApps)
+      };
+    }
     if (win === petWin && petMeta?.dragging) return;
+    if (win === petWin && petMeta) {
+      petMeta.pendingAlwaysOnTopSync = false;
+      petMeta.pendingAlwaysOnTopOpts = null;
+    }
+    const wantTopmost = Boolean(enabled && !autoQuietSuppressed);
+    const seq = ++topmostOpSeq;
+    cancelPendingLower();
     try {
-      if (enabled && !autoQuietSuppressed) {
+      const currentlyTopmost = typeof win.isAlwaysOnTop === 'function' ? Boolean(win.isAlwaysOnTop()) : null;
+      if (wantTopmost) {
+        if (forceReassert && currentlyTopmost === true) {
+          // Briefly cycle false -> true so Win32 executes SetWindowPos(HWND_TOPMOST) even if DWM
+          // demoted the window beneath another surface while leaving WS_EX_TOPMOST stale.
+          win.setAlwaysOnTop(false);
+        }
         win.setAlwaysOnTop(true, topmostLevel());
       } else {
-        win.setAlwaysOnTop(false);
+        if (currentlyTopmost !== false || forceReassert) {
+          win.setAlwaysOnTop(false);
+        }
+        // On Windows, setAlwaysOnTop(false) uses HWND_NOTOPMOST, leaving the pet perched ABOVE
+        // all normal windows. Explicitly lower it behind visible app windows (above desktop wallpaper).
+        if (win === petWin && (currentlyTopmost === true || lowerBehindApps)) {
+          scheduleLowerPetBehindApps(win, seq);
+        }
       }
     } catch {
       // Window may be mid-teardown
     }
+  }
+
+  function flushPendingAlwaysOnTop() {
+    if (!hasLivePetWin() || !petMeta || petMeta.dragging || !petMeta.pendingAlwaysOnTopSync) return;
+    const opts = petMeta.pendingAlwaysOnTopOpts || {};
+    petMeta.pendingAlwaysOnTopSync = false;
+    petMeta.pendingAlwaysOnTopOpts = null;
+    const cfg = configStore.get();
+    applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false, opts);
+  }
+
+  function reconcilePetTopmostDrift(now = Date.now()) {
+    if (destroying || !hasLivePetWin() || !petMeta || !petWin.isVisible()) return false;
+    if (isPaused() || petMeta.dragging || petMeta.busyUi) return false;
+    if (now - lastTopmostCheckAt < TOPMOST_DRIFT_CHECK_MS) return false;
+    lastTopmostCheckAt = now;
+    if (!shouldAllowTopmost()) return false;
+    // Read-only Win32 WS_EX_TOPMOST check: ZERO SetWindowPos call unless Windows stripped topmost!
+    try {
+      if (typeof petWin.isAlwaysOnTop === 'function' && !petWin.isAlwaysOnTop()) {
+        applyAlwaysOnTop(petWin, true);
+        return true;
+      }
+    } catch {
+      // Ignore transient query errors
+    }
+    return false;
   }
 
   let topmostTimer = null;
@@ -451,18 +536,23 @@ export function createWindowManager({
     if (!shouldAllowTopmost()) return;
     if (petMeta?.dragging) return;
     if (hasLivePetWin() && petWin.isVisible()) {
-      try { petWin.setAlwaysOnTop(true, topmostLevel()); } catch { /* ignore */ }
+      applyAlwaysOnTop(petWin, true);
     }
   }
 
-  function setAutoQuietSuppressed(suppressed) {
-    const next = Boolean(suppressed);
+  function setAutoQuietSuppressed(suppressedOrState) {
+    lastAutoQuietState = typeof suppressedOrState === 'object' && suppressedOrState ? suppressedOrState : null;
+    const next = shouldSuppressPetTopmost(suppressedOrState, petMeta?.bounds || null);
     if (autoQuietSuppressed === next) return autoQuietSuppressed;
     autoQuietSuppressed = next;
 
     if (hasLivePetWin()) {
       const cfg = configStore.get();
-      applyAlwaysOnTop(petWin, !next && cfg.alwaysOnTop !== false);
+      if (next) {
+        applyAlwaysOnTop(petWin, false, { lowerBehindApps: true });
+      } else {
+        applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false, { forceReassert: cfg.alwaysOnTop !== false });
+      }
       if (!next && petWin.isVisible()) {
         if (hasLiveDisplayGeometryChanged()) {
           pushDisplaysToRenderers();
@@ -652,6 +742,7 @@ export function createWindowManager({
     const rawEdgePeekSide = Array.isArray(payload) ? null : payload.edgePeekSide;
     const edgePeekSide = rawEdgePeekSide === 'left' || rawEdgePeekSide === 'right' ? rawEdgePeekSide : null;
 
+    const wasDragging = Boolean(petMeta.dragging);
     petMeta.hitRects = rects;
     petMeta.hitRectsVersion = (petMeta.hitRectsVersion || 0) + 1;
     petMeta.dragging = dragging;
@@ -659,6 +750,12 @@ export function createWindowManager({
     petMeta.lastHitCheckKey = '';
     if (!dragging) {
       clearDragReleaseCheckTimer();
+      if (wasDragging) {
+        if (lastAutoQuietState) {
+          setAutoQuietSuppressed(lastAutoQuietState);
+        }
+        flushPendingAlwaysOnTop();
+      }
     }
     if (busyUi) {
       petMeta.alphaReject = null;
@@ -707,6 +804,9 @@ export function createWindowManager({
       if (petMeta) petMeta.focusable = nextFocusable;
       if (!nextFocusable && petWin.isVisible()) {
         scheduleInputHeal(120);
+        if (!shouldAllowTopmost()) {
+          applyAlwaysOnTop(petWin, false, { lowerBehindApps: true });
+        }
       }
     }
 
@@ -777,6 +877,7 @@ export function createWindowManager({
     const scale = getScale();
     const geo = getDesktopGeometry();
     const now = Date.now();
+    reconcilePetTopmostDrift(now);
     const inBottomStrip =
       process.platform === 'win32' && isInBottomTaskbarStrip(cursor, geo, scale, BOTTOM_TASKBAR_STRIP_CSS_PX);
 
@@ -1056,7 +1157,8 @@ export function createWindowManager({
       }
     };
 
-    applyAlwaysOnTop(win, cfg.alwaysOnTop !== false);
+    lastConfiguredAlwaysOnTop = cfg.alwaysOnTop !== false;
+    applyAlwaysOnTop(win, lastConfiguredAlwaysOnTop);
     win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
     win.webContents.on('context-menu', (e) => e.preventDefault());
     win.webContents.on('did-finish-load', () => {
@@ -1089,6 +1191,8 @@ export function createWindowManager({
       bounds: { x: winX, y: winY, width: winW, height: winH },
       desiredBounds: { x: winX, y: winY, width: winW, height: winH },
       applyingBounds: false,
+      pendingAlwaysOnTopSync: false,
+      pendingAlwaysOnTopOpts: null,
       lastDriftHealAt: 0,
       driftRejectStreak: 0,
       hitRects: [],
@@ -1122,6 +1226,9 @@ export function createWindowManager({
     win.on('show', () => {
       clearFirstShowFallback();
       keepOffTaskbar(win);
+      const curCfg = configStore.get();
+      const wantTop = curCfg.alwaysOnTop !== false;
+      applyAlwaysOnTop(win, wantTop, { forceReassert: wantTop, lowerBehindApps: !wantTop });
       healRenderWidgetHostHwnd(win, { force: true });
       scheduleInputHeal(180);
     });
@@ -1158,6 +1265,7 @@ export function createWindowManager({
           petMeta.dragging = false;
           petMeta.lastDragCursorKey = '';
           petMeta.lastHitCheckKey = '';
+          flushPendingAlwaysOnTop();
           try {
             win.webContents.send('pet:command', {
               type: 'force-end-drag',
@@ -1175,6 +1283,7 @@ export function createWindowManager({
             petMeta.dragging = false;
             petMeta.lastDragCursorKey = '';
             petMeta.lastHitCheckKey = '';
+            flushPendingAlwaysOnTop();
             try {
               win.webContents.send('pet:command', {
                 type: 'force-end-drag',
@@ -1195,7 +1304,12 @@ export function createWindowManager({
       if (petMeta?.focusable) {
         petMeta.focusable = false;
         try { win.setFocusable(false); } catch { /* ignore */ }
-        if (win.isVisible()) scheduleInputHeal(120);
+        if (win.isVisible()) {
+          scheduleInputHeal(120);
+          if (!shouldAllowTopmost()) {
+            applyAlwaysOnTop(win, false, { lowerBehindApps: true });
+          }
+        }
       }
     });
 
@@ -1270,6 +1384,10 @@ export function createWindowManager({
       try { petWin.webContents.send('pet:desktop-geometry', geo); } catch { /* ignore */ }
       keepOffTaskbar(petWin);
       if (petWin.isVisible()) {
+        const curCfg = configStore.get();
+        if (curCfg.alwaysOnTop !== false && !autoQuietSuppressed) {
+          applyAlwaysOnTop(petWin, true, { forceReassert: true });
+        }
         scheduleInputHeal(180);
         scheduleBoundsDriftCheck(650, { force: true });
       }
@@ -1355,7 +1473,8 @@ export function createWindowManager({
       petMeta.lastHitCheckKey = '';
     }
     keepOffTaskbar(petWin);
-    applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
+    const wantTopResume = cfg.alwaysOnTop !== false;
+    applyAlwaysOnTop(petWin, wantTopResume, { forceReassert: wantTopResume });
     const shouldIgnore = cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? true);
     setWindowIgnore(petWin, shouldIgnore, { force: true });
     if (shouldIgnore) {
@@ -1542,7 +1661,9 @@ export function createWindowManager({
       keepOffTaskbar(petWin);
       if (!petWin.isVisible()) petWin.showInactive();
       enforceTopmostAll();
-      try { petWin.moveTop?.(); } catch { /* ignore */ }
+      if (shouldAllowTopmost()) {
+        try { petWin.moveTop?.(); } catch { /* ignore */ }
+      }
       healRenderWidgetHostHwnd(petWin, { force: true });
     }
   }
@@ -1560,7 +1681,21 @@ export function createWindowManager({
   function sendConfig(cfg) {
     ensurePetWindow();
     if (hasLivePetWin()) {
-      applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
+      const nextAlwaysOnTop = cfg.alwaysOnTop !== false;
+      const alwaysOnTopChanged = lastConfiguredAlwaysOnTop !== null && lastConfiguredAlwaysOnTop !== nextAlwaysOnTop;
+      lastConfiguredAlwaysOnTop = nextAlwaysOnTop;
+      if (alwaysOnTopChanged) {
+        applyAlwaysOnTop(petWin, nextAlwaysOnTop, {
+          forceReassert: nextAlwaysOnTop,
+          lowerBehindApps: !nextAlwaysOnTop
+        });
+      } else {
+        const wantTop = Boolean(nextAlwaysOnTop && !autoQuietSuppressed);
+        const curTop = typeof petWin.isAlwaysOnTop === 'function' ? Boolean(petWin.isAlwaysOnTop()) : null;
+        if (curTop === null || curTop !== wantTop) {
+          applyAlwaysOnTop(petWin, nextAlwaysOnTop, { lowerBehindApps: !wantTop });
+        }
+      }
       if (cfg.clickThrough) setWindowIgnore(petWin, true);
       if (petMeta) petMeta.lastHitCheckKey = '';
       try { petWin.webContents.send('pet:config', cfg); } catch { /* ignore */ }
@@ -1592,6 +1727,9 @@ export function createWindowManager({
     if (hasLivePetWin()) {
       keepOffTaskbar(petWin);
       petWin.showInactive();
+      const curCfg = configStore.get();
+      const wantTopShow = curCfg.alwaysOnTop !== false;
+      applyAlwaysOnTop(petWin, wantTopShow, { forceReassert: wantTopShow, lowerBehindApps: !wantTopShow });
       healRenderWidgetHostHwnd(petWin, { force: true });
       scheduleInputHeal(180);
     }
@@ -1633,7 +1771,11 @@ export function createWindowManager({
           petMeta.lastHitCheckKey = '';
         }
         keepOffTaskbar(petWin);
-        applyAlwaysOnTop(petWin, cfg.alwaysOnTop !== false);
+        if (cfg.alwaysOnTop !== false && !autoQuietSuppressed) {
+          applyAlwaysOnTop(petWin, true);
+        } else if (typeof petWin.isAlwaysOnTop === 'function' && petWin.isAlwaysOnTop()) {
+          applyAlwaysOnTop(petWin, false, { lowerBehindApps: true });
+        }
         const shouldIgnore = cfg.clickThrough ? true : Boolean(petMeta?.ignoring ?? false);
         setWindowIgnore(petWin, shouldIgnore, { force: true });
         if (shouldIgnore) {
@@ -1685,6 +1827,7 @@ export function createWindowManager({
     inputHealFollowupTimer = null;
     clearBoundsDriftTimer();
     clearDragReleaseCheckTimer();
+    cancelPendingLower();
     topmostWatchdog.stop();
     stopTaskbarWatchdog();
     stopCursorPoll();

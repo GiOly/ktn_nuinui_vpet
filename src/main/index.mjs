@@ -1314,7 +1314,7 @@ if (dpi.dpiProbe) {
       envProbe: process.platform === 'win32' ? createWindowsEnvProbe() : null,
       onChange: (state, meta = {}) => {
         appTray?.refresh();
-        windowManager?.setAutoQuietSuppressed?.(Boolean(state?.autoActive));
+        windowManager?.setAutoQuietSuppressed?.(state);
         windowManager?.broadcastQuietState?.(state);
         windowManager?.broadcastPresenceMode?.({
           mode: state?.presenceMode || 'active',
